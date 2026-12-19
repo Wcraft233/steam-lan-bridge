@@ -2,7 +2,7 @@
 
 配置文件是 UTF-8 的 INI 风格文本，默认从 DLL 同目录的 `slb_config.ini` 读取；`slb_launch.exe --config <path>` 会通过环境变量 `SLB_CONFIG` 覆盖路径。注释以 `;` 或 `#` 开头，可独占一行，也可放在值后的行尾（`#`/`;` 前需要有空白）。
 
-SteamLanBridge 只处理**直连 IP/域名和端口**。FRP、云服务器端口转发、VPN 等都属于程序外的可选手段，不出现在配置项中，也不是依赖。
+配置只涉及**直连 IP/域名和端口**。需要在程序外做端口映射时，把映射后的地址填入加入端即可。
 
 ## `[bridge]`
 
@@ -43,7 +43,7 @@ SteamLanBridge 只处理**直连 IP/域名和端口**。FRP、云服务器端口
 | `max_port` | `65535` | 只报告此范围及以下的本地端口 |
 | `exclude_ports` | 空 | 逗号分隔的端口列表，例如 `27036,27060`；模组自己的监听端口会自动排除 |
 
-检测结果是在**当前进程**（即被注入的游戏进程）内调用 `GetExtendedTcpTable` / `GetExtendedUdpTable` 得到的 IPv4 套接字统计。它看不到 Steam 客户端进程里的流量，也不是抓包器。
+检测数据来自**当前进程**（即被注入的游戏进程）通过 `GetExtendedTcpTable` / `GetExtendedUdpTable` 读取的 IPv4 套接字统计；Steam 客户端进程里的流量不在其中。
 
 ## 状态与日志字段
 
@@ -57,7 +57,7 @@ SteamLanBridge 只处理**直连 IP/域名和端口**。FRP、云服务器端口
 | `tcp.listen` / `udp.listen` | 模组实际绑定的本地地址 |
 | `tcp.target` / `udp.target` | 解析后的目标 IP 地址（`target_host` 的解析结果） |
 | `tcp.bound_port` / `udp.bound_port` | 实际绑定的端口 |
-| `direct.tcp` / `direct.udp` | **程序显示给用户的直连 IP:端口**：主机显示本机 LAN IP + `listen_port`（如果监听非 `0.0.0.0` 则显示绑定地址）；加入端显示填写的对方直连地址解析后的 `IP:端口` |
+| `direct.tcp` / `direct.udp` | 状态文件中显示的直连地址：主机为本地直连 IP 加端口；加入端为填写的对方地址解析结果 |
 | `tcp.active_connections` / `tcp.total_connections` | 当前/累计 TCP 连接数 |
 | `udp.active_sessions` | 当前 UDP 会话数 |
 | `tcp.bytes_forwarded` / `udp.bytes_forwarded` | 经桥转发的字节总数（双向合计） |
@@ -106,8 +106,8 @@ enabled=true
 direct.tcp=192.168.1.50:30001
 ```
 
-加入端把 `target_host=192.168.1.50`、`target_port=30001` 填好，游戏连接 `127.0.0.1:27015` 即可。整个流程不需要 FRP。
+加入端填入 `target_host=192.168.1.50`、`target_port=30001`，游戏连接 `127.0.0.1:27015` 即可。
 
 ## 可选的外部端口映射
 
-如果主机只拥有内网地址，可在程序外用 FRP 等工具把主机的 `listen_port` 映射到公网。此时加入端填的是**映射后的出口域名/IP 和端口**，仍然只体现为“直连 IP/域名 + 端口”。相关示例集中在 [examples/optional-frp](../examples/optional-frp/README.md)，不属于程序核心功能。
+主机只拥有内网地址时，可在程序外用 FRP 等工具把主机的 `listen_port` 映射到公网。加入端填写**映射后的出口域名/IP 和端口**。示例见 [examples/optional-frp](../examples/optional-frp/README.md)。

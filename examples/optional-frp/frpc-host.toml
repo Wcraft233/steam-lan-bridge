@@ -1,7 +1,6 @@
-# 可选外部示例：FRP v0.52+ (TOML) 主机侧客户端。FRP 不包含在程序中。
-# Run on the host PC:  frpc.exe -c frpc-host.toml
-# The join side does NOT run frpc; its mod connects directly to the public
-# server domain and the two remotePort values below.
+# FRP v0.52+ 主机侧客户端示例（在程序外运行）。
+# 在主机执行：frpc.exe -c frpc-host.toml
+# 加入端把下面的公网域名和 remotePort 填入 target_host/target_port。
 
 serverAddr = "frp.example.com"
 serverPort = 7000

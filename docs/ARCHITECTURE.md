@@ -1,16 +1,18 @@
 # Architecture
 
-## Scope of v0.1.1
+## Scope of v0.1.2
 
-SteamLanBridge is a generic **direct-IP transport bridge**. At its core it
-provides the host → mod → direct IP/port → mod → join pipeline and
-protocol/port reporting. FRP or any other port-mapping service is an optional
-external deployment detail and is not part of the program.
+SteamLanBridge is a **direct-IP transport bridge**. The host exposes a local
+game port, and the join side connects through a configured IP/domain and port.
+The bridge also reports protocol and port activity.
 
-This release does not implement SteamNetworkingSockets, Steam lobbies, EOS,
-Photon or any other game backend. If a game has no way to address an IP/port
-at all, a compatible SNS adapter (or a per-game redirect mod) is still
-required; that adapter is a roadmap item, not part of this release.
+The program works with IP/port endpoints. When the host is behind NAT, an
+operator can place an external port-mapping service, such as FRP, in front of
+the host listener.
+
+The game needs a way to connect to an IP/port or a local listener. Games whose
+only entry point is Steam's `ConnectP2P(SteamID)` API need a
+SteamNetworkingSockets adapter; this is planned for a later version.
 
 ## Process model
 
@@ -39,9 +41,9 @@ direct address is presented and which defaults are used.
   on `listen_host:listen_port`. When the listener uses `0.0.0.0`, the runtime
   resolves the machine's preferred local IPv4 and writes
   `direct.tcp=<lan-ip>:<listen-port>` (and likewise for UDP) in the status
-  file. Friends can use that direct address on the same LAN. Making the
-  listener reachable across the internet is the job of optional external
-  tooling (public IP, port mapping, VPN); no such tooling is embedded here.
+  file. Friends can use that direct address on the same LAN. For connections
+  across the internet, the operator provides a public IP, port mapping or VPN
+  that reaches the host listener.
 - **Join**: `target_host:target_port` is the peer's direct address (IP or
   domain). The join listener exposes the service on `127.0.0.1:listen_port`
   for the local game and dials the resolved `direct.tcp`/`direct.udp` address.
@@ -61,10 +63,9 @@ client is handed to a worker thread that:
 3. Copies bytes in both directions, counting them for status.
 4. Closes both sockets when either direction ends or shutdown is requested.
 
-The worker is intentionally per-connection and blocking; a game LAN/co-op
-session usually has a handful of connections, and this keeps error behaviour
-easy to inspect. Inactive sockets do not block shutdown for more than the
-configured send/connect timeout.
+Each connection has a blocking worker; a game LAN/co-op session usually has a
+handful of connections, and this keeps error behaviour easy to inspect.
+Shutdown waits at most the configured send/connect timeout.
 
 ## UDP relay
 
@@ -82,8 +83,8 @@ activity. Replies are sent back to the peer through the listener socket.
 Sessions idle longer than `idle_timeout_sec` are closed. The number of
 sessions is capped by the configured limit and Windows `FD_SETSIZE`.
 
-This mapping is what lets a host-side UDP relay serve multiple joiners without
-merging their data into a single target socket.
+This mapping lets a host-side UDP relay serve multiple joiners while keeping
+their data in separate target sockets.
 
 ## Detection and status
 
@@ -111,16 +112,16 @@ The INI is parsed into `BridgeConfig` and validated before any listener is
 started. Host defaults `listen_host` to `0.0.0.0` and `target_host` to
 `127.0.0.1`; join defaults `listen_host` to `127.0.0.1` and requires
 `target_host`. TCP and UDP each have an enabled switch, independent ports and
-independent target settings. No FRP-specific keys exist.
+independent target settings.
 
 ## Optional external port mapping
 
 If the host cannot be reached directly, an external service may forward the
 host's `listen_port` to a public `remotePort`. A joiner then treats that
 public domain/IP and port as its direct `target_host`/`target_port`. The
-examples under `examples/optional-frp/` are documentation for such an external
-setup only; none of it is linked, invoked, bundled as a binary or configured
-by the bridge.
+examples under `examples/optional-frp/` show how a public `remotePort` maps to
+the host `listen_port`, and how the join side uses the public address as its
+direct target.
 
 ## What a Steam SNS adapter would add
 
@@ -134,13 +135,13 @@ The planned adapter would need to:
 - serialize P2P messages over the same configurable TCP/UDP bridge;
 - handle game-specific initialization and anti-cheat compatibility.
 
-That is a separate, much larger layer than the transport bridge here and
-should be tested game-by-game. It is intentionally not claimed as done in
-v0.1.1.
+This adapter is a separate layer and needs game-by-game testing. v0.1.2 covers
+the direct-IP transport bridge.
 
 ## Trust boundary
 
-The bridge does not bypass purchase checks or unlock entitlements. It does
-inject a DLL into the game, so it is visible to anti-cheat and may be blocked
-by protected titles. The data path is not encrypted by the bridge itself;
-users must secure any public/external tunnel themselves (TLS/token, VPN, etc.).
+The bridge uses the real Steam client and does not bypass purchase checks or
+unlock entitlements. It injects a DLL into the game, so anti-cheat systems can
+detect or block it; check the game EULA and anti-cheat policy before use, and
+limit use to games you own and private sessions. The bridge forwards data
+as-is; secure public links with TLS/token, a VPN or another trusted tunnel.
