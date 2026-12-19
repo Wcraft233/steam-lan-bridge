@@ -2,14 +2,16 @@
 
 配置文件是 UTF-8 的 INI 风格文本，默认从 DLL 同目录的 `slb_config.ini` 读取；`slb_launch.exe --config <path>` 会通过环境变量 `SLB_CONFIG` 覆盖路径。注释以 `;` 或 `#` 开头，可独占一行，也可放在值后的行尾（`#`/`;` 前需要有空白）。
 
+SteamLanBridge 只处理**直连 IP/域名和端口**。FRP、云服务器端口转发、VPN 等都属于程序外的可选手段，不出现在配置项中，也不是依赖。
+
 ## `[bridge]`
 
 | 键 | 允许值 | 默认 | 说明 |
 |---|---|---|---|
-| `role` | `host` / `join` | `host` | 决定监听地址的默认值和日志角色；传输桥本身是对称的 |
+| `role` | `host` / `join` | `host` | 决定直连地址显示方式和监听地址默认值；传输桥本身是对称的 |
 | `log_level` | `debug` / `info` / `warn` / `error` | `info` | 日志级别 |
 | `log_file` | 路径 | `slb.log` | 相对路径以配置文件所在目录为基准 |
-| `status_file` | 路径 | `slb_status.txt` | 状态文件，包含检测和转发统计 |
+| `status_file` | 路径 | `slb_status.txt` | 状态文件，包含直连地址、检测和转发统计 |
 
 ## `[tcp]` / `[udp]`
 
@@ -19,10 +21,10 @@
 |---|---|---|
 | `enabled` | `false` | 是否启用该协议 |
 | `listen_host` | host：`0.0.0.0`；join：`127.0.0.1` | 监听地址 |
-| `listen_port` | 无，启用时必填 | 1–65535；FRP 的 `localPort` 应指向这里（主机），或游戏应连接这里（加入端） |
-| `target_host` | host：`127.0.0.1`；join：无，必填 | 目标 IPv4 或可解析为 A 记录的域名；主机通常填 `127.0.0.1`，加入端填 FRP 公网域名 |
-| `target_port` | 无，启用时必填 | 1–65535；主机填游戏本地端口，加入端填 FRP `remotePort` |
-| `connect_timeout_ms` | `3000` | 100–60000；目标 TCP 连接或 DNS 解析的超时 |
+| `listen_port` | 无，启用时必填 | 1–65535。主机：向朋友开放的直连端口；加入端：游戏连接的本地端口 |
+| `target_host` | host：`127.0.0.1`；join：无，必填 | 直连 IPv4 或可解析为 A 记录的域名。主机通常填 `127.0.0.1`；加入端填对方的直连 IP/域名 |
+| `target_port` | 无，启用时必填 | 1–65535。主机：游戏自身的本地端口；加入端：对方的直连端口 |
+| `connect_timeout_ms` | `3000` | 100–60000；目标 TCP 连接/DNS 解析超时 |
 | `idle_timeout_sec` | `120` | 1–86400；UDP 会话空闲回收时间（TCP 忽略） |
 
 额外行为：
@@ -42,6 +44,32 @@
 | `exclude_ports` | 空 | 逗号分隔的端口列表，例如 `27036,27060`；模组自己的监听端口会自动排除 |
 
 检测结果是在**当前进程**（即被注入的游戏进程）内调用 `GetExtendedTcpTable` / `GetExtendedUdpTable` 得到的 IPv4 套接字统计。它看不到 Steam 客户端进程里的流量，也不是抓包器。
+
+## 状态与日志字段
+
+`slb_status.txt` 主要由以下几类字段组成：
+
+| 字段 | 含义 |
+|---|---|
+| `bridge.mode=direct-connect` | 固定标识：直连桥模式 |
+| `role` | `host` 或 `join` |
+| `tcp.enabled` / `udp.enabled` | 该协议是否启用 |
+| `tcp.listen` / `udp.listen` | 模组实际绑定的本地地址 |
+| `tcp.target` / `udp.target` | 解析后的目标 IP 地址（`target_host` 的解析结果） |
+| `tcp.bound_port` / `udp.bound_port` | 实际绑定的端口 |
+| `direct.tcp` / `direct.udp` | **程序显示给用户的直连 IP:端口**：主机显示本机 LAN IP + `listen_port`（如果监听非 `0.0.0.0` 则显示绑定地址）；加入端显示填写的对方直连地址解析后的 `IP:端口` |
+| `tcp.active_connections` / `tcp.total_connections` | 当前/累计 TCP 连接数 |
+| `udp.active_sessions` | 当前 UDP 会话数 |
+| `tcp.bytes_forwarded` / `udp.bytes_forwarded` | 经桥转发的字节总数（双向合计） |
+| `udp.datagrams_forwarded` | 经桥转发的 UDP 数据报总数（双向合计） |
+| `detected.tcp` / `detected.udp` | 游戏进程套接字表中是否看到对应协议 |
+| `detected.tcp_listeners` | 当前进程监听中的 TCP 本地端口 |
+| `detected.tcp_other_connections` | 当前进程非监听 TCP 连接条数 |
+| `detected.udp_ports` | 当前进程绑定的 UDP 本地端口 |
+| `detected.summary` | TCP/UDP 是否被检测到 |
+| `forwarded.active_protocols` | 真实有字节转发过的协议（比套接字表更可信） |
+
+`slb.log` 记录启动、配置错误、桥就绪、直连地址、检测和转发关闭时的统计；`log_level=debug` 时会为每个 TCP 连接/UDP 会话记录更详细的信息。
 
 ## 路径与环境变量
 
@@ -68,4 +96,18 @@ enabled=true
 
 ## 示例：只转发 TCP
 
-如果状态文件显示 `detected.tcp=yes`、`detected.udp=no`，可以只启用 `[tcp]`，关闭 `[udp]`，FRP 也只配置一个 TCP proxy。TCP 与 UDP 的本地监听端口可以不同，目标端口也可以不同。
+如果状态文件显示 `detected.tcp=yes`、`detected.udp=no`，可以只启用 `[tcp]`，关闭 `[udp]`。TCP 与 UDP 的监听端口和目标端口都可以分别配置。
+
+## 示例：同 LAN 直连
+
+主机用 `role=host`，`listen_port=30001`，`target_port=27015`。主机状态文件显示：
+
+```text
+direct.tcp=192.168.1.50:30001
+```
+
+加入端把 `target_host=192.168.1.50`、`target_port=30001` 填好，游戏连接 `127.0.0.1:27015` 即可。整个流程不需要 FRP。
+
+## 可选的外部端口映射
+
+如果主机只拥有内网地址，可在程序外用 FRP 等工具把主机的 `listen_port` 映射到公网。此时加入端填的是**映射后的出口域名/IP 和端口**，仍然只体现为“直连 IP/域名 + 端口”。相关示例集中在 [examples/optional-frp](../examples/optional-frp/README.md)，不属于程序核心功能。

@@ -1,13 +1,16 @@
 # Architecture
 
-## Scope of v0.1
+## Scope of v0.1.1
 
-SteamLanBridge v0.1 is a generic **transport bridge**. It provides the
-host → mod → FRP → mod → join pipeline and protocol/port reporting. It does
-not implement SteamNetworkingSockets, Steam lobbies, EOS, Photon or any other
-game backend. If a game has no way to address an IP/port at all, a compatible
-SNS adapter (or a per-game redirect mod) is still required; that adapter is a
-roadmap item, not part of this release.
+SteamLanBridge is a generic **direct-IP transport bridge**. At its core it
+provides the host → mod → direct IP/port → mod → join pipeline and
+protocol/port reporting. FRP or any other port-mapping service is an optional
+external deployment detail and is not part of the program.
+
+This release does not implement SteamNetworkingSockets, Steam lobbies, EOS,
+Photon or any other game backend. If a game has no way to address an IP/port
+at all, a compatible SNS adapter (or a per-game redirect mod) is still
+required; that adapter is a roadmap item, not part of this release.
 
 ## Process model
 
@@ -26,6 +29,27 @@ The bootstrap thread:
 
 Alternatively, a compatible mod loader can load `SteamLanBridge.dll` directly
 and set `SLB_CONFIG` as an environment variable.
+
+## Direct-address model
+
+The bridge is symmetric; `role=host` and `role=join` change how the local
+direct address is presented and which defaults are used.
+
+- **Host**: a game-facing target, normally `127.0.0.1:<game-port>`, is exposed
+  on `listen_host:listen_port`. When the listener uses `0.0.0.0`, the runtime
+  resolves the machine's preferred local IPv4 and writes
+  `direct.tcp=<lan-ip>:<listen-port>` (and likewise for UDP) in the status
+  file. Friends can use that direct address on the same LAN. Making the
+  listener reachable across the internet is the job of optional external
+  tooling (public IP, port mapping, VPN); no such tooling is embedded here.
+- **Join**: `target_host:target_port` is the peer's direct address (IP or
+  domain). The join listener exposes the service on `127.0.0.1:listen_port`
+  for the local game and dials the resolved `direct.tcp`/`direct.udp` address.
+
+`DetectLocalIPv4` is only used for host display. It picks a non-loopback IPv4
+from the local hostname resolution, preferring RFC 1918 addresses. On
+multi-homed machines the displayed address may be one of several valid LAN
+addresses; the real tunnel/route is whatever the operator configures.
 
 ## TCP relay
 
@@ -77,8 +101,9 @@ game sockets may appear. Real forwarded bytes (`tcp.bytes_forwarded`,
 confirmation that traffic is going through the bridge.
 
 The status thread writes the text snapshot every `interval_ms` to
-`status_file`. The logger writes to `log_file` with timestamps and levels; it
-also mirrors to the debugger via `OutputDebugStringW`.
+`status_file`, including the `direct.tcp` / `direct.udp` display lines. The
+logger writes to `log_file` with timestamps and levels; it also mirrors to the
+debugger via `OutputDebugStringW`.
 
 ## Configuration
 
@@ -86,7 +111,16 @@ The INI is parsed into `BridgeConfig` and validated before any listener is
 started. Host defaults `listen_host` to `0.0.0.0` and `target_host` to
 `127.0.0.1`; join defaults `listen_host` to `127.0.0.1` and requires
 `target_host`. TCP and UDP each have an enabled switch, independent ports and
-independent target settings.
+independent target settings. No FRP-specific keys exist.
+
+## Optional external port mapping
+
+If the host cannot be reached directly, an external service may forward the
+host's `listen_port` to a public `remotePort`. A joiner then treats that
+public domain/IP and port as its direct `target_host`/`target_port`. The
+examples under `examples/optional-frp/` are documentation for such an external
+setup only; none of it is linked, invoked, bundled as a binary or configured
+by the bridge.
 
 ## What a Steam SNS adapter would add
 
@@ -102,12 +136,11 @@ The planned adapter would need to:
 
 That is a separate, much larger layer than the transport bridge here and
 should be tested game-by-game. It is intentionally not claimed as done in
-v0.1.
+v0.1.1.
 
 ## Trust boundary
 
 The bridge does not bypass purchase checks or unlock entitlements. It does
 inject a DLL into the game, so it is visible to anti-cheat and may be blocked
 by protected titles. The data path is not encrypted by the bridge itself;
-users must secure the tunnel (FRP TLS/token, VPN, etc.).
-
+users must secure any public/external tunnel themselves (TLS/token, VPN, etc.).

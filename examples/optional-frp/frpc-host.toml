@@ -1,4 +1,4 @@
-# FRP v0.52+ (TOML) host-side client example.
+# 可选外部示例：FRP v0.52+ (TOML) 主机侧客户端。FRP 不包含在程序中。
 # Run on the host PC:  frpc.exe -c frpc-host.toml
 # The join side does NOT run frpc; its mod connects directly to the public
 # server domain and the two remotePort values below.
@@ -22,4 +22,3 @@ type = "udp"
 localIP = "127.0.0.1"
 localPort = 30002
 remotePort = 30002
-

@@ -4,6 +4,7 @@
 
 #include "config.h"
 #include "detector.h"
+#include "runtime.h"
 #include "tcp_bridge.h"
 #include "udp_bridge.h"
 
@@ -15,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <thread>
 #include <vector>
@@ -205,14 +207,14 @@ status_file=status\join.txt
 enabled=true
 listen_host=127.0.0.1
 listen_port=27015
-target_host=frp.example.com
+target_host=host.example.com
 target_port=30001
 connect_timeout_ms=2500
 
 [udp]
 enabled=true
 listen_port=27015
-target_host=frp.example.com
+target_host=host.example.com
 target_port=30002
 idle_timeout_sec=33
 
@@ -231,7 +233,7 @@ exclude_ports=27036, 27060
     SLB_CHECK(config.role == slb::Role::Join);
     SLB_CHECK(config.tcp.enabled);
     SLB_CHECK(config.tcp.listen_port == 27015);
-    SLB_CHECK(config.tcp.target_host == "frp.example.com");
+    SLB_CHECK(config.tcp.target_host == "host.example.com");
     SLB_CHECK(config.tcp.target_port == 30001);
     SLB_CHECK(config.tcp.connect_timeout_ms == 2500);
     SLB_CHECK(config.udp.enabled);
@@ -380,6 +382,45 @@ bool TestSocketDetector() {
     return true;
 }
 
+bool TestRuntimeJoinDirectDisplay() {
+    const std::wstring status_path = TempPath(L"runtime_status.txt");
+    const std::wstring log_path = TempPath(L"runtime_log.txt");
+    std::error_code ec;
+    std::filesystem::remove(status_path, ec);
+
+    slb::BridgeConfig config;
+    config.role = slb::Role::Join;
+    config.tcp.enabled = true;
+    config.tcp.listen_host = "127.0.0.1";
+    config.tcp.listen_port = 0;
+    config.tcp.target_host = "localhost";
+    config.tcp.target_port = 51888;
+    config.udp.enabled = false;
+    config.detection.enabled = true;
+    config.detection.interval_ms = 100;
+    config.log_level = "error";
+    config.log_file = slb::WideToUtf8(log_path);
+    config.status_file = slb::WideToUtf8(status_path);
+
+    slb::BridgeRuntime runtime;
+    std::string error;
+    SLB_CHECK(runtime.Start(config, error));
+    std::string status_text;
+    const bool wrote = WaitUntil([&] {
+        std::ifstream input(std::filesystem::path(status_path));
+        if (!input) return false;
+        status_text.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+        return status_text.find("bridge.mode=direct-connect\n") != std::string::npos &&
+               status_text.find("direct.tcp=127.0.0.1:51888\n") != std::string::npos;
+    });
+    SLB_CHECK(wrote);
+    SLB_CHECK(status_text.find("role=join\n") != std::string::npos);
+    runtime.Stop();
+    std::filesystem::remove(status_path, ec);
+    std::filesystem::remove(log_path, ec);
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -399,6 +440,7 @@ int main() {
         {"TCP bridge echo relay", TestTcpBridge},
         {"UDP bridge echo relay", TestUdpBridge},
         {"socket protocol detector", TestSocketDetector},
+        {"runtime join direct-address display", TestRuntimeJoinDisplay},
     };
 
     for (const TestCase& test : tests) {

@@ -97,6 +97,9 @@ try {
         param($text)
         $text -match "(?m)^tcp\.listen=127\.0\.0\.1:$tcpListen$" -and
         $text -match "(?m)^udp\.listen=127\.0\.0\.1:$udpListen$" -and
+        $text -match "(?m)^direct\.tcp=127\.0\.0\.1:$tcpListen$" -and
+        $text -match "(?m)^direct\.udp=127\.0\.0\.1:$udpListen$" -and
+        $text -match "(?m)^bridge\.mode=direct-connect$" -and
         $text -match "(?m)^detected\.tcp=yes$" -and
         $text -match "(?m)^detected\.tcp_listeners=.*\b$tcpTarget\b" -and
         $text -match "(?m)^detected\.udp=yes$" -and
@@ -148,7 +151,7 @@ try {
         $text -match "(?m)^forwarded\.active_protocols=.*TCP" -and
         $text -match "(?m)^forwarded\.active_protocols=.*UDP"
     }
-    Write-Output "Injection smoke test passed: TCP echo, UDP echo, socket detection and traffic counters all work."
+    Write-Output "Injection smoke test passed: direct-address display, TCP echo, UDP echo, socket detection and traffic counters all work."
     Write-Output (($finalStatus -split "`n") | Where-Object { $_ -match "^(tcp|udp)\.(total|bytes)|^forwarded\.|^detected\.summary" })
 } catch {
     if (Test-Path -LiteralPath $statusFile) {

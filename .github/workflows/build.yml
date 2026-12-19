@@ -46,7 +46,7 @@ jobs:
           Copy-Item "build/bin/Release/slb_launch.exe" "$stage/"
           Copy-Item "README.md", "LICENSE" "$stage/"
           New-Item -ItemType Directory -Force -Path "$stage/examples" | Out-Null
-          Copy-Item "examples/*" "$stage/examples/"
+          Copy-Item "examples/*" "$stage/examples/" -Recurse -Force
           Copy-Item "docs" "$stage/docs" -Recurse -ErrorAction SilentlyContinue
           Compress-Archive -Path "$stage/*" -DestinationPath "dist/SteamLanBridge-$arch.zip" -Force
           Get-FileHash "dist/SteamLanBridge-$arch.zip" -Algorithm SHA256 | ForEach-Object {

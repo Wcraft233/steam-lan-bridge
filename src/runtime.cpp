@@ -1,6 +1,7 @@
 #include "runtime.h"
 
 #include "log.h"
+#include "net.h"
 #include "tcp_bridge.h"
 #include "udp_bridge.h"
 
@@ -45,6 +46,39 @@ std::string FormatPorts(const std::vector<uint16_t>& ports) {
     return out.str();
 }
 
+std::string DetectLocalIPv4() {
+    char hostname[256]{};
+    if (gethostname(hostname, static_cast<int>(sizeof(hostname))) != 0) return "127.0.0.1";
+
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* result = nullptr;
+    if (getaddrinfo(hostname, nullptr, &hints, &result) != 0) return "127.0.0.1";
+
+    std::string fallback;
+    for (addrinfo* entry = result; entry != nullptr; entry = entry->ai_next) {
+        if (entry->ai_family != AF_INET || entry->ai_addrlen < sizeof(sockaddr_in)) continue;
+        const auto* address = reinterpret_cast<const sockaddr_in*>(entry->ai_addr);
+        const uint32_t host_order = ntohl(address->sin_addr.s_addr);
+        const uint8_t first = static_cast<uint8_t>((host_order >> 24) & 0xFF);
+        if (first == 127 || host_order == 0) continue;
+
+        char text[INET_ADDRSTRLEN]{};
+        if (inet_ntop(AF_INET, &address->sin_addr, text, sizeof(text)) == nullptr) continue;
+        const uint8_t second = static_cast<uint8_t>((host_order >> 16) & 0xFF);
+        const bool is_private =
+            first == 10 || (first == 172 && second >= 16 && second <= 31) || (first == 192 && second == 168);
+        if (is_private) {
+            freeaddrinfo(result);
+            return text;
+        }
+        if (fallback.empty()) fallback = text;
+    }
+    if (result != nullptr) freeaddrinfo(result);
+    return fallback.empty() ? "127.0.0.1" : fallback;
+}
+
 }  // namespace
 
 BridgeRuntime::BridgeRuntime() = default;
@@ -57,10 +91,12 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
     }
 
     config_ = config;
+    local_ipv4_ = DetectLocalIPv4();
     InitLogger(config_.log_file, config_.log_level);
     SLB_LOG_INFO("SteamLanBridge %s starting (pid=%lu, role=%s)", SLB_VERSION,
                  static_cast<unsigned long>(GetCurrentProcessId()), RoleName(config_.role));
     SLB_LOG_INFO("config=%s", config_.config_path.c_str());
+    SLB_LOG_INFO("local IPv4 for direct display: %s", local_ipv4_.c_str());
 
     if (!config_.tcp.enabled && !config_.udp.enabled && !config_.detection.enabled) {
         error = "nothing to do: TCP, UDP and detection are all disabled";
@@ -156,6 +192,7 @@ std::string BridgeRuntime::BuildStatus(const DetectionSnapshot& snapshot) const 
     out << "updated=" << LocalTimestamp() << "\n";
     out << "pid=" << GetCurrentProcessId() << "\n";
     out << "role=" << RoleName(config_.role) << "\n";
+    out << "bridge.mode=direct-connect\n";
     out << "config=" << config_.config_path << "\n";
 
     if (tcp_bridge_) {
@@ -180,6 +217,24 @@ std::string BridgeRuntime::BuildStatus(const DetectionSnapshot& snapshot) const 
         out << "udp.bytes_forwarded=" << udp_bridge_->BytesForwarded() << "\n";
     } else {
         out << "udp.enabled=false\n";
+    }
+
+    if (config_.role == Role::Join) {
+        if (tcp_bridge_) out << "direct.tcp=" << tcp_bridge_->TargetText() << "\n";
+        if (udp_bridge_) out << "direct.udp=" << udp_bridge_->TargetText() << "\n";
+    } else {
+        if (tcp_bridge_) {
+            const bool wildcard = config_.tcp.listen_host == "0.0.0.0";
+            out << "direct.tcp="
+                << (wildcard ? local_ipv4_ + ":" + std::to_string(tcp_bridge_->BoundPort()) : tcp_bridge_->ListenText())
+                << "\n";
+        }
+        if (udp_bridge_) {
+            const bool wildcard = config_.udp.listen_host == "0.0.0.0";
+            out << "direct.udp="
+                << (wildcard ? local_ipv4_ + ":" + std::to_string(udp_bridge_->BoundPort()) : udp_bridge_->ListenText())
+                << "\n";
+        }
     }
 
     out << "detection.enabled=" << (config_.detection.enabled ? "true" : "false") << "\n";
