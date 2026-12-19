@@ -67,6 +67,7 @@ GUI 从发布包 `SteamLanBridge-Gui-win-x64.zip` 运行，自包含 .NET 运行
 - 安装完成后，“启动游戏”调用安装目录中的 `slb_launch.exe`，把游戏路径和 `slb_config.ini` 传入。日志 `slb.log` 与状态 `slb_status.txt` 写在同目录。
 - “打开安装目录”用于查看日志、状态和配置文件。
 - “卸载模组”只会删除 `%LOCALAPPDATA%\SteamLanBridge\installs\` 下由本程序管理的安装目录，并清除安装记录。游戏本体目录和存档不受影响。若游戏正在使用 DLL，请先退出游戏再卸载。
+- 设置环境变量 `SLB_DATA_DIR` 可以把 `state.json` 和 `installs` 放到其他目录；默认值为 `%LOCALAPPDATA%\SteamLanBridge`。
 
 ## 已知范围
 
