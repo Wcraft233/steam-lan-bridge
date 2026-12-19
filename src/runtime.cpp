@@ -82,7 +82,13 @@ std::string DetectLocalIPv4() {
 }  // namespace
 
 BridgeRuntime::BridgeRuntime() = default;
-BridgeRuntime::~BridgeRuntime() { Stop(); }
+BridgeRuntime::~BridgeRuntime() {
+    Stop();
+    if (wsa_started_) {
+        WSACleanup();
+        wsa_started_ = false;
+    }
+}
 
 bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
     if (running_.load()) {
@@ -91,11 +97,21 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
     }
 
     config_ = config;
-    local_ipv4_ = DetectLocalIPv4();
     InitLogger(config_.log_file, config_.log_level);
     SLB_LOG_INFO("SteamLanBridge %s starting (pid=%lu, role=%s)", SLB_VERSION,
                  static_cast<unsigned long>(GetCurrentProcessId()), RoleName(config_.role));
     SLB_LOG_INFO("config=%s", config_.config_path.c_str());
+
+    WSADATA wsa_data{};
+    const int wsa_result = WSAStartup(MAKEWORD(2, 2), &wsa_data);
+    if (wsa_result != 0) {
+        error = "WSAStartup failed: " + WsaErrorText(wsa_result);
+        SLB_LOG_ERROR("%s", error.c_str());
+        return false;
+    }
+    wsa_started_ = true;
+
+    local_ipv4_ = DetectLocalIPv4();
     SLB_LOG_INFO("local IPv4 for direct display: %s", local_ipv4_.c_str());
 
     if (!config_.tcp.enabled && !config_.udp.enabled && !config_.detection.enabled) {
@@ -184,6 +200,10 @@ void BridgeRuntime::Stop() {
         udp_bridge_.reset();
     }
     SLB_LOG_INFO("SteamLanBridge stopped");
+    if (wsa_started_) {
+        WSACleanup();
+        wsa_started_ = false;
+    }
 }
 
 std::string BridgeRuntime::BuildStatus(const DetectionSnapshot& snapshot) const {

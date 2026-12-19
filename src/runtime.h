@@ -39,6 +39,7 @@ private:
     std::thread status_thread_;
     std::chrono::steady_clock::time_point started_at_;
     std::string local_ipv4_;
+    bool wsa_started_ = false;
 };
 
 }  // namespace slb
