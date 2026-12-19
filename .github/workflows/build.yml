@@ -109,6 +109,13 @@ jobs:
           -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
           -p:DebugType=None -o dist/gui-publish
 
+      - name: GUI startup smoke test
+        shell: pwsh
+        run: |
+          $process = Start-Process -FilePath "dist/gui-publish/SteamLanBridge.Gui.exe" -ArgumentList "--smoke-ui" -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw "GUI startup smoke test failed with exit code $($process.ExitCode)" }
+          Write-Output "GUI startup smoke test passed."
+
       - name: Package GUI
         shell: pwsh
         run: |
