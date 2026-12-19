@@ -17,6 +17,7 @@ public sealed class MainForm : Form
 
     public MainForm()
     {
+        Diagnostics.Trace("MainForm ctor start");
         Text = "SteamLanBridge";
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(1120, 700);
@@ -169,24 +170,31 @@ public sealed class MainForm : Form
         root.Controls.Add(footerRule, 0, 3);
         root.Controls.Add(footer, 0, 4);
         Controls.Add(root);
+        Diagnostics.Trace("MainForm ctor controls ready");
 
         Shown += async (_, _) => await OnShownAsync();
     }
 
     private async Task OnShownAsync()
     {
+        Diagnostics.Trace("OnShownAsync enter");
         try
         {
             _split.SplitterDistance = Math.Max(_split.Panel1MinSize, _split.ClientSize.Width - 360);
+            Diagnostics.Trace("splitter set " + _split.SplitterDistance);
         }
         catch (InvalidOperationException)
         {
+            Diagnostics.Trace("splitter set failed");
         }
 
         LoadState();
+        Diagnostics.Trace("state loaded");
         RefreshList();
         ResizeListColumns();
+        Diagnostics.Trace("list refreshed");
         await ScanSteamAsync();
+        Diagnostics.Trace("OnShownAsync done");
     }
 
     private void LoadState()
@@ -228,9 +236,11 @@ public sealed class MainForm : Form
         _scanning = true;
         _scanButton.Enabled = false;
         _statusLabel.Text = "正在扫描 Steam 游戏…";
+        Diagnostics.Trace("ScanSteamAsync begin");
         try
         {
             SteamScanResult result = await Task.Run(() => _scanner.ScanAll());
+            Diagnostics.Trace("ScanSteamAsync scan returned; disposed=" + IsDisposed);
             if (IsDisposed) return;
             GameLibrary.MergeSteam(_state, result.Games, _engineDetector);
             SaveState();
@@ -247,6 +257,7 @@ public sealed class MainForm : Form
             {
                 _statusLabel.Text = $"已从 Steam 读取 {result.Games.Count} 个游戏。";
             }
+            Diagnostics.Trace("ScanSteamAsync updated UI");
         }
         catch (Exception ex)
         {
@@ -260,6 +271,7 @@ public sealed class MainForm : Form
         {
             _scanning = false;
             if (!IsDisposed) _scanButton.Enabled = true;
+            Diagnostics.Trace("ScanSteamAsync finally");
         }
     }
 

@@ -112,7 +112,9 @@ jobs:
       - name: GUI startup smoke test
         shell: pwsh
         run: |
+          $env:SLB_GUI_TRACE = Join-Path $PWD "dist/gui-trace.log"
           $process = Start-Process -FilePath "dist/gui-publish/SteamLanBridge.Gui.exe" -ArgumentList "--smoke-ui" -PassThru -Wait
+          if (Test-Path "dist/gui-trace.log") { Get-Content "dist/gui-trace.log" }
           if ($process.ExitCode -ne 0) { throw "GUI startup smoke test failed with exit code $($process.ExitCode)" }
           Write-Output "GUI startup smoke test passed."
 
