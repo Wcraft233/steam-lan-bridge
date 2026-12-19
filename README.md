@@ -8,9 +8,12 @@ Windows 游戏的 TCP/UDP 直连联机 Mod：主机端把游戏端口开放为�
 
 桌面 GUI 可扫描 Steam 游戏或手动添加 exe，读取 PE 头判断 x86/x64，按位数安装模组，并管理启动、配置和卸载。引擎列提供 Unity、Unreal Engine、Godot 的基础探测，探测接口为后续引擎适配预留。
 
+可选的 Steam P2P 接管会在真实 Steam 完成登录后替换 `ISteamNetworkingSockets` 的数据面，让只提供 Steam 大厅入口的游戏也走直连桥（x64 实验性）。Unity Mono 和 Unreal 工程提供 [BepInEx 5 / UE4SS 外壳](docs/INTEGRATIONS.md)。
+
 ## 功能
 
 - 桌面 GUI：扫描 Steam 游戏库、手动添加可执行文件、位数识别、引擎基础探测、安装/卸载模组。
+- GUI 内编辑角色、TCP/UDP 端口、直连地址和 Steam P2P 接管开关；桥开始转发时在屏幕右上角显示临时提示。
 - 在游戏进程中加载 `SteamLanBridge.dll`。
 - **TCP 与 UDP 独立配置**：分别设置直连监听端口、目标地址与目标端口。
 - **直连地址显示**：主机状态文件输出 `direct.tcp` / `direct.udp`，例如 `192.168.1.50:30001`；加入端把填写的域名与端口解析后写入同名字段。
@@ -19,6 +22,8 @@ Windows 游戏的 TCP/UDP 直连联机 Mod：主机端把游戏端口开放为�
   - 主机：`本机直连端口 -> 127.0.0.1:游戏端口`
   - 加入端：`127.0.0.1:游戏期望端口 -> 对方直连 IP/域名:端口`
 - 用 `slb_launch.exe` 把 DLL 注入游戏；也可在启动前设置 `SLB_CONFIG`，由 Mod Loader 加载 DLL。
+- 实验性 Steam SNS 接管：保留真实 Steam 登录、好友和大厅，把 `ConnectP2P`、消息、轮询组和连接状态回调转到同一条直连桥。详见 [docs/SNS_ADAPTER.md](docs/SNS_ADAPTER.md)。
+- BepInEx 5（Unity Mono x64/x86）和 UE4SS（Unreal x64）加载外壳。详见 [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md)。
 
 ## 链路
 
@@ -45,8 +50,9 @@ Windows 游戏的 TCP/UDP 直连联机 Mod：主机端把游戏端口开放为�
 1. 程序启动后自动扫描 Steam 库；可随时点击“扫描 Steam 游戏”刷新，或点击“添加游戏…”选择不在 Steam 库中的 exe。
 2. 在左侧列表选择游戏，右侧显示位数、引擎和状态。要操作未出现在列表里的游戏，使用“添加游戏…”。
 3. 点击“安装模组”，程序按游戏位数选择 x64 或 x86 模组文件，连同启动器和默认配置复制到 `%LOCALAPPDATA%\SteamLanBridge\installs\<游戏>`。
-4. 点击“编辑配置”，按游戏端口填写主机端或加入端的直连地址、端口和协议；点击“启动游戏”通过模组启动。
-5. 已安装的游戏可点击“卸载模组”，删除安装目录中的模组、配置和状态文件；游戏本体不受影响。
+4. 点击“编辑配置”，在窗口中填写角色、启用的 TCP/UDP 协议、监听端口、目标直连 IP/域名与端口、超时和 Steam P2P 接管开关，保存后写入 `slb_config.ini`。
+5. 点击“启动游戏”通过模组启动。桥检测到连接并开始转发时，屏幕右上角显示约 4 秒的“已接管联机转发”提示，可点击关闭；独占全屏下可能被游戏遮住，建议使用窗口化或无边框窗口。
+6. 已安装的游戏可点击“卸载模组”，删除安装目录中的模组、配置和状态文件；游戏本体不受影响。
 
 详细说明见 [docs/GUI.md](docs/GUI.md)。
 
@@ -231,16 +237,15 @@ max_port=65535
 - 运行 `slb_tests`：配置解析、TCP 回显转发、UDP 回显转发、TCP/UDP 套接字检测；
 - 运行 **注入端到端冒烟测试**：`slb_launch.exe` 启动并注入真实子进程，DLL 自动检测该进程的 TCP/UDP 端口，经注入后的桥完成 TCP echo 和 UDP echo，并验证直连地址显示、状态与字节计数；
 - 运行 GUI 服务测试：PE 位数读取、引擎探测、Steam 库扫描、安装/卸载目录安全管理与状态读写；发布自包含的 Windows x64 图形界面；
+- 构建 BepInEx 5 外壳和 UE4SS 脚本包，随 Release 一起发布；
 - 打包运行文件与示例文件，上传 artifacts；推送 `v*` tag 时自动创建 GitHub Release。
 
-当前版本：`v0.2.0`。提交和标签触发的构建与测试都在 GitHub Actions 上完成；本地开发环境为 Windows、.NET 8 SDK、Visual Studio 和 CMake 3.24+。
+当前版本：`v0.3.0`。提交和标签触发的构建与测试都在 GitHub Actions 上完成；本地开发环境为 Windows、.NET 8 SDK、Visual Studio 和 CMake 3.24+。
 
 ## 后续工作
 
-- **Steam SNS 适配器**：保留真实 Steam 登录和大厅，接管 `ConnectP2P` 等 P2P 数据面，让只提供 Steam 大厅入口的游戏也能走这条桥。
-- 针对 Unity、Unreal 等引擎的现成 BepInEx / MelonLoader / UE4SS 外壳。
-- 在 GUI 内直接编辑主机端/加入端参数，无需打开 INI 文件。
-- IPv6、更多协议、会话限额细分与连接并发优化。
+- Steam SNS 适配器的更多真实游戏兼容性测试，以及 `ISteamNetworkingMessages`、IL2CPP / MelonLoader 外壳。
+- GUI 内管理 BepInEx / UE4SS 外壳安装，以及直接查看运行日志。
 
 详细模块划分见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 

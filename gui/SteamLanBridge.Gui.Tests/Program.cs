@@ -263,16 +263,22 @@ internal static class Program
             loaded.Tcp.TargetHost = "host.example.com";
             loaded.Tcp.TargetPort = 31001;
             loaded.Udp.Enabled = false;
+            loaded.SteamEnabled = true;
             BridgeConfigFile.Save(path, loaded);
             BridgeSettings reloaded = BridgeConfigFile.Load(path);
             Check(reloaded.Role == "join" && reloaded.Tcp.TargetHost == "host.example.com", "join config did not persist");
             Check(reloaded.Tcp.TargetPort == 31001 && !reloaded.Udp.Enabled, "join ports/switch did not persist");
             Check(reloaded.Tcp.ListenHost == "127.0.0.1", "join listen host did not persist");
+            Check(reloaded.SteamEnabled, "Steam adapter flag did not persist");
 
             BridgeSettings invalid = BridgeSettings.CreateDefault();
             invalid.Role = "join";
             invalid.Tcp.TargetHost = "";
             Check(BridgeConfigFile.Validate(invalid).Count > 0, "empty join target should be rejected");
+            invalid = BridgeSettings.CreateDefault();
+            invalid.Tcp.Enabled = false;
+            invalid.SteamEnabled = true;
+            Check(BridgeConfigFile.Validate(invalid).Count > 0, "Steam adapter without TCP should be rejected");
         }
         finally
         {

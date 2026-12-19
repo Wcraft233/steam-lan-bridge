@@ -10,7 +10,7 @@ public sealed class Plugin : BaseUnityPlugin
 {
     public const string PluginGuid = "com.wcraft.steamlanbridge.bepinex5";
     public const string PluginName = "SteamLanBridge";
-    public const string PluginVersion = "0.2.0";
+    public const string PluginVersion = "0.3.0";
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr LoadLibraryW(string path);
@@ -35,4 +35,3 @@ public sealed class Plugin : BaseUnityPlugin
         Logger.LogInfo("SteamLanBridge native core loaded: " + nativePath);
     }
 }
-

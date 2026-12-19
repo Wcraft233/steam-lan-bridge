@@ -1,6 +1,6 @@
 # Architecture
 
-## Scope of v0.2.0
+## Scope of v0.3.0
 
 SteamLanBridge is a **direct-IP transport bridge**. The host exposes a local
 game port, and the join side connects through a configured IP/domain and port.
@@ -10,9 +10,10 @@ The program works with IP/port endpoints. When the host is behind NAT, an
 operator can place an external port-mapping service, such as FRP, in front of
 the host listener.
 
-The game needs a way to connect to an IP/port or a local listener. Games whose
-only entry point is Steam's `ConnectP2P(SteamID)` API need a
-SteamNetworkingSockets adapter; this is planned for a later version.
+The game can also be a Steam-P2P title whose only entry point is Steam's
+`ConnectP2P(SteamID)` API. Enabling `[steam] enabled=true` adds an experimental
+x64 adapter that keeps the real Steam login/lobby and routes SNS P2P traffic
+through the TCP bridge (see `SNS_ADAPTER.md`).
 
 ## Process model
 
@@ -123,21 +124,28 @@ examples under `examples/optional-frp/` show how a public `remotePort` maps to
 the host `listen_port`, and how the join side uses the public address as its
 direct target.
 
-## What a Steam SNS adapter would add
+## Steam SNS adapter
 
-Pure Steam-P2P games call `ConnectP2P(SteamID)` and send messages through
-`ISteamNetworkingSockets`; they never ask Windows to connect to a peer IP.
-The planned adapter would need to:
+`SteamSnsAdapter` is an optional layer owned by the bridge runtime. When
+enabled, the host binds an ephemeral loopback tunnel server and the TCP bridge
+targets it automatically. The join adapter dials the local join listener when
+the game calls `ConnectP2P`. After the real interface appears, the adapter
+patches selected `ISteamNetworkingSockets` vtable slots, queues synthetic
+connection-status callbacks captured from `SteamAPI_RegisterCallback`, and
+serializes SNS messages over a small TCP frame protocol. Poll groups,
+user-data, connection info, sending/receiving and status queries are handled.
+The design covers the host-server / join-client topology on x64 only. See
+`SNS_ADAPTER.md` for the limitations and validation status.
 
-- preserve real Steam login, ownership, lobbies and identity;
-- intercept P2P listen/connect/send/receive calls (and synthesize the
-  connection status callbacks the game expects);
-- serialize P2P messages over the same configurable TCP/UDP bridge;
-- handle game-specific initialization and anti-cheat compatibility.
+## GUI
 
-This adapter is a separate layer and needs game-by-game testing. v0.2.0 covers
-the direct-IP transport bridge and adds a Windows desktop manager for Steam
-library scanning, game bitness and engine display, and per-game install/uninstall.
+The .NET 8 WinForms manager scans Steam libraries and manifests, lets the
+user add arbitrary executables, reads PE machine fields, runs basic engine
+probes, installs per-game payloads, edits the bridge settings, launches the
+game and uninstalls only its managed directory. It samples `slb_status.txt`
+every 700 ms and shows a non-activating temporary toast when a managed game
+first has an active tunnel connection. BepInEx 5 and UE4SS packages provide
+alternative native loading paths; see `INTEGRATIONS.md`.
 
 ## Trust boundary
 

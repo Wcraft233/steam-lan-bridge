@@ -45,6 +45,14 @@
 
 检测数据来自**当前进程**（即被注入的游戏进程）通过 `GetExtendedTcpTable` / `GetExtendedUdpTable` 读取的 IPv4 套接字统计；Steam 客户端进程里的流量不在其中。
 
+## `[steam]`
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `enabled` | `false` | 启用实验性的 Steam SNS P2P 接管（x64）。同时要求 `[tcp] enabled=true` |
+
+主机端启用后，运行时会先启动一个仅监听本机回环地址的临时 SNS 隧道端口，并把 TCP 桥的目标改到该端口；因此主机配置里的 `tcp.target_host` / `tcp.target_port` 只用于普通直连模式。加入端启用后，SNS 适配器在游戏调用 `ConnectP2P` 时连接本机的 `tcp.listen_port`，再由原有 TCP 桥转发到 `target_host:target_port`。详见 [SNS_ADAPTER.md](SNS_ADAPTER.md)。
+
 ## 状态与日志字段
 
 `slb_status.txt` 主要由以下几类字段组成：
@@ -53,6 +61,8 @@
 |---|---|
 | `bridge.mode=direct-connect` | 固定标识：直连桥模式 |
 | `role` | `host` 或 `join` |
+| `steam.adapter` | `disabled`、`host` 或 `join` |
+| `steam.adapter.connections` | 当前被拦截的 SNS 连接数（启用接管时输出） |
 | `tcp.enabled` / `udp.enabled` | 该协议是否启用 |
 | `tcp.listen` / `udp.listen` | 模组实际绑定的本地地址 |
 | `tcp.target` / `udp.target` | 解析后的目标 IP 地址（`target_host` 的解析结果） |
