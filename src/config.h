@@ -34,6 +34,7 @@ struct BridgeConfig {
     BridgeEndpointConfig tcp;
     BridgeEndpointConfig udp;
     DetectionConfig detection;
+    bool steam_enabled = false;
 
     std::string log_level = "info";
     std::string log_file;
@@ -59,4 +60,3 @@ std::string GetEnvUtf8(const wchar_t* name);
 std::wstring GetEnvWide(const wchar_t* name);
 
 }  // namespace slb
-

@@ -314,6 +314,14 @@ bool LoadConfigFile(const std::wstring& path, BridgeConfig& out, std::string& er
         error = "nothing to do: enable tcp, udp or detect";
         return false;
     }
+    if (!ParseBool(get("steam.enabled", "false"), out.steam_enabled)) {
+        error = "steam.enabled must be true/false";
+        return false;
+    }
+    if (out.steam_enabled && !out.tcp.enabled) {
+        error = "steam.enabled requires tcp.enabled=true";
+        return false;
+    }
     return true;
 }
 

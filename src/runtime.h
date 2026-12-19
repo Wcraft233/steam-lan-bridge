@@ -13,6 +13,7 @@ namespace slb {
 
 class TcpBridge;
 class UdpBridge;
+class SteamSnsAdapter;
 
 class BridgeRuntime {
 public:
@@ -34,6 +35,8 @@ private:
     std::unique_ptr<SocketDetector> detector_;
     std::unique_ptr<TcpBridge> tcp_bridge_;
     std::unique_ptr<UdpBridge> udp_bridge_;
+    std::unique_ptr<SteamSnsAdapter> sns_adapter_;
+    uint16_t sns_host_port_ = 0;
     std::atomic<bool> running_{false};
     std::atomic<bool> status_stop_{false};
     std::thread status_thread_;

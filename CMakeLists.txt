@@ -36,6 +36,7 @@ add_library(slb_core STATIC
     src/log.cpp
     src/net.cpp
     src/runtime.cpp
+    src/steam_sns_adapter.cpp
     src/tcp_bridge.cpp
     src/udp_bridge.cpp
 )

@@ -2,6 +2,7 @@
 
 #include "log.h"
 #include "net.h"
+#include "steam_sns_adapter.h"
 #include "tcp_bridge.h"
 #include "udp_bridge.h"
 
@@ -125,6 +126,30 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
     if (config_.udp.enabled) exclude.push_back(config_.udp.listen_port);
     detector_ = std::make_unique<SocketDetector>(exclude, config_.detection.min_port, config_.detection.max_port);
 
+    auto stop_sns = [this]() {
+        if (sns_adapter_) {
+            sns_adapter_->Stop();
+            sns_adapter_.reset();
+        }
+        sns_host_port_ = 0;
+    };
+
+    if (config_.steam_enabled) {
+        SteamSnsAdapter::Options sns_options;
+        sns_options.host = config_.role == Role::Host;
+        sns_options.join_listen_port = sns_options.host ? 0 : config_.tcp.listen_port;
+        sns_adapter_ = std::make_unique<SteamSnsAdapter>();
+        uint16_t tunnel_port = 0;
+        if (!sns_adapter_->Start(sns_options, tunnel_port, error)) {
+            SLB_LOG_ERROR("Steam SNS adapter failed to start: %s", error.c_str());
+            sns_adapter_.reset();
+            return false;
+        }
+        sns_host_port_ = sns_options.host ? tunnel_port : 0;
+        SLB_LOG_INFO("Steam SNS adapter ready: %s%s", sns_options.host ? "host tunnel 127.0.0.1:" : "join via local TCP listener ",
+                     sns_options.host ? std::to_string(tunnel_port).c_str() : std::to_string(sns_options.join_listen_port).c_str());
+    }
+
     if (config_.tcp.enabled) {
         TcpBridgeOptions options;
         options.listen_host = config_.tcp.listen_host;
@@ -132,10 +157,15 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
         options.target_host = config_.tcp.target_host;
         options.target_port = config_.tcp.target_port;
         options.connect_timeout_ms = config_.tcp.connect_timeout_ms;
+        if (config_.steam_enabled && config_.role == Role::Host && sns_host_port_ != 0) {
+            options.target_host = "127.0.0.1";
+            options.target_port = sns_host_port_;
+        }
         tcp_bridge_ = std::make_unique<TcpBridge>(options);
         if (!tcp_bridge_->Start(error)) {
             SLB_LOG_ERROR("TCP bridge failed to start: %s", error.c_str());
             tcp_bridge_.reset();
+            stop_sns();
             return false;
         }
         SLB_LOG_INFO("TCP bridge ready: %s -> %s", tcp_bridge_->ListenText().c_str(), tcp_bridge_->TargetText().c_str());
@@ -156,6 +186,7 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
                 tcp_bridge_.reset();
             }
             udp_bridge_.reset();
+            stop_sns();
             return false;
         }
         SLB_LOG_INFO("UDP bridge ready: %s -> %s", udp_bridge_->ListenText().c_str(), udp_bridge_->TargetText().c_str());
@@ -172,6 +203,7 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
         if (udp_bridge_) udp_bridge_->Stop();
         tcp_bridge_.reset();
         udp_bridge_.reset();
+        stop_sns();
         error = "could not start status thread";
         SLB_LOG_ERROR("%s", error.c_str());
         return false;
@@ -199,6 +231,12 @@ void BridgeRuntime::Stop() {
                      static_cast<unsigned long long>(udp_bridge_->BytesForwarded()));
         udp_bridge_.reset();
     }
+    if (sns_adapter_) {
+        sns_adapter_->Stop();
+        SLB_LOG_INFO("Steam SNS adapter stopped");
+        sns_adapter_.reset();
+    }
+    sns_host_port_ = 0;
     SLB_LOG_INFO("SteamLanBridge stopped");
     if (wsa_started_) {
         WSACleanup();
@@ -214,6 +252,13 @@ std::string BridgeRuntime::BuildStatus(const DetectionSnapshot& snapshot) const 
     out << "role=" << RoleName(config_.role) << "\n";
     out << "bridge.mode=direct-connect\n";
     out << "config=" << config_.config_path << "\n";
+    out << "steam.adapter=";
+    if (config_.steam_enabled) {
+        out << (config_.role == Role::Host ? "host" : "join") << "\n";
+        if (sns_adapter_) out << "steam.adapter.connections=" << sns_adapter_->ConnectionCount() << "\n";
+    } else {
+        out << "disabled\n";
+    }
 
     if (tcp_bridge_) {
         out << "tcp.enabled=true\n";
