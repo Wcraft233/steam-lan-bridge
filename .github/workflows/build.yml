@@ -91,7 +91,7 @@ jobs:
             if (-not (Test-Path -LiteralPath $archive)) { throw "Missing payload archive: $archive" }
             $extract = "dist/payload-extract/$arch"
             Expand-Archive -LiteralPath $archive -DestinationPath $extract -Force
-            $source = Join-Path $extract "SteamLanBridge-$arch"
+            $source = $extract
             $destination = if ($arch -eq "x64") { "x64" } else { "x86" }
             Copy-Item (Join-Path $source "SteamLanBridge.dll") "dist/gui-release/payload/$destination/SteamLanBridge.dll"
             Copy-Item (Join-Path $source "slb_launch.exe") "dist/gui-release/payload/$destination/slb_launch.exe"
