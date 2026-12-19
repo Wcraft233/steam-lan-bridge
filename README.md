@@ -11,7 +11,7 @@
 - **自动检测**：查看游戏进程使用的 TCP 监听端口、UDP 绑定端口和实际转发情况。
 - **桌面 GUI**：扫描 Steam 游戏库或手动添加 exe，识别 x64 或 Win32，基础识别 Unity、Unreal Engine、Godot，安装对应的模组，支持启动游戏、编辑配置和卸载模组。
 - **联机提示**：直连桥开始转发时，GUI 在屏幕右上角显示约 4 秒的“已接管联机转发”提示。
-- **Steam P2P 接管**：保留真实 Steam 登录、好友和大厅；在游戏建立 Steam P2P 联机时，把数据连接改走已经配好的直连桥。适用于只提供 Steam 大厅入口的游戏（x64，实验性）。
+- **Steam P2P 接管**：保留真实 Steam 登录、好友和大厅；在游戏建立 Steam P2P 联机时，把数据连接改走已经配好的直连桥，也可以在加入时弹窗输入主机的直连 IP / 域名和端口。适用于只提供 Steam 大厅入口的游戏（x64，实验性）。
 - **多种加载方式**：`slb_launch.exe` 启动器；BepInEx 5、MelonLoader 0.7.3、UE4SS 加载外壳。
 
 ## 下载
@@ -116,8 +116,24 @@ enabled=true
 要求 `[tcp] enabled=true`。在 GUI 的“编辑配置”里勾选“接管 Steam P2P（保留 Steam 登录与大厅，x64）”效果相同。
 
 - 主机端继续按主机端配置：`listen_port` 是对外直连端口；启用接管后，TCP 目标端口由模组内部使用。
-- 加入端继续填写对方的直连地址：`target_host`、`target_port` 仍是主机的直连地址。
+- 加入端不使用弹窗时，`target_host`、`target_port` 填主机的直连地址。
 - 只支持 x64 Steamworks 游戏、主机作为服务端 / 加入端调用 `ConnectP2P` 的模式。详细说明见 [docs/SNS_ADAPTER.md](docs/SNS_ADAPTER.md)。
+
+### 加入时输入直连地址
+
+加入端再加一行：
+
+```ini
+[steam]
+enabled=true
+prompt_on_join=true
+```
+
+在 GUI 中勾选“加入游戏时询问直连 IP / 域名和端口”。
+
+在 Steam 点击“加入游戏”后，游戏发起 Steam P2P 连接时会弹出“SteamLanBridge 加入联机”窗口，填写主机的直连 IP 或域名和端口，点击“连接”即可。输入框支持域名，端口范围 1–65535；窗口会预填配置里的 `target_host` 和 `target_port`，并记住本次运行中上次输入的地址。点击“取消”时，这次游戏连接以失败结束。
+
+主机端不需要 `prompt_on_join`。使用 FRP 等端口映射时，加入端填映射后的公网域名或 IP 和端口。
 
 ## 配置项
 
@@ -136,6 +152,7 @@ enabled=true
 | `[detect]` | `min_port` / `max_port` | 检测的端口范围 |
 | `[detect]` | `exclude_ports` | 不显示的端口，例如 `27036,27060` |
 | `[steam]` | `enabled` | 是否启用 Steam P2P 接管 |
+| `[steam]` | `prompt_on_join` | 加入端在游戏发起 Steam P2P 连接时弹窗输入直连 IP / 域名和端口，默认 `false` |
 
 ## 配置放在哪里
 

@@ -1347,8 +1347,18 @@ bool SteamSnsAdapter::Running() const { return impl_ != nullptr && impl_->runnin
 
 uint64_t SteamSnsAdapter::ConnectionCount() const {
     if (impl_ == nullptr) return 0;
-    std::lock_guard<std::mutex> lock(impl_->registry.mutex);
-    return impl_->registry.connections.size();
+    std::vector<std::shared_ptr<Impl::Connection>> connections;
+    {
+        std::lock_guard<std::mutex> lock(impl_->registry.mutex);
+        connections.reserve(impl_->registry.connections.size());
+        for (const auto& entry : impl_->registry.connections) connections.push_back(entry.second);
+    }
+    uint64_t count = 0;
+    for (const auto& connection : connections) {
+        std::lock_guard<std::mutex> lock(connection->mutex);
+        if (connection->state == steam_sns::k_ESteamNetworkingConnectionState_Connected) ++count;
+    }
+    return count;
 }
 
 #endif

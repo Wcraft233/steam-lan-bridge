@@ -46,9 +46,22 @@ target_port=30001
 
 [steam]
 enabled=true
+prompt_on_join=true
 ```
 
-主机的 `tcp.listen_port` 仍然是暴露给外部映射 / 直连的端口；原生运行时会把它转发到临时的本机 SNS 适配器端口。加入端的 SNS 适配器在游戏调用 `ConnectP2P` 时连接本机的 `tcp.listen_port`，再加入端桥把它转发到 `target_host:target_port`。
+主机的 `tcp.listen_port` 仍然是暴露给外部映射 / 直连的端口；原生运行时会把它转发到临时的本机 SNS 适配器端口。加入端不启用 `prompt_on_join` 时，适配器在游戏调用 `ConnectP2P` 时连接本机的 `tcp.listen_port`，再加入端桥把它转发到 `target_host:target_port`。
+
+## 加入时输入地址
+
+加入端启用 `[steam] prompt_on_join=true`（GUI 勾选“加入游戏时询问直连 IP / 域名和端口”）后，每次游戏调用 `ConnectP2P`，后台拨号线程会先显示一个置顶的“SteamLanBridge 加入联机”窗口：
+
+- 第一栏填主机的直连 IP 或域名，域名通过系统 DNS 解析为 IPv4；
+- 第二栏填端口，范围 1–65535；
+- 初始值来自当前配置的 `target_host`、`target_port`，窗口会记住本次运行中上次填写的地址；
+- 点击“连接”后适配器直接连接这个地址，走与普通 SNS 隧道相同的帧协议；
+- 点击“取消”或关闭窗口时，这次连接以 `ProblemDetectedLocally` 状态回调给游戏，游戏可以继续显示自己的联机失败提示。
+
+弹窗在独立的后台线程运行，不会阻塞游戏主线程；多个同时到来的加入请求会依次弹窗。主机端不需要这个开关。弹窗模式不再经过加入端本地 TCP 桥，启用接管后 GUI 的“已接管联机转发”提示会读取状态文件中的 `steam.adapter.connections` 来判断活动连接。
 
 ## 拦截点
 
@@ -57,7 +70,7 @@ enabled=true
 主要被替换的方法：
 
 - `CreateListenSocketP2P`：记录虚拟端口，返回模组的监听 socket 句柄。
-- `ConnectP2P`：创建模组连接句柄，后台连接本机加入端桥的 TCP 监听端口。
+- `ConnectP2P`：创建模组连接句柄；后台连接本机加入端桥（未开启弹窗时），或弹窗让用户输入 IP / 域名和端口后直接连接。
 - `AcceptConnection`、`CloseConnection`、`SendMessageToConnection`、`ReceiveMessagesOnConnection`、`FlushMessagesOnConnection`。
 - 连接用户数据、名称、信息、实时状态、详情、监听地址。
 - `CreatePollGroup`、`SetConnectionPollGroup`、`ReceiveMessagesOnPollGroup` 等轮询组方法。
