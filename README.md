@@ -105,22 +105,7 @@ target_port=30002           ; 对方 UDP 直连端口
 
 ## Steam P2P 接管怎么配
 
-在主机端和加入端的配置文件里都加入：
-
-```ini
-[steam]
-enabled=true
-```
-
-要求 `[tcp] enabled=true`。在 GUI 的“编辑配置”里勾选“接管 Steam P2P（保留 Steam 登录与大厅，x64）”效果相同。
-
-- 主机端继续按主机端配置：`listen_port` 是对外直连端口；启用接管后，TCP 目标端口由模组内部使用。
-- 加入端不使用弹窗时，`target_host`、`target_port` 填主机的直连地址。
-- 只支持 x64 Steamworks 游戏、主机作为服务端 / 加入端调用 `ConnectP2P` 的模式。详细说明见 [docs/SNS_ADAPTER.md](docs/SNS_ADAPTER.md)。
-
-### 加入时输入直连地址
-
-加入端再加一行：
+`[steam]` 的两个开关默认启用：
 
 ```ini
 [steam]
@@ -128,7 +113,23 @@ enabled=true
 prompt_on_join=true
 ```
 
-在 GUI 中勾选“加入游戏时询问直连 IP / 域名和端口”。
+需要关闭时把对应项设为 `false`。要求 `[tcp] enabled=true`。在 GUI 的“编辑配置”里，“接管 Steam P2P（保留 Steam 登录与大厅，x64）”和“加入游戏时询问直连 IP / 域名和端口”默认勾选。
+
+- 主机端继续按主机端配置：`listen_port` 是对外直连端口；启用接管后，TCP 目标端口由模组内部使用。
+- 加入端不使用弹窗时，`target_host`、`target_port` 填主机的直连地址。
+- 只支持 x64 Steamworks 游戏、主机作为服务端 / 加入端调用 `ConnectP2P` 的模式。详细说明见 [docs/SNS_ADAPTER.md](docs/SNS_ADAPTER.md)。
+
+### 加入时输入直连地址
+
+加入端的 `prompt_on_join` 默认是 `true`：
+
+```ini
+[steam]
+enabled=true
+prompt_on_join=true
+```
+
+在 GUI 中对应“加入游戏时询问直连 IP / 域名和端口”，默认勾选。
 
 在 Steam 点击“加入游戏”后，游戏发起 Steam P2P 连接时会弹出“SteamLanBridge 加入联机”窗口，填写主机的直连 IP 或域名和端口，点击“连接”即可。输入框支持域名，端口范围 1–65535；窗口会预填配置里的 `target_host` 和 `target_port`，并记住本次运行中上次输入的地址。点击“取消”时，这次游戏连接以失败结束。
 
@@ -150,8 +151,8 @@ prompt_on_join=true
 | `[detect]` | `enabled` / `interval_ms` | 是否检测及检测间隔 |
 | `[detect]` | `min_port` / `max_port` | 检测的端口范围 |
 | `[detect]` | `exclude_ports` | 不显示的端口，例如 `27036,27060` |
-| `[steam]` | `enabled` | 是否启用 Steam P2P 接管 |
-| `[steam]` | `prompt_on_join` | 加入端在游戏发起 Steam P2P 连接时弹窗输入直连 IP / 域名和端口，默认 `false` |
+| `[steam]` | `enabled` | 是否启用 Steam P2P 接管，默认 `true`（TCP 未启用且未显式设置时自动关闭） |
+| `[steam]` | `prompt_on_join` | 加入端在游戏发起 Steam P2P 连接时弹窗输入直连 IP / 域名和端口，默认 `true` |
 
 ## 配置放在哪里
 

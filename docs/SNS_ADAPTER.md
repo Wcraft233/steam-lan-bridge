@@ -1,6 +1,6 @@
 # Steam P2P 接管（实验性，x64）
 
-启用 `[steam] enabled=true` 后，`SteamLanBridge.dll` 会在真实 Steam 完成登录后接管 `ISteamNetworkingSockets` 的 P2P 数据面。好友、大厅和身份仍由 Steam 处理；当游戏调用 `ConnectP2P(SteamID)` 时，消息改走主机 / 加入端已经配置的直连 TCP 桥。
+`[steam] enabled=true` 与 `prompt_on_join=true` 默认启用。`SteamLanBridge.dll` 会在真实 Steam 完成登录后接管 `ISteamNetworkingSockets` 的 P2P 数据面。好友、大厅和身份仍由 Steam 处理；当游戏调用 `ConnectP2P(SteamID)` 时，消息改走主机 / 加入端已经配置的直连 TCP 桥，或弹窗输入直连地址。
 
 这个功能目前只支持 **x64 Steamworks 游戏**、**主机作为服务端、加入端调用 `ConnectP2P`** 的拓扑。具体游戏需要在真实 Steam 环境中验证。
 
@@ -11,9 +11,10 @@
 ```ini
 [steam]
 enabled=true
+prompt_on_join=true
 ```
 
-同时保持 `[tcp] enabled=true`。GUI 的“编辑配置”窗口底部有同名复选框，勾选后保存即可。
+同时保持 `[tcp] enabled=true`。GUI 的“编辑配置”窗口中，“接管 Steam P2P（保留 Steam 登录与大厅，x64）”和“加入游戏时询问直连 IP / 域名和端口”默认勾选。TCP 未启用且没有显式设置 `steam.enabled` 时，接管会自动关闭；显式设置 `steam.enabled=true` 但禁用 TCP 会报配置错误。x86 构建会跳过 SNS 适配器并继续使用普通直连桥。
 
 主机端：
 
@@ -50,6 +51,8 @@ prompt_on_join=true
 ```
 
 主机的 `tcp.listen_port` 仍然是暴露给外部映射 / 直连的端口；原生运行时会把它转发到临时的本机 SNS 适配器端口。加入端不启用 `prompt_on_join` 时，适配器在游戏调用 `ConnectP2P` 时连接本机的 `tcp.listen_port`，再加入端桥把它转发到 `target_host:target_port`。
+
+主机端启用接管后，普通的非 SNS 直连连接仍会由适配器转发到配置里的 `target_host:target_port`，所以不需要 Steam P2P 联机的游戏也能继续使用默认配置。适配器会用一小段时间识别连接开头是否是 SNS 帧。
 
 ## 加入时输入地址
 

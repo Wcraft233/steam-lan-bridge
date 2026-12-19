@@ -49,8 +49,8 @@
 
 | 键 | 默认 | 说明 |
 |---|---|---|
-| `enabled` | `false` | 启用实验性的 Steam SNS P2P 接管（x64）。同时要求 `[tcp] enabled=true` |
-| `prompt_on_join` | `false` | 加入端在游戏调用 `ConnectP2P` 时弹窗输入主机的直连 IP 或域名和端口；主机端可忽略 |
+| `enabled` | `true` | 启用实验性的 Steam SNS P2P 接管（x64）。同时要求 `[tcp] enabled=true`；TCP 未启用且未显式设置 `steam.enabled` 时自动关闭 |
+| `prompt_on_join` | `true` | 加入端在游戏调用 `ConnectP2P` 时弹窗输入主机的直连 IP 或域名和端口；主机端可忽略 |
 
 主机端启用后，运行时会先启动一个仅监听本机回环地址的临时 SNS 隧道端口，并把 TCP 桥的目标改到该端口；因此主机配置里的 `tcp.target_host` / `tcp.target_port` 只用于普通直连模式。加入端启用后，SNS 适配器在游戏调用 `ConnectP2P` 时连接本机的 `tcp.listen_port`，再由原有 TCP 桥转发到 `target_host:target_port`。详见 [SNS_ADAPTER.md](SNS_ADAPTER.md)。
 
