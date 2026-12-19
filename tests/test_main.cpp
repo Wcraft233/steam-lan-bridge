@@ -440,7 +440,7 @@ int main() {
         {"TCP bridge echo relay", TestTcpBridge},
         {"UDP bridge echo relay", TestUdpBridge},
         {"socket protocol detector", TestSocketDetector},
-        {"runtime join direct-address display", TestRuntimeJoinDisplay},
+        {"runtime join direct-address display", TestRuntimeJoinDirectDisplay},
     };
 
     for (const TestCase& test : tests) {
