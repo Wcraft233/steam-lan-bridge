@@ -31,6 +31,11 @@ jobs:
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
 
+      - name: Injection and end-to-end smoke test
+        env:
+          SLB_LAUNCHER_SILENT: "1"
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File tests/injection_smoke.ps1 -BinDir "build/bin/Release"
+
       - name: Package
         shell: pwsh
         run: |

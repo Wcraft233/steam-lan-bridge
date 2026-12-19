@@ -89,6 +89,10 @@ void ShowUsage() {
 }
 
 void ShowError(const std::wstring& message) {
+    if (GetEnvironmentVariableW(L"SLB_LAUNCHER_SILENT", nullptr, 0) > 0) {
+        OutputDebugStringW((message + L"\n").c_str());
+        return;
+    }
     MessageBoxW(nullptr, message.c_str(), L"SteamLanBridge launcher", MB_OK | MB_ICONERROR);
 }
 

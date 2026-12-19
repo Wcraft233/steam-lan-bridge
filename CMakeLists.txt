@@ -59,4 +59,8 @@ if(SLB_BUILD_TESTS)
     slb_target_defaults(slb_tests)
     target_link_libraries(slb_tests PRIVATE slb_core)
     add_test(NAME slb_tests COMMAND slb_tests)
+
+    add_executable(slb_test_target tests/slb_test_target.cpp)
+    slb_target_defaults(slb_test_target)
+    target_link_libraries(slb_test_target PRIVATE ws2_32)
 endif()
