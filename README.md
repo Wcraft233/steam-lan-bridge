@@ -16,44 +16,32 @@
 
 ## 下载
 
-到 [Releases](https://github.com/Wcraft233/steam-lan-bridge/releases) 下载：
+以下链接直接下载最新 Release 中的对应文件。
 
-| 文件 | 用途 |
-|---|---|
-| `SteamLanBridge-Gui-win-x64.zip` | 图形界面，内含 x64 和 x86 两套模组文件，推荐 |
-| `SteamLanBridge-x64.zip` / `SteamLanBridge-Win32.zip` | 手动安装 |
-| `SteamLanBridge-BepInEx5-x64.zip` / `-x86.zip` | BepInEx 5 外壳 |
-| `SteamLanBridge-MelonLoader-x64.zip` / `-x86.zip` | MelonLoader 0.7.3 外壳 |
-| `SteamLanBridge-UE4SS.zip` | UE4SS x64 外壳 |
+### 图形界面
 
-## 图形界面怎么配
+- [SteamLanBridge-Gui-win-x64.zip](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-Gui-win-x64.zip)：图形界面，内含 x64 和 x86 两套模组文件。
 
-解压 `SteamLanBridge-Gui-win-x64.zip`，运行 `SteamLanBridge.Gui.exe`。
+### 手动安装
 
-1. 程序自动扫描 Steam 游戏；点击“扫描 Steam 游戏”可刷新，点击“添加游戏…”可手动选择游戏 exe。
-2. 选择列表里的游戏，右侧显示位数、引擎和安装状态。
-3. 点击“安装模组”。程序按位数复制 x64 / x86 模组文件、启动器和默认配置到 `%LOCALAPPDATA%\SteamLanBridge\installs\<游戏>`。
-4. 点击“编辑配置”，填写本机角色、TCP / UDP 开关、监听端口、目标直连地址和端口，保存。
-5. 点击“启动游戏”。
-6. 不再使用时点击“卸载模组”。它删除安装目录中的模组、配置和状态文件，游戏本体不受影响。
+- [SteamLanBridge-x64.zip](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-x64.zip)：用于 64 位游戏。
+- [SteamLanBridge-Win32.zip](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-Win32.zip)：用于 32 位游戏。
 
-“编辑配置”窗口填写的内容：
+### 引擎外壳（可选）
 
-| 项目 | 主机端怎么填 | 加入端怎么填 |
-|---|---|---|
-| 本机角色 | 主机端 | 加入端 |
-| TCP / UDP | 游戏实际使用的协议 | 与主机保持一致 |
-| 监听地址 | 默认 `0.0.0.0` | 默认 `127.0.0.1` |
-| 监听端口 | 对外给朋友连接的端口 | 游戏在本机连接的端口 |
-| 目标地址 | 默认 `127.0.0.1` | 对方的直连 IP 或域名 |
-| 目标端口 | 游戏在本机监听的端口 | 对方的直连端口 |
-| Steam P2P 接管 | 需要时勾选 | 需要时勾选，并启用 TCP |
+- [SteamLanBridge-BepInEx5-x64.zip](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-BepInEx5-x64.zip) / [x86 版](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-BepInEx5-x86.zip)：BepInEx 5 外壳。
+- [SteamLanBridge-MelonLoader-x64.zip](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-MelonLoader-x64.zip) / [x86 版](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-MelonLoader-x86.zip)：MelonLoader 0.7.3 外壳。
+- [SteamLanBridge-UE4SS.zip](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-UE4SS.zip)：UE4SS x64 外壳。
 
-详细说明见 [docs/GUI.md](docs/GUI.md) 和 [docs/CONFIG.md](docs/CONFIG.md)。
+## 手动安装与配置
 
-## 主机端配置
+### 1. 准备文件
 
-复制 [examples/slb_config.host.ini](examples/slb_config.host.ini) 为 `slb_config.ini`，或用 GUI 安装后编辑：
+下载与游戏位数一致的 `SteamLanBridge-x64.zip` 或 `SteamLanBridge-Win32.zip`，解压到单独目录，例如 `C:\SLB\x64\`。目录中至少有 `slb_launch.exe` 和 `SteamLanBridge.dll`。
+
+把 [examples/slb_config.host.ini](examples/slb_config.host.ini) 或 [examples/slb_config.join.ini](examples/slb_config.join.ini) 复制为同目录的 `slb_config.ini`，再按下面对应角色修改。
+
+### 2. 主机端配置
 
 ```ini
 [bridge]
@@ -74,11 +62,9 @@ target_host=127.0.0.1
 target_port=27015          ; 游戏在本机监听的 UDP 端口
 ```
 
-只需要启用游戏实际使用的协议。不知道用哪种时，关闭 TCP 和 UDP 后运行一次 [仅检测配置](examples/slb_config.detect-only.ini)，再查看状态文件。
+只需要启用游戏实际使用的协议。不知道用哪种时，把 TCP 和 UDP 都设为 `enabled=false`，用 [examples/slb_config.detect-only.ini](examples/slb_config.detect-only.ini) 运行一次，再查看 `slb_status.txt`。
 
-## 加入端配置
-
-复制 [examples/slb_config.join.ini](examples/slb_config.join.ini)：
+### 3. 加入端配置
 
 ```ini
 [bridge]
@@ -101,7 +87,17 @@ target_port=30002           ; 对方 UDP 直连端口
 
 启动游戏后，在游戏的直连 IP / 局域网联机界面填写 `127.0.0.1:27015`。同局域网时 `target_host` 填主机的局域网 IP；跨公网时填主机的公网 IP 或外部端口映射后的域名/IP。
 
-## 主机在内网时
+### 4. 启动游戏
+
+先登录 Steam，再执行：
+
+```powershell
+.\slb_launch.exe --game "D:\SteamLibrary\steamapps\common\MyGame\Game.exe"
+```
+
+也可以用 `--config "C:\SLB\host.ini"` 指定其他位置的配置，或设置环境变量 `SLB_CONFIG`。运行后同目录的 `slb_status.txt` 显示检测结果和直连地址，`slb.log` 记录启动和错误信息。
+
+### 5. 主机在内网时
 
 先在程序外把主机的直连监听端口映射到公网，再把映射后的域名/IP 和端口填进加入端的 `target_host`、`target_port`。
 
@@ -143,18 +139,34 @@ enabled=true
 
 ## 配置放在哪里
 
-- **GUI 安装的模组**：`%LOCALAPPDATA%\SteamLanBridge\installs\<游戏>\slb_config.ini`，点击“编辑配置”修改。
 - **手动安装的模组**：`slb_config.ini` 放在 `SteamLanBridge.dll` 旁边。
+- **GUI 安装的模组**：`%LOCALAPPDATA%\SteamLanBridge\installs\<游戏>\slb_config.ini`，点击“编辑配置”修改。
 - **BepInEx / MelonLoader / UE4SS 外壳**：`slb_config.ini` 放在外壳目录中 `SteamLanBridge.dll` 旁边；安装方法见 [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md)。
-- 使用 `slb_launch.exe --game "游戏.exe" --config "配置.ini"` 可以指定其他位置的配置；设置环境变量 `SLB_CONFIG` 也可以指定配置路径。
 
-手动启动游戏：
+## 图形界面怎么用
 
-```powershell
-.\slb_launch.exe --game "D:\SteamLibrary\steamapps\common\MyGame\Game.exe"
-```
+解压 `SteamLanBridge-Gui-win-x64.zip`，运行 `SteamLanBridge.Gui.exe`。
 
-`slb_launch.exe` 和 `SteamLanBridge.dll` 必须与游戏位数一致（x64 或 x86），Steam 先登录，再启动游戏。运行后同目录的 `slb_status.txt` 显示检测结果和直连地址，`slb.log` 记录启动和错误信息。
+1. 程序自动扫描 Steam 游戏；点击“扫描 Steam 游戏”可刷新，点击“添加游戏…”可手动选择游戏 exe。
+2. 选择列表里的游戏，右侧显示位数、引擎和安装状态。
+3. 点击“安装模组”。程序按位数复制 x64 / x86 模组文件、启动器和默认配置到 `%LOCALAPPDATA%\SteamLanBridge\installs\<游戏>`。
+4. 点击“编辑配置”，填写本机角色、TCP / UDP 开关、监听端口、目标直连地址和端口，保存。
+5. 点击“启动游戏”。
+6. 不再使用时点击“卸载模组”。它删除安装目录中的模组、配置和状态文件，游戏本体不受影响。
+
+“编辑配置”窗口填写的内容：
+
+| 项目 | 主机端怎么填 | 加入端怎么填 |
+|---|---|---|
+| 本机角色 | 主机端 | 加入端 |
+| TCP / UDP | 游戏实际使用的协议 | 与主机保持一致 |
+| 监听地址 | 默认 `0.0.0.0` | 默认 `127.0.0.1` |
+| 监听端口 | 对外给朋友连接的端口 | 游戏在本机连接的端口 |
+| 目标地址 | 默认 `127.0.0.1` | 对方的直连 IP 或域名 |
+| 目标端口 | 游戏在本机监听的端口 | 对方的直连端口 |
+| Steam P2P 接管 | 需要时勾选 | 需要时勾选，并启用 TCP |
+
+详细说明见 [docs/GUI.md](docs/GUI.md) 和 [docs/CONFIG.md](docs/CONFIG.md)。
 
 ## 注意
 
