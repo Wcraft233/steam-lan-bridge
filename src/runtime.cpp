@@ -51,7 +51,7 @@ BridgeRuntime::BridgeRuntime() = default;
 BridgeRuntime::~BridgeRuntime() { Stop(); }
 
 bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
-    if (running.load()) {
+    if (running_.load()) {
         error = "runtime already started";
         return false;
     }
@@ -110,12 +110,12 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
     }
 
     started_at_ = std::chrono::steady_clock::now();
-    running.store(true);
-    status_stop.store(false);
+    running_.store(true);
+    status_stop_.store(false);
     try {
         status_thread_ = std::thread([this] { StatusLoop(); });
     } catch (...) {
-        running.store(false);
+        running_.store(false);
         if (tcp_bridge_) tcp_bridge_->Stop();
         if (udp_bridge_) udp_bridge_->Stop();
         tcp_bridge_.reset();
@@ -130,8 +130,8 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
 }
 
 void BridgeRuntime::Stop() {
-    if (!running.exchange(false)) return;
-    status_stop.store(true);
+    if (!running_.exchange(false)) return;
+    status_stop_.store(true);
     if (status_thread_.joinable()) status_thread_.join();
     if (tcp_bridge_) {
         tcp_bridge_->Stop();
@@ -218,14 +218,14 @@ void BridgeRuntime::WriteStatusFile(const DetectionSnapshot& snapshot) {
 }
 
 void BridgeRuntime::StatusLoop() {
-    while (!status_stop.load()) {
+    while (!status_stop_.load()) {
         DetectionSnapshot snapshot;
         if (config_.detection.enabled && detector_) snapshot = detector_->Poll();
         WriteStatusFile(snapshot);
 
         const auto interval = std::chrono::milliseconds(config_.detection.enabled ? config_.detection.interval_ms : 1000);
         const auto next = std::chrono::steady_clock::now() + interval;
-        while (!status_stop.load() && std::chrono::steady_clock::now() < next) {
+        while (!status_stop_.load() && std::chrono::steady_clock::now() < next) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
     }
