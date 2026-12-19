@@ -143,31 +143,6 @@ enabled=true
 - **GUI 安装的模组**：`%LOCALAPPDATA%\SteamLanBridge\installs\<游戏>\slb_config.ini`，点击“编辑配置”修改。
 - **BepInEx / MelonLoader / UE4SS 外壳**：`slb_config.ini` 放在外壳目录中 `SteamLanBridge.dll` 旁边；安装方法见 [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md)。
 
-## 图形界面怎么用
-
-解压 `SteamLanBridge-Gui-win-x64.zip`，运行 `SteamLanBridge.Gui.exe`。
-
-1. 程序自动扫描 Steam 游戏；点击“扫描 Steam 游戏”可刷新，点击“添加游戏…”可手动选择游戏 exe。
-2. 选择列表里的游戏，右侧显示位数、引擎和安装状态。
-3. 点击“安装模组”。程序按位数复制 x64 / x86 模组文件、启动器和默认配置到 `%LOCALAPPDATA%\SteamLanBridge\installs\<游戏>`。
-4. 点击“编辑配置”，填写本机角色、TCP / UDP 开关、监听端口、目标直连地址和端口，保存。
-5. 点击“启动游戏”。
-6. 不再使用时点击“卸载模组”。它删除安装目录中的模组、配置和状态文件，游戏本体不受影响。
-
-“编辑配置”窗口填写的内容：
-
-| 项目 | 主机端怎么填 | 加入端怎么填 |
-|---|---|---|
-| 本机角色 | 主机端 | 加入端 |
-| TCP / UDP | 游戏实际使用的协议 | 与主机保持一致 |
-| 监听地址 | 默认 `0.0.0.0` | 默认 `127.0.0.1` |
-| 监听端口 | 对外给朋友连接的端口 | 游戏在本机连接的端口 |
-| 目标地址 | 默认 `127.0.0.1` | 对方的直连 IP 或域名 |
-| 目标端口 | 游戏在本机监听的端口 | 对方的直连端口 |
-| Steam P2P 接管 | 需要时勾选 | 需要时勾选，并启用 TCP |
-
-详细说明见 [docs/GUI.md](docs/GUI.md) 和 [docs/CONFIG.md](docs/CONFIG.md)。
-
 ## 注意
 
 - 主机端口用于公网时，请用防火墙或云安全组限制来源；外部端口映射请开启认证和 TLS。公开链路建议叠加 VPN 或可信隧道。
