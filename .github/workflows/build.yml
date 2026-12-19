@@ -113,10 +113,19 @@ jobs:
         shell: pwsh
         run: |
           $env:SLB_GUI_TRACE = Join-Path $PWD "dist/gui-trace.log"
+          $env:SLB_GUI_SCREENSHOT = Join-Path $PWD "dist/gui-smoke.png"
           $process = Start-Process -FilePath "dist/gui-publish/SteamLanBridge.Gui.exe" -ArgumentList "--smoke-ui" -PassThru -Wait
           if (Test-Path "dist/gui-trace.log") { Get-Content "dist/gui-trace.log" }
           if ($process.ExitCode -ne 0) { throw "GUI startup smoke test failed with exit code $($process.ExitCode)" }
           Write-Output "GUI startup smoke test passed."
+
+      - name: Upload GUI smoke screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gui-smoke-screenshot
+          path: dist/gui-smoke.png
+          if-no-files-found: ignore
 
       - name: Package GUI
         shell: pwsh

@@ -1,3 +1,5 @@
+using System.Drawing.Imaging;
+
 namespace SteamLanBridge.Gui;
 
 internal static class Program
@@ -20,6 +22,21 @@ internal static class Program
             timer.Tick += (_, _) =>
             {
                 Diagnostics.Trace("smoke timer tick");
+                string? screenshotPath = Environment.GetEnvironmentVariable("SLB_GUI_SCREENSHOT");
+                if (!string.IsNullOrWhiteSpace(screenshotPath))
+                {
+                    try
+                    {
+                        using Bitmap bitmap = new(form.Width, form.Height);
+                        form.DrawToBitmap(bitmap, new Rectangle(0, 0, form.Width, form.Height));
+                        bitmap.Save(screenshotPath, ImageFormat.Png);
+                        Diagnostics.Trace("smoke screenshot saved");
+                    }
+                    catch (Exception ex)
+                    {
+                        Diagnostics.Trace("smoke screenshot failed: " + ex);
+                    }
+                }
                 timer.Stop();
                 form.Close();
             };
