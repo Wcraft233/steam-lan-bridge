@@ -240,7 +240,7 @@ max_port=65535
 - 构建 BepInEx 5、MelonLoader 外壳和 UE4SS 脚本包，随 Release 一起发布；
 - 打包运行文件与示例文件，上传 artifacts；推送 `v*` tag 时自动创建 GitHub Release。
 
-当前版本：`v0.3.0`。提交和标签触发的构建与测试都在 GitHub Actions 上完成；本地开发环境为 Windows、.NET 8 SDK、Visual Studio 和 CMake 3.24+。
+当前版本：`v0.3.1`。提交和标签触发的构建与测试都在 GitHub Actions 上完成；本地开发环境为 Windows、.NET 8 SDK、Visual Studio 和 CMake 3.24+。
 
 ## 后续工作
 
