@@ -308,6 +308,32 @@ bool TestTcpBridge() {
     return true;
 }
 
+bool TestSteamDefaults() {
+    const std::wstring path = TempPath(L"steam_defaults.ini");
+    std::error_code ec;
+    SLB_CHECK(WriteFileBytes(path,
+        "[bridge]\nrole=host\n[tcp]\nenabled=true\nlisten_host=127.0.0.1\nlisten_port=30001\n"
+        "target_host=127.0.0.1\ntarget_port=27015\n[udp]\nenabled=false\n[detect]\nenabled=true\n"));
+    slb::BridgeConfig config;
+    std::string error;
+    SLB_CHECK(slb::LoadConfigFile(path, config, error));
+    SLB_CHECK(config.steam_enabled);
+    SLB_CHECK(config.steam_prompt_on_join);
+
+    SLB_CHECK(WriteFileBytes(path,
+        "[bridge]\nrole=host\n[tcp]\nenabled=false\n[udp]\nenabled=false\n[detect]\nenabled=true\n"));
+    SLB_CHECK(slb::LoadConfigFile(path, config, error));
+    SLB_CHECK(!config.steam_enabled);
+    SLB_CHECK(!config.steam_prompt_on_join);
+
+    SLB_CHECK(WriteFileBytes(path,
+        "[bridge]\nrole=host\n[tcp]\nenabled=false\n[udp]\nenabled=false\n[detect]\nenabled=true\n"
+        "[steam]\nenabled=true\n"));
+    SLB_CHECK(!slb::LoadConfigFile(path, config, error));
+    std::filesystem::remove(path, ec);
+    return true;
+}
+
 bool TestUdpBridge() {
     UdpEchoServer echo;
     SLB_CHECK(echo.Start());
@@ -402,6 +428,8 @@ bool TestRuntimeJoinDirectDisplay() {
     config.tcp.target_host = "localhost";
     config.tcp.target_port = 51888;
     config.udp.enabled = false;
+    config.steam_enabled = false;
+    config.steam_prompt_on_join = false;
     config.detection.enabled = true;
     config.detection.interval_ms = 100;
     config.log_level = "error";
@@ -443,6 +471,7 @@ int main() {
     };
     const TestCase tests[] = {
         {"config parsing and validation", TestConfigParsing},
+        {"Steam takeover and join prompt defaults", TestSteamDefaults},
         {"TCP bridge echo relay", TestTcpBridge},
         {"UDP bridge echo relay", TestUdpBridge},
         {"socket protocol detector", TestSocketDetector},

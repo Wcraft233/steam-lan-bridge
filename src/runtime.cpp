@@ -134,6 +134,7 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
         sns_host_port_ = 0;
     };
 
+#if defined(_M_X64)
     if (config_.steam_enabled) {
         SteamSnsAdapter::Options sns_options;
         sns_options.host = config_.role == Role::Host;
@@ -141,6 +142,10 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
         sns_options.prompt_on_join = !sns_options.host && config_.steam_prompt_on_join;
         sns_options.suggested_host = sns_options.host ? std::string() : config_.tcp.target_host;
         sns_options.suggested_port = sns_options.host ? 0 : config_.tcp.target_port;
+        if (sns_options.host) {
+            sns_options.fallback_host = config_.tcp.target_host;
+            sns_options.fallback_port = config_.tcp.target_port;
+        }
         sns_adapter_ = std::make_unique<SteamSnsAdapter>();
         uint16_t tunnel_port = 0;
         if (!sns_adapter_->Start(sns_options, tunnel_port, error)) {
@@ -159,6 +164,11 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
                          static_cast<unsigned>(sns_options.join_listen_port));
         }
     }
+#else
+    if (config_.steam_enabled) {
+        SLB_LOG_INFO("Steam SNS adapter requires x64; continuing with the direct bridge");
+    }
+#endif
 
     if (config_.tcp.enabled) {
         TcpBridgeOptions options;
@@ -263,9 +273,11 @@ std::string BridgeRuntime::BuildStatus(const DetectionSnapshot& snapshot) const 
     out << "bridge.mode=direct-connect\n";
     out << "config=" << config_.config_path << "\n";
     out << "steam.adapter=";
-    if (config_.steam_enabled) {
+    if (config_.steam_enabled && sns_adapter_) {
         out << (config_.role == Role::Host ? "host" : "join") << "\n";
-        if (sns_adapter_) out << "steam.adapter.connections=" << sns_adapter_->ConnectionCount() << "\n";
+        out << "steam.adapter.connections=" << sns_adapter_->ConnectionCount() << "\n";
+    } else if (config_.steam_enabled) {
+        out << "unsupported\n";
     } else {
         out << "disabled\n";
     }

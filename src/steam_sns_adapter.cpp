@@ -706,6 +706,108 @@ struct SteamSnsAdapter::Impl {
         ReaderLoop(connection, socket_handle);
     }
 
+    bool LooksLikeSnsClient(SOCKET client) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(750);
+        while (!stop.load() && std::chrono::steady_clock::now() < deadline) {
+            fd_set read_set;
+            FD_ZERO(&read_set);
+            FD_SET(client, &read_set);
+            timeval timeout{0, 50 * 1000};
+            const int selected = select(0, &read_set, nullptr, nullptr, &timeout);
+            if (selected == SOCKET_ERROR) {
+                const int code = WSAGetLastError();
+                if (code == WSAEINTR) continue;
+                return false;
+            }
+            if (selected == 0) continue;
+            uint8_t magic_bytes[4]{};
+            const int received = recv(client, reinterpret_cast<char*>(magic_bytes), 4, MSG_PEEK);
+            if (received >= 4) {
+                uint32_t magic = 0;
+                std::memcpy(&magic, magic_bytes, sizeof(magic));
+                return ntohl(magic) == kFrameMagic;
+            }
+            if (received <= 0) {
+                const int code = received == SOCKET_ERROR ? WSAGetLastError() : 0;
+                if (received == 0 || (code != WSAEWOULDBLOCK && code != WSAETIMEDOUT && code != WSAEINTR)) return false;
+            }
+        }
+        return false;
+    }
+
+    void FallbackProxyWorker(SOCKET client) {
+        if (options.fallback_host.empty() || options.fallback_port == 0) {
+            closesocket(client);
+            return;
+        }
+        sockaddr_in target{};
+        std::string error;
+        if (!ResolveIPv4(options.fallback_host, options.fallback_port, target, error)) {
+            SLB_LOG_WARN("Steam SNS host fallback resolve failed: %s", error.c_str());
+            closesocket(client);
+            return;
+        }
+        SOCKET upstream = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (upstream == INVALID_SOCKET) {
+            closesocket(client);
+            return;
+        }
+        if (!ConnectWithTimeout(upstream, target, 8000, stop, error)) {
+            if (!stop.load()) SLB_LOG_WARN("Steam SNS host fallback connect failed: %s", error.c_str());
+            closesocket(upstream);
+            closesocket(client);
+            return;
+        }
+        DWORD no_delay = 1;
+        setsockopt(upstream, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&no_delay), sizeof(no_delay));
+        SetSendTimeout(client, 3000);
+        SetSendTimeout(upstream, 3000);
+        char buffer[16 * 1024];
+        while (!stop.load()) {
+            fd_set read_set;
+            FD_ZERO(&read_set);
+            FD_SET(client, &read_set);
+            FD_SET(upstream, &read_set);
+            timeval timeout{0, 200 * 1000};
+            const int selected = select(0, &read_set, nullptr, nullptr, &timeout);
+            if (selected == SOCKET_ERROR) {
+                const int code = WSAGetLastError();
+                if (code == WSAEINTR) continue;
+                break;
+            }
+            if (selected == 0) continue;
+            bool relay_ok = true;
+            if (FD_ISSET(client, &read_set)) {
+                const int received = recv(client, buffer, sizeof(buffer), 0);
+                if (received <= 0) {
+                    relay_ok = false;
+                } else if (!SendAll(upstream, buffer, received, stop, error)) {
+                    relay_ok = false;
+                }
+            }
+            if (relay_ok && FD_ISSET(upstream, &read_set)) {
+                const int received = recv(upstream, buffer, sizeof(buffer), 0);
+                if (received <= 0) {
+                    relay_ok = false;
+                } else if (!SendAll(client, buffer, received, stop, error)) {
+                    relay_ok = false;
+                }
+            }
+            if (!relay_ok) break;
+        }
+        closesocket(upstream);
+        closesocket(client);
+    }
+
+    void InboundDispatcher(SOCKET client) {
+        if (LooksLikeSnsClient(client)) {
+            InboundWorker(client);
+        } else {
+            SLB_LOG_DEBUG("Steam SNS host listener forwarding non-SNS connection to the game port");
+            FallbackProxyWorker(client);
+        }
+    }
+
     void AcceptLoop() {
         while (!stop.load()) {
             fd_set read_set;
@@ -719,7 +821,7 @@ struct SteamSnsAdapter::Impl {
             DWORD no_delay = 1;
             setsockopt(client, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&no_delay), sizeof(no_delay));
             try {
-                SpawnWorker(std::thread([this, client] { InboundWorker(client); }));
+                SpawnWorker(std::thread([this, client] { InboundDispatcher(client); }));
             } catch (...) {
                 closesocket(client);
             }

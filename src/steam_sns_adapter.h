@@ -18,6 +18,8 @@ public:
         bool prompt_on_join = false;
         std::string suggested_host;
         uint16_t suggested_port = 0;
+        std::string fallback_host;
+        uint16_t fallback_port = 0;
     };
 
     SteamSnsAdapter();

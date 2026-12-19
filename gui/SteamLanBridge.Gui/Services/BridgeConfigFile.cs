@@ -27,14 +27,16 @@ public sealed class BridgeSettings
     public int DetectMinPort { get; set; } = 1024;
     public int DetectMaxPort { get; set; } = 65535;
     public string ExcludePorts { get; set; } = string.Empty;
-    public bool SteamEnabled { get; set; }
-    public bool SteamPromptOnJoin { get; set; }
+    public bool SteamEnabled { get; set; } = true;
+    public bool SteamPromptOnJoin { get; set; } = true;
 
     public static BridgeSettings CreateDefault() => new()
     {
         Role = "host",
         Tcp = new EndpointSettings { Enabled = true, ListenHost = "0.0.0.0", ListenPort = 30001, TargetHost = "127.0.0.1", TargetPort = 27015 },
         Udp = new EndpointSettings { Enabled = true, ListenHost = "0.0.0.0", ListenPort = 30002, TargetHost = "127.0.0.1", TargetPort = 27015 },
+        SteamEnabled = true,
+        SteamPromptOnJoin = true,
     };
 }
 
@@ -57,8 +59,13 @@ public static class BridgeConfigFile
         settings.DetectMinPort = ParseInt(Get(values, "detect.min_port", "1024"), 1024, 1, 65535);
         settings.DetectMaxPort = ParseInt(Get(values, "detect.max_port", "65535"), 65535, 1, 65535);
         settings.ExcludePorts = Get(values, "detect.exclude_ports", string.Empty);
-        settings.SteamEnabled = ParseBool(Get(values, "steam.enabled", "false"), false);
-        settings.SteamPromptOnJoin = ParseBool(Get(values, "steam.prompt_on_join", "false"), false);
+        settings.SteamEnabled = ParseBool(Get(values, "steam.enabled", "true"), true);
+        settings.SteamPromptOnJoin = ParseBool(Get(values, "steam.prompt_on_join", "true"), true);
+        if (!values.ContainsKey("steam.enabled") && !settings.Tcp.Enabled)
+        {
+            settings.SteamEnabled = false;
+            settings.SteamPromptOnJoin = false;
+        }
         if (settings.DetectMinPort > settings.DetectMaxPort)
         {
             settings.DetectMinPort = 1024;

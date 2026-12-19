@@ -255,6 +255,7 @@ internal static class Program
         {
             string path = Path.Combine(root, "slb_config.ini");
             BridgeSettings initial = BridgeSettings.CreateDefault();
+            Check(initial.SteamEnabled && initial.SteamPromptOnJoin, "Steam takeover and join prompt should default on");
             BridgeConfigFile.Save(path, initial);
             BridgeSettings loaded = BridgeConfigFile.Load(path);
             Check(loaded.Role == "host" && loaded.Tcp.Enabled && loaded.Udp.Enabled, "default config did not round-trip");

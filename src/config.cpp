@@ -314,17 +314,24 @@ bool LoadConfigFile(const std::wstring& path, BridgeConfig& out, std::string& er
         error = "nothing to do: enable tcp, udp or detect";
         return false;
     }
-    if (!ParseBool(get("steam.enabled", "false"), out.steam_enabled)) {
+    const bool steam_enabled_explicit = values.find("steam.enabled") != values.end();
+    if (!ParseBool(get("steam.enabled", "true"), out.steam_enabled)) {
         error = "steam.enabled must be true/false";
         return false;
     }
-    if (out.steam_enabled && !out.tcp.enabled) {
-        error = "steam.enabled requires tcp.enabled=true";
-        return false;
-    }
-    if (!ParseBool(get("steam.prompt_on_join", "false"), out.steam_prompt_on_join)) {
+    if (!ParseBool(get("steam.prompt_on_join", "true"), out.steam_prompt_on_join)) {
         error = "steam.prompt_on_join must be true/false";
         return false;
+    }
+    if (out.steam_enabled && !out.tcp.enabled) {
+        if (steam_enabled_explicit) {
+            error = "steam.enabled requires tcp.enabled=true";
+            return false;
+        }
+        // Steam takeover is on by default when TCP is available. A config that
+        // deliberately disables TCP (for example detect-only) keeps it off.
+        out.steam_enabled = false;
+        out.steam_prompt_on_join = false;
     }
     return true;
 }
