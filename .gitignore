@@ -5,6 +5,8 @@
 /out/
 /gui/**/bin/
 /gui/**/obj/
+/integrations/**/bin/
+/integrations/**/obj/
 
 # Local runtime output
 slb.log

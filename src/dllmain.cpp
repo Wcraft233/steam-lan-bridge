@@ -76,3 +76,10 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     }
     return TRUE;
 }
+
+// Optional entry point for Lua-based loaders (for example UE4SS): games can
+// load the native core with package.loadlib(path, "luaopen_slb"). DllMain has
+// already started the bridge by the time this function is called.
+extern "C" __declspec(dllexport) int luaopen_slb(void*) {
+    return 0;
+}

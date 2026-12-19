@@ -151,6 +151,49 @@ jobs:
           path: dist/gui-smoke.png
           if-no-files-found: ignore
 
+      - name: Build BepInEx 5 shell
+        run: dotnet build integrations/BepInEx5/SteamLanBridge.BepInEx5.csproj -c Release -o dist/bepinex-build
+
+      - name: Package engine shells
+        shell: pwsh
+        run: |
+          $pluginDll = "dist/bepinex-build/SteamLanBridge.BepInEx5.dll"
+          foreach ($arch in @("x64", "x86")) {
+            $stage = "dist/shells/SteamLanBridge-BepInEx5-$arch"
+            $pluginDir = Join-Path $stage "BepInEx/plugins/SteamLanBridge"
+            New-Item -ItemType Directory -Force -Path $pluginDir | Out-Null
+            Copy-Item $pluginDll $pluginDir
+            Copy-Item "dist/gui-release/payload/$arch/SteamLanBridge.dll" $pluginDir
+            Copy-Item "examples/slb_config.host.ini" (Join-Path $pluginDir "slb_config.ini")
+            if (Test-Path "docs/INTEGRATIONS.md") { Copy-Item "docs/INTEGRATIONS.md" $stage }
+            Compress-Archive -Path "$stage/*" -DestinationPath "dist/SteamLanBridge-BepInEx5-$arch.zip" -Force
+            Get-FileHash "dist/SteamLanBridge-BepInEx5-$arch.zip" -Algorithm SHA256 | ForEach-Object {
+              "$($_.Hash)  SteamLanBridge-BepInEx5-$arch.zip" | Out-File -Encoding ascii "dist/SteamLanBridge-BepInEx5-$arch.zip.sha256"
+            }
+          }
+          $ueStage = "dist/shells/SteamLanBridge-UE4SS/SteamLanBridge"
+          New-Item -ItemType Directory -Force -Path $ueStage | Out-Null
+          Copy-Item "integrations/ue4ss/SteamLanBridge/Scripts" $ueStage -Recurse -Force
+          Copy-Item "integrations/ue4ss/SteamLanBridge/enabled.txt" $ueStage
+          Copy-Item "dist/gui-release/payload/x64/SteamLanBridge.dll" $ueStage
+          Copy-Item "examples/slb_config.host.ini" (Join-Path $ueStage "slb_config.ini")
+          if (Test-Path "docs/INTEGRATIONS.md") { Copy-Item "docs/INTEGRATIONS.md" "dist/shells/SteamLanBridge-UE4SS" }
+          Compress-Archive -Path "dist/shells/SteamLanBridge-UE4SS/*" -DestinationPath "dist/SteamLanBridge-UE4SS.zip" -Force
+          Get-FileHash "dist/SteamLanBridge-UE4SS.zip" -Algorithm SHA256 | ForEach-Object {
+            "$($_.Hash)  SteamLanBridge-UE4SS.zip" | Out-File -Encoding ascii "dist/SteamLanBridge-UE4SS.zip.sha256"
+          }
+
+      - name: Upload engine shells
+        uses: actions/upload-artifact@v4
+        with:
+          name: SteamLanBridge-Shells
+          path: |
+            dist/SteamLanBridge-BepInEx5-*.zip
+            dist/SteamLanBridge-BepInEx5-*.zip.sha256
+            dist/SteamLanBridge-UE4SS.zip
+            dist/SteamLanBridge-UE4SS.zip.sha256
+          if-no-files-found: error
+
       - name: Package GUI
         shell: pwsh
         run: |
