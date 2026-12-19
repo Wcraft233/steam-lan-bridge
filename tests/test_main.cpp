@@ -407,7 +407,7 @@ bool TestRuntimeJoinDirectDisplay() {
     SLB_CHECK(runtime.Start(config, error));
     std::string status_text;
     const bool wrote = WaitUntil([&] {
-        std::ifstream input(std::filesystem::path(status_path));
+        std::ifstream input{std::filesystem::path(status_path)};
         if (!input) return false;
         status_text.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
         return status_text.find("bridge.mode=direct-connect\n") != std::string::npos &&
