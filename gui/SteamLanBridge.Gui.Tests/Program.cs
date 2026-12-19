@@ -252,7 +252,7 @@ internal static class Program
         try
         {
             string path = Path.Combine(root, "slb_config.ini");
-            BridgeSettings initial = BridgeConfigFile.CreateDefault();
+            BridgeSettings initial = BridgeSettings.CreateDefault();
             BridgeConfigFile.Save(path, initial);
             BridgeSettings loaded = BridgeConfigFile.Load(path);
             Check(loaded.Role == "host" && loaded.Tcp.Enabled && loaded.Udp.Enabled, "default config did not round-trip");
@@ -269,7 +269,7 @@ internal static class Program
             Check(reloaded.Tcp.TargetPort == 31001 && !reloaded.Udp.Enabled, "join ports/switch did not persist");
             Check(reloaded.Tcp.ListenHost == "127.0.0.1", "join listen host did not persist");
 
-            BridgeSettings invalid = BridgeConfigFile.CreateDefault();
+            BridgeSettings invalid = BridgeSettings.CreateDefault();
             invalid.Role = "join";
             invalid.Tcp.TargetHost = "";
             Check(BridgeConfigFile.Validate(invalid).Count > 0, "empty join target should be rejected");
