@@ -223,6 +223,7 @@ max_port=65535
 
 - Windows runner 上构建 `x64` 和 `Win32` 两个架构；
 - 运行 `slb_tests`：配置解析、TCP 回显转发、UDP 回显转发、TCP/UDP 套接字检测；
+- 运行 **注入端到端冒烟测试**：`slb_launch.exe` 启动并注入真实子进程，DLL 自动检测该进程的 TCP/UDP 端口，再经注入后的桥完成 TCP echo 和 UDP echo，并验证状态与字节计数；
 - 打包运行文件与示例文件，上传 artifacts；推送 `v*` tag 时自动创建 GitHub Release。
 
 当前流水线与版本：`v0.1.0`。本地编译不是交付前提；若要自行开发，需要 Windows + Visual Studio 2022 + CMake 3.24+。
