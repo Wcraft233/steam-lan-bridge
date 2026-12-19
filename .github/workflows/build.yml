@@ -154,6 +154,9 @@ jobs:
       - name: Build BepInEx 5 shell
         run: dotnet build integrations/BepInEx5/SteamLanBridge.BepInEx5.csproj -c Release -o dist/bepinex-build
 
+      - name: Build MelonLoader shell
+        run: dotnet build integrations/MelonLoader/SteamLanBridge.MelonLoader.csproj -c Release -o dist/melon-build
+
       - name: Package engine shells
         shell: pwsh
         run: |
@@ -168,7 +171,21 @@ jobs:
             if (Test-Path "docs/INTEGRATIONS.md") { Copy-Item "docs/INTEGRATIONS.md" $stage }
             Compress-Archive -Path "$stage/*" -DestinationPath "dist/SteamLanBridge-BepInEx5-$arch.zip" -Force
             Get-FileHash "dist/SteamLanBridge-BepInEx5-$arch.zip" -Algorithm SHA256 | ForEach-Object {
-              "$($_.Hash)  SteamLanBridge-BepInEx5-$arch.zip" | Out-File -Encoding ascii "dist/SteamLanBridge-BepInEx5-$arch.zip.sha256"
+            "$($_.Hash)  SteamLanBridge-BepInEx5-$arch.zip" | Out-File -Encoding ascii "dist/SteamLanBridge-BepInEx5-$arch.zip.sha256"
+            }
+          }
+          $melonDll = "dist/melon-build/SteamLanBridge.MelonLoader.dll"
+          foreach ($arch in @("x64", "x86")) {
+            $stage = "dist/shells/SteamLanBridge-MelonLoader-$arch"
+            $modDir = Join-Path $stage "Mods/SteamLanBridge"
+            New-Item -ItemType Directory -Force -Path $modDir | Out-Null
+            Copy-Item $melonDll $modDir
+            Copy-Item "dist/gui-release/payload/$arch/SteamLanBridge.dll" $modDir
+            Copy-Item "examples/slb_config.host.ini" (Join-Path $modDir "slb_config.ini")
+            if (Test-Path "docs/INTEGRATIONS.md") { Copy-Item "docs/INTEGRATIONS.md" $stage }
+            Compress-Archive -Path "$stage/*" -DestinationPath "dist/SteamLanBridge-MelonLoader-$arch.zip" -Force
+            Get-FileHash "dist/SteamLanBridge-MelonLoader-$arch.zip" -Algorithm SHA256 | ForEach-Object {
+              "$($_.Hash)  SteamLanBridge-MelonLoader-$arch.zip" | Out-File -Encoding ascii "dist/SteamLanBridge-MelonLoader-$arch.zip.sha256"
             }
           }
           $ueStage = "dist/shells/SteamLanBridge-UE4SS/SteamLanBridge"
@@ -190,6 +207,8 @@ jobs:
           path: |
             dist/SteamLanBridge-BepInEx5-*.zip
             dist/SteamLanBridge-BepInEx5-*.zip.sha256
+            dist/SteamLanBridge-MelonLoader-*.zip
+            dist/SteamLanBridge-MelonLoader-*.zip.sha256
             dist/SteamLanBridge-UE4SS.zip
             dist/SteamLanBridge-UE4SS.zip.sha256
           if-no-files-found: error

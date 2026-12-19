@@ -18,6 +18,21 @@
 
 游戏需要已安装 BepInEx 5（x64 游戏用 x64 版，x86 游戏用 x86 版）。启动游戏后，BepInEx 控制台会显示 `SteamLanBridge native core loaded`。插件会设置 `SLB_CONFIG` 为同目录的 `slb_config.ini`，再调用 `LoadLibraryW` 启动原生核心。
 
+## MelonLoader（Unity）
+
+下载与游戏位数一致的 `SteamLanBridge-MelonLoader-x64.zip` 或 `SteamLanBridge-MelonLoader-x86.zip`，解压到游戏根目录。目录结构：
+
+```text
+<游戏目录>\
+└── Mods\
+    └── SteamLanBridge\
+        ├── SteamLanBridge.MelonLoader.dll
+        ├── SteamLanBridge.dll
+        └── slb_config.ini
+```
+
+需要已安装 MelonLoader 0.7.x（x64 或 x86 与游戏一致）。模组在 `OnInitializeMelon` 中加载原生核心；MelonLoader 日志会出现 `SteamLanBridge native core loaded`。
+
 ## UE4SS（Unreal，Lua 加载）
 
 下载 `SteamLanBridge-UE4SS.zip`，解压到游戏使用的 UE4SS `Mods` 目录，例如：
@@ -45,5 +60,5 @@ enabled=true
 
 ## 当前范围
 
-- BepInEx 5 外壳面向 Unity Mono；BepInEx 6 IL2CPP、MelonLoader 尚未提供独立外壳，可使用 `slb_launch.exe` 或添加对应入口。
+- 已提供 BepInEx 5、MelonLoader 0.7.x 的 Unity 外壳和 UE4SS 的 Unreal Lua 外壳；BepInEx 6 IL2CPP 仍可使用 `slb_launch.exe` 或后续添加专用入口。
 - 使用外壳前请确认游戏允许加载第三方 DLL；带反作弊的游戏可能拒绝启动或封禁。
