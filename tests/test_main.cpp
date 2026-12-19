@@ -1,0 +1,414 @@
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+
+#include "config.h"
+#include "detector.h"
+#include "tcp_bridge.h"
+#include "udp_bridge.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+int g_failures = 0;
+
+#define SLB_CHECK(condition)                                                               \
+    do {                                                                                   \
+        if (!(condition)) {                                                                \
+            std::cerr << "    CHECK FAILED: " #condition " (line " << __LINE__ << ")\n"; \
+            return false;                                                                  \
+        }                                                                                  \
+    } while (false)
+
+template <typename Predicate>
+bool WaitUntil(Predicate predicate, int timeout_ms = 3000) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (predicate()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return predicate();
+}
+
+class TcpEchoServer {
+public:
+    ~TcpEchoServer() { Stop(); }
+
+    bool Start() {
+        listener_ = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (listener_ == INVALID_SOCKET) return false;
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        address.sin_port = 0;
+        if (bind(listener_, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR) return false;
+        if (listen(listener_, 4) == SOCKET_ERROR) return false;
+        sockaddr_in actual{};
+        int length = sizeof(actual);
+        if (getsockname(listener_, reinterpret_cast<sockaddr*>(&actual), &length) == SOCKET_ERROR) return false;
+        port_ = ntohs(actual.sin_port);
+        stop_.store(false);
+        thread_ = std::thread([this] { Run(); });
+        started_ = true;
+        return true;
+    }
+
+    void Stop() {
+        if (!started_) return;
+        started_ = false;
+        stop_.store(true);
+        if (thread_.joinable()) thread_.join();
+        if (listener_ != INVALID_SOCKET) {
+            closesocket(listener_);
+            listener_ = INVALID_SOCKET;
+        }
+    }
+
+    uint16_t Port() const { return port_; }
+
+private:
+    void Run() {
+        while (!stop_.load()) {
+            fd_set read_set;
+            FD_ZERO(&read_set);
+            FD_SET(listener_, &read_set);
+            timeval timeout{0, 100 * 1000};
+            const int selected = select(0, &read_set, nullptr, nullptr, &timeout);
+            if (selected <= 0 || !FD_ISSET(listener_, &read_set)) continue;
+            SOCKET client = accept(listener_, nullptr, nullptr);
+            if (client == INVALID_SOCKET) continue;
+            char buffer[4096];
+            while (!stop_.load()) {
+                fd_set client_read;
+                FD_ZERO(&client_read);
+                FD_SET(client, &client_read);
+                timeval client_timeout{0, 100 * 1000};
+                const int ready = select(0, &client_read, nullptr, nullptr, &client_timeout);
+                if (ready == 0) continue;
+                if (ready == SOCKET_ERROR) break;
+                const int received = recv(client, buffer, sizeof(buffer), 0);
+                if (received <= 0) break;
+                int sent = 0;
+                while (sent < received) {
+                    const int n = send(client, buffer + sent, received - sent, 0);
+                    if (n <= 0) break;
+                    sent += n;
+                }
+                if (sent != received) break;
+            }
+            closesocket(client);
+        }
+    }
+
+    SOCKET listener_ = INVALID_SOCKET;
+    uint16_t port_ = 0;
+    std::atomic<bool> stop_{false};
+    std::thread thread_;
+    bool started_ = false;
+};
+
+class UdpEchoServer {
+public:
+    ~UdpEchoServer() { Stop(); }
+
+    bool Start() {
+        socket_ = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        if (socket_ == INVALID_SOCKET) return false;
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        address.sin_port = 0;
+        if (bind(socket_, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR) return false;
+        sockaddr_in actual{};
+        int length = sizeof(actual);
+        if (getsockname(socket_, reinterpret_cast<sockaddr*>(&actual), &length) == SOCKET_ERROR) return false;
+        port_ = ntohs(actual.sin_port);
+        stop_.store(false);
+        thread_ = std::thread([this] { Run(); });
+        started_ = true;
+        return true;
+    }
+
+    void Stop() {
+        if (!started_) return;
+        started_ = false;
+        stop_.store(true);
+        if (thread_.joinable()) thread_.join();
+        if (socket_ != INVALID_SOCKET) {
+            closesocket(socket_);
+            socket_ = INVALID_SOCKET;
+        }
+    }
+
+    uint16_t Port() const { return port_; }
+
+private:
+    void Run() {
+        while (!stop_.load()) {
+            fd_set read_set;
+            FD_ZERO(&read_set);
+            FD_SET(socket_, &read_set);
+            timeval timeout{0, 100 * 1000};
+            const int selected = select(0, &read_set, nullptr, nullptr, &timeout);
+            if (selected <= 0 || !FD_ISSET(socket_, &read_set)) continue;
+            char buffer[4096];
+            sockaddr_in peer{};
+            int peer_length = sizeof(peer);
+            const int received = recvfrom(socket_, buffer, sizeof(buffer), 0,
+                                          reinterpret_cast<sockaddr*>(&peer), &peer_length);
+            if (received > 0) {
+                sendto(socket_, buffer, received, 0, reinterpret_cast<const sockaddr*>(&peer), peer_length);
+            }
+        }
+    }
+
+    SOCKET socket_ = INVALID_SOCKET;
+    uint16_t port_ = 0;
+    std::atomic<bool> stop_{false};
+    std::thread thread_;
+    bool started_ = false;
+};
+
+std::wstring TempPath(const wchar_t* suffix) {
+    return (std::filesystem::temp_directory_path() /
+            (L"slb_test_" + std::to_wstring(GetCurrentProcessId()) + L"_" + suffix)).wstring();
+}
+
+bool WriteFileBytes(const std::wstring& path, const std::string& content) {
+    std::ofstream output(std::filesystem::path(path), std::ios::binary | std::ios::trunc);
+    if (!output) return false;
+    output << content;
+    return static_cast<bool>(output);
+}
+
+bool TestConfigParsing() {
+    const std::wstring path = TempPath(L"config.ini");
+    const std::string text = R"(
+[bridge]
+role=join
+log_level=debug
+log_file=logs\join.log
+status_file=status\join.txt
+
+[tcp]
+enabled=true
+listen_host=127.0.0.1
+listen_port=27015
+target_host=frp.example.com
+target_port=30001
+connect_timeout_ms=2500
+
+[udp]
+enabled=true
+listen_port=27015
+target_host=frp.example.com
+target_port=30002
+idle_timeout_sec=33
+
+[detect]
+enabled=true
+interval_ms=250
+min_port=1024
+max_port=65535
+exclude_ports=27036, 27060
+)";
+    SLB_CHECK(WriteFileBytes(path, text));
+    slb::BridgeConfig config;
+    std::string error;
+    SLB_CHECK(slb::LoadConfigFile(path, config, error));
+    SLB_CHECK(error.empty());
+    SLB_CHECK(config.role == slb::Role::Join);
+    SLB_CHECK(config.tcp.enabled);
+    SLB_CHECK(config.tcp.listen_port == 27015);
+    SLB_CHECK(config.tcp.target_host == "frp.example.com");
+    SLB_CHECK(config.tcp.target_port == 30001);
+    SLB_CHECK(config.tcp.connect_timeout_ms == 2500);
+    SLB_CHECK(config.udp.enabled);
+    SLB_CHECK(config.udp.listen_host == "127.0.0.1");
+    SLB_CHECK(config.udp.listen_port == 27015);
+    SLB_CHECK(config.udp.target_port == 30002);
+    SLB_CHECK(config.udp.idle_timeout_sec == 33);
+    SLB_CHECK(config.detection.interval_ms == 250);
+    SLB_CHECK(config.detection.exclude_ports.size() == 2);
+    SLB_CHECK(config.log_file.find("logs") != std::string::npos);
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+
+    const std::wstring bad_path = TempPath(L"bad_config.ini");
+    SLB_CHECK(WriteFileBytes(bad_path, "[bridge]\nrole=host\n[tcp]\nenabled=true\nlisten_port=70000\ntarget_port=27015\n"));
+    slb::BridgeConfig bad;
+    std::string bad_error;
+    SLB_CHECK(!slb::LoadConfigFile(bad_path, bad, bad_error));
+    SLB_CHECK(!bad_error.empty());
+    std::filesystem::remove(bad_path, ec);
+    return true;
+}
+
+bool TestTcpBridge() {
+    TcpEchoServer echo;
+    SLB_CHECK(echo.Start());
+    slb::TcpBridgeOptions options;
+    options.listen_host = "127.0.0.1";
+    options.listen_port = 0;
+    options.target_host = "127.0.0.1";
+    options.target_port = echo.Port();
+    options.connect_timeout_ms = 2000;
+    slb::TcpBridge bridge(options);
+    std::string error;
+    SLB_CHECK(bridge.Start(error));
+    SLB_CHECK(bridge.BoundPort() != 0);
+
+    SOCKET client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    SLB_CHECK(client != INVALID_SOCKET);
+    DWORD timeout = 3000;
+    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+    setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+    sockaddr_in target{};
+    target.sin_family = AF_INET;
+    target.sin_port = htons(bridge.BoundPort());
+    inet_pton(AF_INET, "127.0.0.1", &target.sin_addr);
+    SLB_CHECK(connect(client, reinterpret_cast<const sockaddr*>(&target), sizeof(target)) == 0);
+
+    const std::string payload = "SteamLanBridge TCP echo test payload";
+    SLB_CHECK(send(client, payload.data(), static_cast<int>(payload.size()), 0) == static_cast<int>(payload.size()));
+    std::string reply(payload.size(), '\0');
+    int total = 0;
+    while (total < static_cast<int>(reply.size())) {
+        const int received = recv(client, reply.data() + total, static_cast<int>(reply.size()) - total, 0);
+        SLB_CHECK(received > 0);
+        total += received;
+    }
+    SLB_CHECK(reply == payload);
+    closesocket(client);
+
+    SLB_CHECK(WaitUntil([&] { return bridge.BytesForwarded() >= payload.size() * 2; }));
+    SLB_CHECK(bridge.AcceptedConnections() >= 1);
+    SLB_CHECK(WaitUntil([&] { return bridge.ActiveConnections() == 0; }));
+    bridge.Stop();
+    echo.Stop();
+    return true;
+}
+
+bool TestUdpBridge() {
+    UdpEchoServer echo;
+    SLB_CHECK(echo.Start());
+    slb::UdpBridgeOptions options;
+    options.listen_host = "127.0.0.1";
+    options.listen_port = 0;
+    options.target_host = "127.0.0.1";
+    options.target_port = echo.Port();
+    options.idle_timeout_sec = 5;
+    options.max_sessions = 16;
+    slb::UdpBridge bridge(options);
+    std::string error;
+    SLB_CHECK(bridge.Start(error));
+    SLB_CHECK(bridge.BoundPort() != 0);
+
+    SOCKET client = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    SLB_CHECK(client != INVALID_SOCKET);
+    DWORD timeout = 3000;
+    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+    sockaddr_in target{};
+    target.sin_family = AF_INET;
+    target.sin_port = htons(bridge.BoundPort());
+    inet_pton(AF_INET, "127.0.0.1", &target.sin_addr);
+
+    const std::string payload = "SteamLanBridge UDP echo test payload";
+    SLB_CHECK(sendto(client, payload.data(), static_cast<int>(payload.size()), 0,
+                     reinterpret_cast<const sockaddr*>(&target), sizeof(target)) == static_cast<int>(payload.size()));
+    char buffer[256]{};
+    sockaddr_in sender{};
+    int sender_length = sizeof(sender);
+    const int received = recvfrom(client, buffer, sizeof(buffer), 0,
+                                  reinterpret_cast<sockaddr*>(&sender), &sender_length);
+    SLB_CHECK(received == static_cast<int>(payload.size()));
+    SLB_CHECK(std::memcmp(buffer, payload.data(), payload.size()) == 0);
+    closesocket(client);
+
+    SLB_CHECK(WaitUntil([&] { return bridge.BytesForwarded() >= payload.size() * 2; }));
+    SLB_CHECK(bridge.DatagramsForwarded() >= 2);
+    SLB_CHECK(bridge.ActiveSessions() >= 1);
+    bridge.Stop();
+    echo.Stop();
+    return true;
+}
+
+bool TestSocketDetector() {
+    SOCKET tcp = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    SLB_CHECK(tcp != INVALID_SOCKET);
+    sockaddr_in tcp_address{};
+    tcp_address.sin_family = AF_INET;
+    tcp_address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    tcp_address.sin_port = 0;
+    SLB_CHECK(bind(tcp, reinterpret_cast<const sockaddr*>(&tcp_address), sizeof(tcp_address)) == 0);
+    SLB_CHECK(listen(tcp, 1) == 0);
+    int length = sizeof(tcp_address);
+    SLB_CHECK(getsockname(tcp, reinterpret_cast<sockaddr*>(&tcp_address), &length) == 0);
+    const uint16_t tcp_port = ntohs(tcp_address.sin_port);
+
+    SOCKET udp = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    SLB_CHECK(udp != INVALID_SOCKET);
+    sockaddr_in udp_address{};
+    udp_address.sin_family = AF_INET;
+    udp_address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    udp_address.sin_port = 0;
+    SLB_CHECK(bind(udp, reinterpret_cast<const sockaddr*>(&udp_address), sizeof(udp_address)) == 0);
+    length = sizeof(udp_address);
+    SLB_CHECK(getsockname(udp, reinterpret_cast<sockaddr*>(&udp_address), &length) == 0);
+    const uint16_t udp_port = ntohs(udp_address.sin_port);
+
+    slb::SocketDetector detector({}, 1, 65535);
+    const slb::DetectionSnapshot snapshot = detector.Poll();
+    SLB_CHECK(std::find(snapshot.tcp_listeners.begin(), snapshot.tcp_listeners.end(), tcp_port) != snapshot.tcp_listeners.end());
+    SLB_CHECK(std::find(snapshot.udp_ports.begin(), snapshot.udp_ports.end(), udp_port) != snapshot.udp_ports.end());
+    SLB_CHECK(snapshot.TcpSeen());
+    SLB_CHECK(snapshot.UdpSeen());
+
+    closesocket(tcp);
+    closesocket(udp);
+    return true;
+}
+
+}  // namespace
+
+int main() {
+    WSADATA data{};
+    const int startup = WSAStartup(MAKEWORD(2, 2), &data);
+    if (startup != 0) {
+        std::cerr << "WSAStartup failed: " << startup << "\n";
+        return 100;
+    }
+
+    struct TestCase {
+        const char* name;
+        bool (*function)();
+    };
+    const TestCase tests[] = {
+        {"config parsing and validation", TestConfigParsing},
+        {"TCP bridge echo relay", TestTcpBridge},
+        {"UDP bridge echo relay", TestUdpBridge},
+        {"socket protocol detector", TestSocketDetector},
+    };
+
+    for (const TestCase& test : tests) {
+        std::cout << "[ RUN ] " << test.name << "\n";
+        const bool passed = test.function();
+        std::cout << (passed ? "[ PASS ] " : "[ FAIL ] ") << test.name << "\n";
+        if (!passed) ++g_failures;
+    }
+
+    WSACleanup();
+    std::cout << (g_failures == 0 ? "ALL TESTS PASSED" : "TESTS FAILED") << " (" << g_failures << " failed)\n";
+    return g_failures == 0 ? 0 : 1;
+}

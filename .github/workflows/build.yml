@@ -1,0 +1,85 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test (${{ matrix.arch }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, Win32]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A ${{ matrix.arch }}
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $arch = "${{ matrix.arch }}"
+          $stage = "dist/SteamLanBridge-$arch"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "build/bin/Release/SteamLanBridge.dll" "$stage/"
+          Copy-Item "build/bin/Release/slb_launch.exe" "$stage/"
+          Copy-Item "README.md", "LICENSE" "$stage/"
+          New-Item -ItemType Directory -Force -Path "$stage/examples" | Out-Null
+          Copy-Item "examples/*" "$stage/examples/"
+          Copy-Item "docs" "$stage/docs" -Recurse -ErrorAction SilentlyContinue
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/SteamLanBridge-$arch.zip" -Force
+          Get-FileHash "dist/SteamLanBridge-$arch.zip" -Algorithm SHA256 | ForEach-Object {
+            "$($_.Hash)  SteamLanBridge-$arch.zip" | Out-File -Encoding ascii "dist/SteamLanBridge-$arch.zip.sha256"
+          }
+
+      - name: Upload archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: SteamLanBridge-${{ matrix.arch }}
+          path: |
+            dist/SteamLanBridge-${{ matrix.arch }}.zip
+            dist/SteamLanBridge-${{ matrix.arch }}.zip.sha256
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all archives
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          pattern: SteamLanBridge-*
+          merge-multiple: true
+
+      - name: List release files
+        run: Get-ChildItem -Recurse release-assets | Select-Object FullName, Length
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-assets/*.zip
+            release-assets/*.sha256
+          generate_release_notes: true
+          fail_on_unmatched_files: true

@@ -1,0 +1,21 @@
+# Build output
+/build/
+/build-*/
+/dist/
+/out/
+
+# Local runtime output
+slb.log
+slb_status.txt
+slb_config.ini
+*.pdb
+*.ilk
+*.user
+
+# Editors / OS
+.vs/
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+

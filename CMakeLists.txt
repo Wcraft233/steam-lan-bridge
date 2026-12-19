@@ -1,0 +1,62 @@
+cmake_minimum_required(VERSION 3.24)
+
+project(SteamLanBridge VERSION 0.1.0 LANGUAGES CXX)
+
+if(NOT WIN32)
+    message(FATAL_ERROR "SteamLanBridge targets Windows only.")
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>")
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>")
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib/$<CONFIG>")
+
+option(SLB_BUILD_TESTS "Build SteamLanBridge tests" ON)
+
+function(slb_target_defaults target_name)
+    target_compile_definitions(${target_name} PRIVATE
+        UNICODE
+        _UNICODE
+        NOMINMAX
+        WIN32_LEAN_AND_MEAN
+        _WIN32_WINNT=0x0A00
+        WINVER=0x0A00
+        _CRT_SECURE_NO_WARNINGS
+    )
+    target_compile_options(${target_name} PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8 /MP)
+endfunction()
+
+add_library(slb_core STATIC
+    src/config.cpp
+    src/detector.cpp
+    src/log.cpp
+    src/net.cpp
+    src/runtime.cpp
+    src/tcp_bridge.cpp
+    src/udp_bridge.cpp
+)
+slb_target_defaults(slb_core)
+target_compile_definitions(slb_core PRIVATE SLB_VERSION="${PROJECT_VERSION}")
+target_include_directories(slb_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(slb_core PUBLIC ws2_32 iphlpapi)
+
+add_library(SteamLanBridge SHARED src/dllmain.cpp)
+slb_target_defaults(SteamLanBridge)
+target_link_libraries(SteamLanBridge PRIVATE slb_core)
+set_target_properties(SteamLanBridge PROPERTIES OUTPUT_NAME "SteamLanBridge" PREFIX "")
+
+add_executable(slb_launch WIN32 tools/slb_launch.cpp)
+slb_target_defaults(slb_launch)
+target_link_libraries(slb_launch PRIVATE shell32)
+
+if(SLB_BUILD_TESTS)
+    enable_testing()
+    add_executable(slb_tests tests/test_main.cpp)
+    slb_target_defaults(slb_tests)
+    target_link_libraries(slb_tests PRIVATE slb_core)
+    add_test(NAME slb_tests COMMAND slb_tests)
+endif()

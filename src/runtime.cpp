@@ -1,0 +1,234 @@
+#include "runtime.h"
+
+#include "log.h"
+#include "tcp_bridge.h"
+#include "udp_bridge.h"
+
+#include <windows.h>
+
+#include <chrono>
+#include <cstdio>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <thread>
+#include <vector>
+
+#ifndef SLB_VERSION
+#define SLB_VERSION "dev"
+#endif
+
+namespace slb {
+namespace {
+
+std::string LocalTimestamp() {
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+    localtime_s(&local, &now);
+    char buffer[32]{};
+    std::snprintf(buffer, sizeof(buffer), "%04d-%02d-%02d %02d:%02d:%02d",
+                  local.tm_year + 1900, local.tm_mon + 1, local.tm_mday,
+                  local.tm_hour, local.tm_min, local.tm_sec);
+    return buffer;
+}
+
+std::string FormatPorts(const std::vector<uint16_t>& ports) {
+    if (ports.empty()) return "(none)";
+    std::ostringstream out;
+    const size_t limit = ports.size() > 32 ? 32 : ports.size();
+    for (size_t i = 0; i < limit; ++i) {
+        if (i != 0) out << ", ";
+        out << ports[i];
+    }
+    if (ports.size() > limit) out << ", ... (" << ports.size() << " total)";
+    return out.str();
+}
+
+}  // namespace
+
+BridgeRuntime::BridgeRuntime() = default;
+BridgeRuntime::~BridgeRuntime() { Stop(); }
+
+bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
+    if (running.load()) {
+        error = "runtime already started";
+        return false;
+    }
+
+    config_ = config;
+    InitLogger(config_.log_file, config_.log_level);
+    SLB_LOG_INFO("SteamLanBridge %s starting (pid=%lu, role=%s)", SLB_VERSION,
+                 static_cast<unsigned long>(GetCurrentProcessId()), RoleName(config_.role));
+    SLB_LOG_INFO("config=%s", config_.config_path.c_str());
+
+    if (!config_.tcp.enabled && !config_.udp.enabled && !config_.detection.enabled) {
+        error = "nothing to do: TCP, UDP and detection are all disabled";
+        SLB_LOG_ERROR("%s", error.c_str());
+        return false;
+    }
+
+    std::vector<uint16_t> exclude = config_.detection.exclude_ports;
+    if (config_.tcp.enabled) exclude.push_back(config_.tcp.listen_port);
+    if (config_.udp.enabled) exclude.push_back(config_.udp.listen_port);
+    detector_ = std::make_unique<SocketDetector>(exclude, config_.detection.min_port, config_.detection.max_port);
+
+    if (config_.tcp.enabled) {
+        TcpBridgeOptions options;
+        options.listen_host = config_.tcp.listen_host;
+        options.listen_port = config_.tcp.listen_port;
+        options.target_host = config_.tcp.target_host;
+        options.target_port = config_.tcp.target_port;
+        options.connect_timeout_ms = config_.tcp.connect_timeout_ms;
+        tcp_bridge_ = std::make_unique<TcpBridge>(options);
+        if (!tcp_bridge_->Start(error)) {
+            SLB_LOG_ERROR("TCP bridge failed to start: %s", error.c_str());
+            tcp_bridge_.reset();
+            return false;
+        }
+        SLB_LOG_INFO("TCP bridge ready: %s -> %s", tcp_bridge_->ListenText().c_str(), tcp_bridge_->TargetText().c_str());
+    }
+
+    if (config_.udp.enabled) {
+        UdpBridgeOptions options;
+        options.listen_host = config_.udp.listen_host;
+        options.listen_port = config_.udp.listen_port;
+        options.target_host = config_.udp.target_host;
+        options.target_port = config_.udp.target_port;
+        options.idle_timeout_sec = config_.udp.idle_timeout_sec;
+        udp_bridge_ = std::make_unique<UdpBridge>(options);
+        if (!udp_bridge_->Start(error)) {
+            SLB_LOG_ERROR("UDP bridge failed to start: %s", error.c_str());
+            if (tcp_bridge_) {
+                tcp_bridge_->Stop();
+                tcp_bridge_.reset();
+            }
+            udp_bridge_.reset();
+            return false;
+        }
+        SLB_LOG_INFO("UDP bridge ready: %s -> %s", udp_bridge_->ListenText().c_str(), udp_bridge_->TargetText().c_str());
+    }
+
+    started_at_ = std::chrono::steady_clock::now();
+    running.store(true);
+    status_stop.store(false);
+    try {
+        status_thread_ = std::thread([this] { StatusLoop(); });
+    } catch (...) {
+        running.store(false);
+        if (tcp_bridge_) tcp_bridge_->Stop();
+        if (udp_bridge_) udp_bridge_->Stop();
+        tcp_bridge_.reset();
+        udp_bridge_.reset();
+        error = "could not start status thread";
+        SLB_LOG_ERROR("%s", error.c_str());
+        return false;
+    }
+
+    SLB_LOG_INFO("started; status file: %s", config_.status_file.c_str());
+    return true;
+}
+
+void BridgeRuntime::Stop() {
+    if (!running.exchange(false)) return;
+    status_stop.store(true);
+    if (status_thread_.joinable()) status_thread_.join();
+    if (tcp_bridge_) {
+        tcp_bridge_->Stop();
+        SLB_LOG_INFO("TCP bridge stopped (connections=%llu, bytes=%llu)",
+                     static_cast<unsigned long long>(tcp_bridge_->AcceptedConnections()),
+                     static_cast<unsigned long long>(tcp_bridge_->BytesForwarded()));
+        tcp_bridge_.reset();
+    }
+    if (udp_bridge_) {
+        udp_bridge_->Stop();
+        SLB_LOG_INFO("UDP bridge stopped (datagrams=%llu, bytes=%llu)",
+                     static_cast<unsigned long long>(udp_bridge_->DatagramsForwarded()),
+                     static_cast<unsigned long long>(udp_bridge_->BytesForwarded()));
+        udp_bridge_.reset();
+    }
+    SLB_LOG_INFO("SteamLanBridge stopped");
+}
+
+std::string BridgeRuntime::BuildStatus(const DetectionSnapshot& snapshot) const {
+    std::ostringstream out;
+    out << "SteamLanBridge " << SLB_VERSION << "\n";
+    out << "updated=" << LocalTimestamp() << "\n";
+    out << "pid=" << GetCurrentProcessId() << "\n";
+    out << "role=" << RoleName(config_.role) << "\n";
+    out << "config=" << config_.config_path << "\n";
+
+    if (tcp_bridge_) {
+        out << "tcp.enabled=true\n";
+        out << "tcp.listen=" << tcp_bridge_->ListenText() << "\n";
+        out << "tcp.target=" << tcp_bridge_->TargetText() << "\n";
+        out << "tcp.bound_port=" << tcp_bridge_->BoundPort() << "\n";
+        out << "tcp.active_connections=" << tcp_bridge_->ActiveConnections() << "\n";
+        out << "tcp.total_connections=" << tcp_bridge_->AcceptedConnections() << "\n";
+        out << "tcp.bytes_forwarded=" << tcp_bridge_->BytesForwarded() << "\n";
+    } else {
+        out << "tcp.enabled=false\n";
+    }
+
+    if (udp_bridge_) {
+        out << "udp.enabled=true\n";
+        out << "udp.listen=" << udp_bridge_->ListenText() << "\n";
+        out << "udp.target=" << udp_bridge_->TargetText() << "\n";
+        out << "udp.bound_port=" << udp_bridge_->BoundPort() << "\n";
+        out << "udp.active_sessions=" << udp_bridge_->ActiveSessions() << "\n";
+        out << "udp.datagrams_forwarded=" << udp_bridge_->DatagramsForwarded() << "\n";
+        out << "udp.bytes_forwarded=" << udp_bridge_->BytesForwarded() << "\n";
+    } else {
+        out << "udp.enabled=false\n";
+    }
+
+    out << "detection.enabled=" << (config_.detection.enabled ? "true" : "false") << "\n";
+    if (config_.detection.enabled) {
+        out << "detected.tcp=" << (snapshot.TcpSeen() ? "yes" : "no") << "\n";
+        out << "detected.tcp_listeners=" << FormatPorts(snapshot.tcp_listeners) << "\n";
+        out << "detected.tcp_other_connections=" << snapshot.tcp_other_connections << "\n";
+        out << "detected.udp=" << (snapshot.UdpSeen() ? "yes" : "no") << "\n";
+        out << "detected.udp_ports=" << FormatPorts(snapshot.udp_ports) << "\n";
+        out << "detected.summary=TCP:" << (snapshot.TcpSeen() ? "yes" : "no")
+            << " UDP:" << (snapshot.UdpSeen() ? "yes" : "no") << "\n";
+    }
+
+    const uint64_t tcp_activity = tcp_bridge_ ? tcp_bridge_->BytesForwarded() : 0;
+    const uint64_t udp_activity = udp_bridge_ ? udp_bridge_->BytesForwarded() : 0;
+    out << "forwarded.active_protocols=";
+    if (tcp_activity > 0) out << "TCP ";
+    if (udp_activity > 0) out << "UDP ";
+    if (tcp_activity == 0 && udp_activity == 0) out << "(no traffic yet)";
+    out << "\n";
+    return out.str();
+}
+
+void BridgeRuntime::WriteStatusFile(const DetectionSnapshot& snapshot) {
+    if (config_.status_file.empty()) return;
+    const std::filesystem::path path(Utf8ToWide(config_.status_file));
+    std::error_code ec;
+    if (!path.parent_path().empty()) std::filesystem::create_directories(path.parent_path(), ec);
+    std::ofstream output(path, std::ios::binary | std::ios::out | std::ios::trunc);
+    if (!output) {
+        SLB_LOG_WARN("cannot write status file: %s", config_.status_file.c_str());
+        return;
+    }
+    output << BuildStatus(snapshot);
+    output.flush();
+}
+
+void BridgeRuntime::StatusLoop() {
+    while (!status_stop.load()) {
+        DetectionSnapshot snapshot;
+        if (config_.detection.enabled && detector_) snapshot = detector_->Poll();
+        WriteStatusFile(snapshot);
+
+        const auto interval = std::chrono::milliseconds(config_.detection.enabled ? config_.detection.interval_ms : 1000);
+        const auto next = std::chrono::steady_clock::now() + interval;
+        while (!status_stop.load() && std::chrono::steady_clock::now() < next) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+    }
+}
+
+}  // namespace slb
