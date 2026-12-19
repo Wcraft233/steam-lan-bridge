@@ -224,6 +224,9 @@ interval_ms=250
 min_port=1024
 max_port=65535
 exclude_ports=27036, 27060
+
+[steam]
+enabled=true
 )";
     SLB_CHECK(WriteFileBytes(path, text));
     slb::BridgeConfig config;
@@ -243,6 +246,7 @@ exclude_ports=27036, 27060
     SLB_CHECK(config.udp.idle_timeout_sec == 33);
     SLB_CHECK(config.detection.interval_ms == 250);
     SLB_CHECK(config.detection.exclude_ports.size() == 2);
+    SLB_CHECK(config.steam_enabled);
     SLB_CHECK(config.log_file.find("logs") != std::string::npos);
     std::error_code ec;
     std::filesystem::remove(path, ec);

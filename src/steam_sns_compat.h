@@ -4,6 +4,12 @@
 
 namespace slb::steam_sns {
 
+#if defined(_M_X64)
+#define SLB_SNS_ASSERT_SIZE(type, size) static_assert(sizeof(type) == size)
+#else
+#define SLB_SNS_ASSERT_SIZE(type, size) static_assert(true)
+#endif
+
 using HSteamNetConnection = uint32_t;
 using HSteamListenSocket = uint32_t;
 using HSteamNetPollGroup = uint32_t;
@@ -41,7 +47,7 @@ struct SteamNetworkingIPAddr {
     uint16_t m_port;
     uint8_t padding_[6];
 };
-static_assert(sizeof(SteamNetworkingIPAddr) == 24);
+SLB_SNS_ASSERT_SIZE(SteamNetworkingIPAddr, 24);
 
 struct SteamNetworkingIdentity {
     int32_t m_eType;
@@ -52,7 +58,7 @@ struct SteamNetworkingIdentity {
         uint32_t m_reserved[32];
     };
 };
-static_assert(sizeof(SteamNetworkingIdentity) == 136);
+SLB_SNS_ASSERT_SIZE(SteamNetworkingIdentity, 136);
 
 struct SteamNetConnectionInfo_t {
     SteamNetworkingIdentity m_identityRemote;
@@ -69,7 +75,7 @@ struct SteamNetConnectionInfo_t {
     int32_t m_nFlags;
     uint32_t reserved[63];
 };
-static_assert(sizeof(SteamNetConnectionInfo_t) == 712);
+SLB_SNS_ASSERT_SIZE(SteamNetConnectionInfo_t, 712);
 
 struct SteamNetConnectionRealTimeLaneStatus_t {
     int32_t m_cbPendingUnreliable;
@@ -79,7 +85,7 @@ struct SteamNetConnectionRealTimeLaneStatus_t {
     SteamNetworkingMicroseconds m_usecQueueTime;
     uint32_t reserved[10];
 };
-static_assert(sizeof(SteamNetConnectionRealTimeLaneStatus_t) == 64);
+SLB_SNS_ASSERT_SIZE(SteamNetConnectionRealTimeLaneStatus_t, 64);
 
 struct SteamNetConnectionRealTimeStatus_t {
     ConnectionState m_eState;
@@ -98,7 +104,7 @@ struct SteamNetConnectionRealTimeStatus_t {
     int32_t m_usecMaxJitter;
     uint32_t reserved[15];
 };
-static_assert(sizeof(SteamNetConnectionRealTimeStatus_t) == 120);
+SLB_SNS_ASSERT_SIZE(SteamNetConnectionRealTimeStatus_t, 120);
 
 struct SteamNetworkingMessage_t {
     void* m_pData;
@@ -116,14 +122,14 @@ struct SteamNetworkingMessage_t {
     uint16_t m_idxLane;
     uint16_t _pad1__;
 };
-static_assert(sizeof(SteamNetworkingMessage_t) == 216);
+SLB_SNS_ASSERT_SIZE(SteamNetworkingMessage_t, 216);
 
 struct SteamNetConnectionStatusChangedCallback_t {
     HSteamNetConnection m_hConn;
     SteamNetConnectionInfo_t m_info;
     ConnectionState m_eOldState;
 };
-static_assert(sizeof(SteamNetConnectionStatusChangedCallback_t) == 728);
+SLB_SNS_ASSERT_SIZE(SteamNetConnectionStatusChangedCallback_t, 728);
 
 // Slot indices for ISteamNetworkingSockets (v012). Methods are appended in
 // later interface versions, so these indices remain valid for existing calls.

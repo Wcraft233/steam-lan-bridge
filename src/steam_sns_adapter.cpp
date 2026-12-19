@@ -814,12 +814,12 @@ struct SteamSnsAdapter::Impl {
         return connection->handle;
     }
 
-    static int __fastcall HookAcceptConnection(void*, uint32_t handle) {
+    static int __fastcall HookAcceptConnection(void* self, uint32_t handle) {
         if (current == nullptr) return k_EResultFail;
         std::shared_ptr<Connection> connection = current->FindConnection(handle);
         if (!connection) {
             auto original = reinterpret_cast<FnAcceptConnection>(current->original_vtable[kSlotAcceptConnection]);
-            return original(nullptr, handle);
+            return original != nullptr ? original(self, handle) : k_EResultFail;
         }
         {
             std::lock_guard<std::mutex> lock(connection->mutex);
@@ -834,13 +834,16 @@ struct SteamSnsAdapter::Impl {
         return k_EResultOK;
     }
 
-    static bool __fastcall HookCloseConnection(void*, uint32_t handle, int, const char*, bool) {
+    static bool __fastcall HookCloseConnection(void* self, uint32_t handle, int reason, const char* debug, bool linger) {
         if (current == nullptr) return false;
         std::shared_ptr<Connection> connection;
         {
             std::lock_guard<std::mutex> lock(current->registry.mutex);
             auto it = current->registry.connections.find(handle);
-            if (it == current->registry.connections.end()) return false;
+            if (it == current->registry.connections.end()) {
+                auto original = reinterpret_cast<FnCloseConnection>(current->original_vtable[kSlotCloseConnection]);
+                return original != nullptr ? original(self, handle, reason, debug, linger) : false;
+            }
             connection = it->second;
             current->registry.connections.erase(it);
         }
@@ -854,50 +857,74 @@ struct SteamSnsAdapter::Impl {
         return true;
     }
 
-    static bool __fastcall HookCloseListenSocket(void*, uint32_t handle) {
+    static bool __fastcall HookCloseListenSocket(void* self, uint32_t handle) {
         if (current == nullptr) return false;
         std::lock_guard<std::mutex> lock(current->registry.mutex);
-        return current->registry.listen_sockets.erase(handle) > 0;
+        if (current->registry.listen_sockets.erase(handle) > 0) return true;
+        auto original = reinterpret_cast<FnCloseListenSocket>(current->original_vtable[kSlotCloseListenSocket]);
+        return original != nullptr ? original(self, handle) : false;
     }
 
-    static bool __fastcall HookSetConnectionUserData(void*, uint32_t handle, int64_t data) {
+    static bool __fastcall HookSetConnectionUserData(void* self, uint32_t handle, int64_t data) {
         auto connection = current != nullptr ? current->FindConnection(handle) : nullptr;
-        if (!connection) return false;
+        if (!connection) {
+            auto original = reinterpret_cast<FnSetConnectionUserData>(current != nullptr
+                ? current->original_vtable[kSlotSetConnectionUserData] : nullptr);
+            return original != nullptr ? original(self, handle, data) : false;
+        }
         std::lock_guard<std::mutex> lock(connection->mutex);
         connection->user_data = data;
         return true;
     }
 
-    static int64_t __fastcall HookGetConnectionUserData(void*, uint32_t handle) {
+    static int64_t __fastcall HookGetConnectionUserData(void* self, uint32_t handle) {
         auto connection = current != nullptr ? current->FindConnection(handle) : nullptr;
-        if (!connection) return -1;
+        if (!connection) {
+            auto original = reinterpret_cast<FnGetConnectionUserData>(current != nullptr
+                ? current->original_vtable[kSlotGetConnectionUserData] : nullptr);
+            return original != nullptr ? original(self, handle) : -1;
+        }
         std::lock_guard<std::mutex> lock(connection->mutex);
         return connection->user_data;
     }
 
-    static void __fastcall HookSetConnectionName(void*, uint32_t handle, const char* name) {
+    static void __fastcall HookSetConnectionName(void* self, uint32_t handle, const char* name) {
         auto connection = current != nullptr ? current->FindConnection(handle) : nullptr;
-        if (!connection) return;
+        if (!connection) {
+            auto original = reinterpret_cast<FnSetConnectionName>(current != nullptr
+                ? current->original_vtable[kSlotSetConnectionName] : nullptr);
+            if (original != nullptr) original(self, handle, name);
+            return;
+        }
         std::lock_guard<std::mutex> lock(connection->mutex);
         connection->name = name != nullptr ? name : "";
     }
 
-    static bool __fastcall HookGetConnectionName(void*, uint32_t handle, char* name, int max_length) {
+    static bool __fastcall HookGetConnectionName(void* self, uint32_t handle, char* name, int max_length) {
         auto connection = current != nullptr ? current->FindConnection(handle) : nullptr;
-        if (!connection || name == nullptr || max_length <= 0) return false;
+        if (!connection) {
+            auto original = reinterpret_cast<FnGetConnectionName>(current != nullptr
+                ? current->original_vtable[kSlotGetConnectionName] : nullptr);
+            return original != nullptr ? original(self, handle, name, max_length) : false;
+        }
+        if (name == nullptr || max_length <= 0) return false;
         std::lock_guard<std::mutex> lock(connection->mutex);
         std::snprintf(name, static_cast<size_t>(max_length), "%s", connection->name.c_str());
         return true;
     }
 
-    static int __fastcall HookSendMessageToConnection(void*, uint32_t handle, const void* data, uint32_t length,
+    static int __fastcall HookSendMessageToConnection(void* self, uint32_t handle, const void* data, uint32_t length,
                                                        int flags, int64_t* out_number) {
         auto connection = current != nullptr ? current->FindConnection(handle) : nullptr;
-        if (!connection) return k_EResultFail;
+        if (!connection) {
+            auto original = reinterpret_cast<FnSendMessageToConnection>(current != nullptr
+                ? current->original_vtable[kSlotSendMessageToConnection] : nullptr);
+            return original != nullptr ? original(self, handle, data, length, flags, out_number) : k_EResultFail;
+        }
         return current->SendData(connection, data, length, flags, out_number);
     }
 
-    static void __fastcall HookSendMessages(void*, int count, SteamNetworkingMessage_t* const* messages,
+    static void __fastcall HookSendMessages(void* self, int count, SteamNetworkingMessage_t* const* messages,
                                              int64_t* results) {
         if (current == nullptr || messages == nullptr) return;
         for (int i = 0; i < count; ++i) {
@@ -912,34 +939,57 @@ struct SteamSnsAdapter::Impl {
                     if (results != nullptr) results[i] = result == k_EResultOK ? number : result;
                     continue;
                 }
+                auto original = reinterpret_cast<FnSendMessages>(current->original_vtable[kSlotSendMessages]);
+                if (original != nullptr) {
+                    SteamNetworkingMessage_t* single = message;
+                    int64_t original_result = k_EResultFail;
+                    original(self, 1, &single, &original_result);
+                    if (results != nullptr) results[i] = original_result;
+                    continue;
+                }
             }
             if (results != nullptr) results[i] = result;
         }
     }
 
-    static int __fastcall HookFlushMessagesOnConnection(void*, uint32_t handle) {
+    static int __fastcall HookFlushMessagesOnConnection(void* self, uint32_t handle) {
         auto connection = current != nullptr ? current->FindConnection(handle) : nullptr;
-        return connection ? k_EResultOK : k_EResultFail;
+        if (connection) return k_EResultOK;
+        auto original = reinterpret_cast<FnFlushMessagesOnConnection>(current != nullptr
+            ? current->original_vtable[kSlotFlushMessagesOnConnection] : nullptr);
+        return original != nullptr ? original(self, handle) : k_EResultFail;
     }
 
-    static int __fastcall HookReceiveMessagesOnConnection(void*, uint32_t handle, SteamNetworkingMessage_t** out_messages,
+    static int __fastcall HookReceiveMessagesOnConnection(void* self, uint32_t handle, SteamNetworkingMessage_t** out_messages,
                                                           int max_messages) {
-        return current != nullptr ? current->PopMessages(handle, out_messages, max_messages) : 0;
+        if (current == nullptr) return 0;
+        if (current->FindConnection(handle)) return current->PopMessages(handle, out_messages, max_messages);
+        auto original = reinterpret_cast<FnReceiveMessagesOnConnection>(current->original_vtable[kSlotReceiveMessagesOnConnection]);
+        return original != nullptr ? original(self, handle, out_messages, max_messages) : 0;
     }
 
-    static bool __fastcall HookGetConnectionInfo(void*, uint32_t handle, SteamNetConnectionInfo_t* info) {
+    static bool __fastcall HookGetConnectionInfo(void* self, uint32_t handle, SteamNetConnectionInfo_t* info) {
         auto connection = current != nullptr ? current->FindConnection(handle) : nullptr;
-        if (!connection || info == nullptr) return false;
+        if (!connection) {
+            auto original = reinterpret_cast<FnGetConnectionInfo>(current != nullptr
+                ? current->original_vtable[kSlotGetConnectionInfo] : nullptr);
+            return original != nullptr ? original(self, handle, info) : false;
+        }
+        if (info == nullptr) return false;
         std::lock_guard<std::mutex> lock(connection->mutex);
         FillConnectionInfo(*connection, *info);
         return true;
     }
 
-    static int __fastcall HookGetConnectionRealTimeStatus(void*, uint32_t handle,
+    static int __fastcall HookGetConnectionRealTimeStatus(void* self, uint32_t handle,
                                                            SteamNetConnectionRealTimeStatus_t* status, int lane_count,
                                                            SteamNetConnectionRealTimeLaneStatus_t* lanes) {
         auto connection = current != nullptr ? current->FindConnection(handle) : nullptr;
-        if (!connection) return 3; // k_EResultNoConnection
+        if (!connection) {
+            auto original = reinterpret_cast<FnGetConnectionRealTimeStatus>(current != nullptr
+                ? current->original_vtable[kSlotGetConnectionRealTimeStatus] : nullptr);
+            return original != nullptr ? original(self, handle, status, lane_count, lanes) : 3;
+        }
         if (status != nullptr) {
             std::memset(status, 0, sizeof(*status));
             std::lock_guard<std::mutex> lock(connection->mutex);
@@ -955,9 +1005,13 @@ struct SteamSnsAdapter::Impl {
         return k_EResultOK;
     }
 
-    static int __fastcall HookGetDetailedConnectionStatus(void*, uint32_t handle, char* buffer, int buffer_size) {
+    static int __fastcall HookGetDetailedConnectionStatus(void* self, uint32_t handle, char* buffer, int buffer_size) {
         auto connection = current != nullptr ? current->FindConnection(handle) : nullptr;
-        if (!connection) return -1;
+        if (!connection) {
+            auto original = reinterpret_cast<FnGetDetailedConnectionStatus>(current != nullptr
+                ? current->original_vtable[kSlotGetDetailedConnectionStatus] : nullptr);
+            return original != nullptr ? original(self, handle, buffer, buffer_size) : -1;
+        }
         if (buffer == nullptr || buffer_size <= 0) return 64;
         std::string text = "SteamLanBridge direct tunnel";
         {
@@ -968,10 +1022,13 @@ struct SteamSnsAdapter::Impl {
         return static_cast<int>(text.size()) < buffer_size ? 0 : static_cast<int>(text.size()) + 1;
     }
 
-    static bool __fastcall HookGetListenSocketAddress(void*, uint32_t handle, SteamNetworkingIPAddr* address) {
+    static bool __fastcall HookGetListenSocketAddress(void* self, uint32_t handle, SteamNetworkingIPAddr* address) {
         if (current == nullptr) return false;
         std::lock_guard<std::mutex> lock(current->registry.mutex);
-        if (current->registry.listen_sockets.find(handle) == current->registry.listen_sockets.end()) return false;
+        if (current->registry.listen_sockets.find(handle) == current->registry.listen_sockets.end()) {
+            auto original = reinterpret_cast<FnGetListenSocketAddress>(current->original_vtable[kSlotGetListenSocketAddress]);
+            return original != nullptr ? original(self, handle, address) : false;
+        }
         if (address != nullptr) {
             std::memset(address, 0, sizeof(*address));
             address->m_ipv6[10] = 0xFF;
@@ -991,36 +1048,50 @@ struct SteamSnsAdapter::Impl {
         return handle;
     }
 
-    static bool __fastcall HookDestroyPollGroup(void*, uint32_t handle) {
+    static bool __fastcall HookDestroyPollGroup(void* self, uint32_t handle) {
         if (current == nullptr) return false;
         std::lock_guard<std::mutex> lock(current->registry.mutex);
-        return current->registry.poll_groups.erase(handle) > 0;
+        if (current->registry.poll_groups.erase(handle) > 0) return true;
+        auto original = reinterpret_cast<FnDestroyPollGroup>(current->original_vtable[kSlotDestroyPollGroup]);
+        return original != nullptr ? original(self, handle) : false;
     }
 
-    static bool __fastcall HookSetConnectionPollGroup(void*, uint32_t connection_handle, uint32_t group_handle) {
+    static bool __fastcall HookSetConnectionPollGroup(void* self, uint32_t connection_handle, uint32_t group_handle) {
         if (current == nullptr) return false;
-        std::lock_guard<std::mutex> lock(current->registry.mutex);
-        auto connection_it = current->registry.connections.find(connection_handle);
-        auto group_it = current->registry.poll_groups.find(group_handle);
-        if (connection_it == current->registry.connections.end() || group_it == current->registry.poll_groups.end()) {
-            return false;
+        {
+            std::lock_guard<std::mutex> lock(current->registry.mutex);
+            auto connection_it = current->registry.connections.find(connection_handle);
+            auto group_it = current->registry.poll_groups.find(group_handle);
+            if (connection_it != current->registry.connections.end() &&
+                group_it != current->registry.poll_groups.end()) {
+                for (auto& entry : current->registry.poll_groups) entry.second.connections.erase(connection_handle);
+                group_it->second.connections.insert(connection_handle);
+                std::lock_guard<std::mutex> connection_lock(connection_it->second->mutex);
+                connection_it->second->poll_group = group_handle;
+                return true;
+            }
         }
-        for (auto& entry : current->registry.poll_groups) entry.second.connections.erase(connection_handle);
-        group_it->second.connections.insert(connection_handle);
-        std::lock_guard<std::mutex> connection_lock(connection_it->second->mutex);
-        connection_it->second->poll_group = group_handle;
-        return true;
+        auto original = reinterpret_cast<FnSetConnectionPollGroup>(current->original_vtable[kSlotSetConnectionPollGroup]);
+        return original != nullptr ? original(self, connection_handle, group_handle) : false;
     }
 
-    static int __fastcall HookReceiveMessagesOnPollGroup(void*, uint32_t group_handle, SteamNetworkingMessage_t** out_messages,
+    static int __fastcall HookReceiveMessagesOnPollGroup(void* self, uint32_t group_handle, SteamNetworkingMessage_t** out_messages,
                                                           int max_messages) {
         if (current == nullptr || out_messages == nullptr || max_messages <= 0) return 0;
         std::vector<uint32_t> handles;
+        bool found = false;
         {
             std::lock_guard<std::mutex> lock(current->registry.mutex);
             auto it = current->registry.poll_groups.find(group_handle);
-            if (it == current->registry.poll_groups.end()) return 0;
-            handles.assign(it->second.connections.begin(), it->second.connections.end());
+            if (it != current->registry.poll_groups.end()) {
+                found = true;
+                handles.assign(it->second.connections.begin(), it->second.connections.end());
+            }
+        }
+        if (!found) {
+            auto original = reinterpret_cast<FnReceiveMessagesOnPollGroup>(
+                current->original_vtable[kSlotReceiveMessagesOnPollGroup]);
+            return original != nullptr ? original(self, group_handle, out_messages, max_messages) : 0;
         }
         int total = 0;
         for (uint32_t handle : handles) {

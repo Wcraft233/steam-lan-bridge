@@ -27,6 +27,7 @@ public sealed class BridgeSettings
     public int DetectMinPort { get; set; } = 1024;
     public int DetectMaxPort { get; set; } = 65535;
     public string ExcludePorts { get; set; } = string.Empty;
+    public bool SteamEnabled { get; set; }
 
     public static BridgeSettings CreateDefault() => new()
     {
@@ -55,6 +56,7 @@ public static class BridgeConfigFile
         settings.DetectMinPort = ParseInt(Get(values, "detect.min_port", "1024"), 1024, 1, 65535);
         settings.DetectMaxPort = ParseInt(Get(values, "detect.max_port", "65535"), 65535, 1, 65535);
         settings.ExcludePorts = Get(values, "detect.exclude_ports", string.Empty);
+        settings.SteamEnabled = ParseBool(Get(values, "steam.enabled", "false"), false);
         if (settings.DetectMinPort > settings.DetectMaxPort)
         {
             settings.DetectMinPort = 1024;
@@ -74,6 +76,7 @@ public static class BridgeConfigFile
         {
             errors.Add("检测端口范围无效。");
         }
+        if (settings.SteamEnabled && !settings.Tcp.Enabled) errors.Add("接管 Steam P2P 需要启用 TCP。");
         return errors;
     }
 
@@ -91,6 +94,8 @@ public static class BridgeConfigFile
         if (!string.IsNullOrWhiteSpace(settings.StatusFile)) text.AppendLine("status_file=" + settings.StatusFile);
         AppendEndpoint(text, "tcp", settings.Tcp, includeIdle: true);
         AppendEndpoint(text, "udp", settings.Udp, includeIdle: true);
+        text.AppendLine("[steam]");
+        text.AppendLine("enabled=" + (settings.SteamEnabled ? "true" : "false"));
         text.AppendLine("[detect]");
         text.AppendLine("enabled=" + (settings.DetectEnabled ? "true" : "false"));
         text.AppendLine("interval_ms=" + settings.DetectIntervalMs.ToString(CultureInfo.InvariantCulture));
