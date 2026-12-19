@@ -112,6 +112,30 @@ jobs:
       - name: GUI startup smoke test
         shell: pwsh
         run: |
+          $dataRoot = Join-Path $PWD "dist/gui-smoke-data"
+          if (Test-Path -LiteralPath $dataRoot) { Remove-Item -LiteralPath $dataRoot -Recurse -Force }
+          $installedDir = Join-Path $dataRoot "installs/steam_1002"
+          New-Item -ItemType Directory -Force -Path $installedDir | Out-Null
+          Copy-Item "dist/gui-release/payload/x64/SteamLanBridge.dll" $installedDir
+          Copy-Item "dist/gui-release/payload/x64/slb_launch.exe" $installedDir
+          Copy-Item "examples/slb_config.host.ini" (Join-Path $installedDir "slb_config.ini")
+          $installedExe = (Resolve-Path "dist/gui-release/payload/x64/slb_launch.exe").Path
+          $manualExe = (Resolve-Path "dist/gui-release/payload/x86/slb_launch.exe").Path
+          $state = @{
+            Games = @(
+              @{
+                Id = "steam:1002"; Name = "Aurora Co-op"; Source = "Steam"; SteamAppId = "1002"
+                ExecutablePath = $installedExe; Bitness = "X64"; EngineName = "Unity IL2CPP"
+                InstallDir = $installedDir; InstalledAtUtc = (Get-Date).ToString("o"); InstallArch = "x64"
+              },
+              @{
+                Id = "manual:smoke"; Name = "Pebble Tactics"; Source = "Manual"; ExecutablePath = $manualExe
+                Bitness = "X86"; EngineName = "Unreal Engine"
+              }
+            )
+          }
+          $state | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $dataRoot "state.json") -Encoding utf8
+          $env:SLB_DATA_DIR = $dataRoot
           $env:SLB_GUI_TRACE = Join-Path $PWD "dist/gui-trace.log"
           $env:SLB_GUI_SCREENSHOT = Join-Path $PWD "dist/gui-smoke.png"
           $process = Start-Process -FilePath "dist/gui-publish/SteamLanBridge.Gui.exe" -ArgumentList "--smoke-ui" -PassThru -Wait
