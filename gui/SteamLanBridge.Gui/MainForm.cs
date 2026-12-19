@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace SteamLanBridge.Gui;
 
 public sealed class MainForm : Form
@@ -12,6 +14,9 @@ public sealed class MainForm : Form
     private readonly SplitContainer _split;
     private readonly Label _statusLabel;
     private readonly Label _summaryLabel;
+    private readonly ToastForm _toast = new();
+    private readonly System.Windows.Forms.Timer _activityTimer;
+    private readonly Dictionary<string, bool> _activeStates = new(StringComparer.Ordinal);
     private GuiState _state = new();
     private bool _scanning;
 
@@ -170,7 +175,15 @@ public sealed class MainForm : Form
         Controls.Add(root);
         Diagnostics.Trace("MainForm ctor controls ready");
 
+        _activityTimer = new System.Windows.Forms.Timer { Interval = 700 };
+        _activityTimer.Tick += (_, _) => PollBridgeActivity();
         Shown += async (_, _) => await OnShownAsync();
+        FormClosed += (_, _) =>
+        {
+            _activityTimer.Stop();
+            _toast.HideToast();
+            _toast.Dispose();
+        };
     }
 
     private async Task OnShownAsync()
@@ -196,6 +209,7 @@ public sealed class MainForm : Form
         Diagnostics.Trace("state loaded");
         RefreshList();
         ResizeListColumns();
+        _activityTimer.Start();
         Diagnostics.Trace("list refreshed");
         await ScanSteamAsync();
         Diagnostics.Trace("OnShownAsync done");
@@ -395,6 +409,39 @@ public sealed class MainForm : Form
         _summaryLabel.Text = $"{_state.Games.Count} 个游戏  ·  已安装 {installed} 个";
     }
 
+    private void PollBridgeActivity()
+    {
+        foreach (GameEntry game in _state.Games)
+        {
+            if (!game.IsInstalled || !Directory.Exists(game.InstallDir)) continue;
+            BridgeActivitySnapshot activity = BridgeStatusReader.Read(Path.Combine(game.InstallDir!, "slb_status.txt"));
+            bool processRunning = false;
+            if (activity.Pid > 0)
+            {
+                try
+                {
+                    using Process process = Process.GetProcessById(activity.Pid);
+                    processRunning = !process.HasExited;
+                }
+                catch (ArgumentException)
+                {
+                    processRunning = false;
+                }
+                catch (InvalidOperationException)
+                {
+                    processRunning = false;
+                }
+            }
+            bool wasActive = _activeStates.TryGetValue(game.Id, out bool previous) && previous;
+            bool active = activity.IsActive && processRunning;
+            _activeStates[game.Id] = active;
+            if (active && !wasActive)
+            {
+                _toast.ShowMessage(this, "已接管联机转发", $"{game.Name} 正在通过直连桥传输（{activity.Describe()}）。");
+            }
+        }
+    }
+
     private void OnPrimaryAction()
     {
         GameEntry? game = SelectedGame;
@@ -438,14 +485,18 @@ public sealed class MainForm : Form
     private void OpenConfigForSelected()
     {
         GameEntry? game = SelectedGame;
-        if (game is null) return;
+        if (game is null || !game.IsInstalled) return;
         try
         {
-            ModInstaller.OpenConfig(game);
+            using ConfigEditorForm editor = new(game.ConfigPath, game.Name);
+            if (editor.ShowDialog(this) == DialogResult.OK)
+            {
+                _statusLabel.Text = $"已保存 {game.Name} 的配置；重启游戏后生效。";
+            }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or FormatException)
         {
-            ShowError("无法打开配置", ex.Message);
+            ShowError("无法编辑配置", ex.Message);
         }
     }
 
@@ -479,6 +530,7 @@ public sealed class MainForm : Form
         try
         {
             ModInstaller.Uninstall(game, AppPaths.InstallsRoot);
+            _activeStates.Remove(game.Id);
             SaveState();
             RefreshList(game);
             _statusLabel.Text = $"已卸载 {game.Name} 的模组。游戏文件未改动。";

@@ -1,0 +1,48 @@
+using System.Globalization;
+
+namespace SteamLanBridge.Gui;
+
+public sealed record BridgeActivitySnapshot(int TcpConnections, int UdpSessions, int Pid)
+{
+    public bool IsActive => TcpConnections > 0 || UdpSessions > 0;
+
+    public string Describe()
+    {
+        List<string> parts = new();
+        if (TcpConnections > 0) parts.Add($"TCP {TcpConnections} 个连接");
+        if (UdpSessions > 0) parts.Add($"UDP {UdpSessions} 个会话");
+        return string.Join(" · ", parts);
+    }
+}
+
+public static class BridgeStatusReader
+{
+    public static BridgeActivitySnapshot Read(string statusPath)
+    {
+        try
+        {
+            if (!File.Exists(statusPath)) return new BridgeActivitySnapshot(0, 0, 0);
+            Dictionary<string, string> values = new(StringComparer.OrdinalIgnoreCase);
+            foreach (string line in File.ReadLines(statusPath))
+            {
+                int equals = line.IndexOf('=');
+                if (equals <= 0) continue;
+                values[line.Substring(0, equals).Trim()] = line.Substring(equals + 1).Trim();
+            }
+            return new BridgeActivitySnapshot(
+                GetInt(values, "tcp.active_connections"),
+                GetInt(values, "udp.active_sessions"),
+                GetInt(values, "pid"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new BridgeActivitySnapshot(0, 0, 0);
+        }
+    }
+
+    private static int GetInt(Dictionary<string, string> values, string key)
+    {
+        if (!values.TryGetValue(key, out string? raw)) return 0;
+        return int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) && value > 0 ? value : 0;
+    }
+}

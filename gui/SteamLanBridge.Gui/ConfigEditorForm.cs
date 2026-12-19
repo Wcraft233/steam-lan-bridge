@@ -1,0 +1,308 @@
+namespace SteamLanBridge.Gui;
+
+internal sealed class ConfigEditorForm : Form
+{
+    private readonly string _configPath;
+    private readonly BridgeSettings _settings;
+    private readonly ComboBox _roleCombo;
+    private readonly Label _roleHint;
+
+    private readonly CheckBox _tcpEnabled;
+    private readonly TextBox _tcpListenHost;
+    private readonly NumericUpDown _tcpListenPort;
+    private readonly TextBox _tcpTargetHost;
+    private readonly NumericUpDown _tcpTargetPort;
+    private readonly NumericUpDown _tcpConnectTimeout;
+
+    private readonly CheckBox _udpEnabled;
+    private readonly TextBox _udpListenHost;
+    private readonly NumericUpDown _udpListenPort;
+    private readonly TextBox _udpTargetHost;
+    private readonly NumericUpDown _udpTargetPort;
+    private readonly NumericUpDown _udpIdleTimeout;
+
+    public ConfigEditorForm(string configPath, string? gameName)
+    {
+        _configPath = configPath;
+        _settings = BridgeConfigFile.Load(configPath);
+
+        Text = string.IsNullOrWhiteSpace(gameName) ? "编辑配置" : "编辑配置 - " + gameName;
+        StartPosition = FormStartPosition.CenterParent;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ShowInTaskbar = false;
+        BackColor = Theme.Window;
+        Font = Theme.Ui(9.25F);
+        ClientSize = new Size(640, 590);
+        AutoScaleMode = AutoScaleMode.Dpi;
+
+        _roleCombo = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 180,
+            AccessibleName = "本机角色",
+        };
+        _roleCombo.Items.AddRange(new object[] { "主机端", "加入端" });
+        _roleHint = new Label
+        {
+            AutoSize = true,
+            ForeColor = Theme.Muted,
+            MaximumSize = new Size(560, 0),
+            UseMnemonic = false,
+        };
+
+        _tcpEnabled = CreateCheckBox("启用 TCP");
+        _tcpListenHost = CreateTextBox();
+        _tcpListenPort = CreateNumber(30001);
+        _tcpTargetHost = CreateTextBox();
+        _tcpTargetPort = CreateNumber(27015);
+        _tcpConnectTimeout = CreateNumber(3000, 100, 60000);
+        _udpEnabled = CreateCheckBox("启用 UDP");
+        _udpListenHost = CreateTextBox();
+        _udpListenPort = CreateNumber(30002);
+        _udpTargetHost = CreateTextBox();
+        _udpTargetPort = CreateNumber(27015);
+        _udpIdleTimeout = CreateNumber(120, 1, 86400);
+
+        TableLayoutPanel root = new()
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 4,
+            BackColor = Theme.Window,
+            Padding = new Padding(22, 18, 22, 16),
+        };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        for (int i = 0; i < 4; i++) root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.Controls.Add(BuildRoleSection(), 0, 0);
+        root.Controls.Add(BuildProtocolSection("TCP", _tcpEnabled, _tcpListenHost, _tcpListenPort, _tcpTargetHost, _tcpTargetPort, _tcpConnectTimeout, "连接超时 (ms)"), 0, 1);
+        root.Controls.Add(BuildProtocolSection("UDP", _udpEnabled, _udpListenHost, _udpListenPort, _udpTargetHost, _udpTargetPort, _udpIdleTimeout, "空闲回收 (秒)"), 0, 2);
+        root.Controls.Add(BuildButtons(), 0, 3);
+        Controls.Add(root);
+
+        AcceptButton = (Button)root.GetControlFromPosition(0, 3)!.Controls[1];
+        CancelButton = (Button)root.GetControlFromPosition(0, 3)!.Controls[0];
+
+        _roleCombo.SelectedIndex = _settings.Role == "join" ? 1 : 0;
+        _roleCombo.SelectedIndexChanged += (_, _) => UpdateRoleHint();
+        _tcpEnabled.Checked = _settings.Tcp.Enabled;
+        _tcpListenHost.Text = _settings.Tcp.ListenHost;
+        _tcpListenPort.Value = Math.Clamp(_settings.Tcp.ListenPort, 1, 65535);
+        _tcpTargetHost.Text = _settings.Tcp.TargetHost;
+        _tcpTargetPort.Value = Math.Clamp(_settings.Tcp.TargetPort, 1, 65535);
+        _tcpConnectTimeout.Value = Math.Clamp(_settings.Tcp.ConnectTimeoutMs, 100, 60000);
+        _udpEnabled.Checked = _settings.Udp.Enabled;
+        _udpListenHost.Text = _settings.Udp.ListenHost;
+        _udpListenPort.Value = Math.Clamp(_settings.Udp.ListenPort, 1, 65535);
+        _udpTargetHost.Text = _settings.Udp.TargetHost;
+        _udpTargetPort.Value = Math.Clamp(_settings.Udp.TargetPort, 1, 65535);
+        _udpIdleTimeout.Value = Math.Clamp(_settings.Udp.IdleTimeoutSec, 1, 86400);
+        UpdateRoleHint();
+    }
+
+    private Control BuildRoleSection()
+    {
+        TableLayoutPanel layout = new()
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            ColumnCount = 2,
+            RowCount = 2,
+            Margin = new Padding(0, 0, 0, 12),
+        };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        Label label = new() { Text = "本机角色", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 6, 12, 0) };
+        layout.Controls.Add(label, 0, 0);
+        layout.Controls.Add(_roleCombo, 1, 0);
+        layout.Controls.Add(_roleHint, 0, 1);
+        layout.SetColumnSpan(_roleHint, 2);
+        _roleHint.Margin = new Padding(0, 8, 0, 0);
+        return layout;
+    }
+
+    private static Control BuildProtocolSection(
+        string title,
+        CheckBox enabled,
+        TextBox listenHost,
+        NumericUpDown listenPort,
+        TextBox targetHost,
+        NumericUpDown targetPort,
+        NumericUpDown timeout,
+        string timeoutLabel)
+    {
+        TableLayoutPanel layout = new()
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            ColumnCount = 4,
+            RowCount = 4,
+            Margin = new Padding(0, 0, 0, 12),
+            Padding = new Padding(0, 8, 0, 0),
+            BackColor = Theme.Surface,
+        };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        for (int i = 0; i < 4; i++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        Label heading = new() { Text = title, AutoSize = true, Font = Theme.Ui(10.5F, FontStyle.Bold), ForeColor = Theme.Text, Margin = new Padding(0, 4, 0, 6) };
+        layout.Controls.Add(heading, 0, 0);
+        layout.SetColumnSpan(heading, 3);
+        enabled.Anchor = AnchorStyles.Right;
+        enabled.Margin = new Padding(0, 2, 0, 6);
+        layout.Controls.Add(enabled, 3, 0);
+
+        AddFieldRow(layout, 1, "监听地址", listenHost, "监听端口", listenPort);
+        AddFieldRow(layout, 2, "目标地址", targetHost, "目标端口", targetPort);
+        Label timeoutText = new() { Text = timeoutLabel, AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Theme.Muted };
+        layout.Controls.Add(timeoutText, 0, 3);
+        timeout.Anchor = AnchorStyles.Left;
+        layout.Controls.Add(timeout, 1, 3);
+        return layout;
+    }
+
+    private static void AddFieldRow(TableLayoutPanel layout, int row, string leftLabel, Control leftControl, string rightLabel, Control rightControl)
+    {
+        Label left = new() { Text = leftLabel, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 4, 8, 0) };
+        Label right = new() { Text = rightLabel, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(14, 4, 8, 0) };
+        leftControl.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        rightControl.Anchor = AnchorStyles.Left;
+        layout.Controls.Add(left, 0, row);
+        layout.Controls.Add(leftControl, 1, row);
+        layout.Controls.Add(right, 2, row);
+        layout.Controls.Add(rightControl, 3, row);
+    }
+
+    private Control BuildButtons()
+    {
+        Button save = CreateButton("保存", primary: true);
+        Button cancel = CreateButton("取消", primary: false);
+        save.Click += (_, _) => SaveAndClose();
+        cancel.Click += (_, _) =>
+        {
+            DialogResult = DialogResult.Cancel;
+            Close();
+        };
+        cancel.Margin = new Padding(8, 0, 0, 0);
+        FlowLayoutPanel buttons = new()
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.RightToLeft,
+            WrapContents = false,
+            AutoSize = true,
+            Margin = new Padding(0, 8, 0, 0),
+        };
+        buttons.Controls.Add(cancel);
+        buttons.Controls.Add(save);
+        return buttons;
+    }
+
+    private void UpdateRoleHint()
+    {
+        _roleHint.Text = _roleCombo.SelectedIndex == 1
+            ? "加入端：本机游戏连接监听端口，再把流量发往对方的直连 IP 或域名和端口。"
+            : "主机端：监听端口供朋友连接，再转发到本机游戏监听的端口。目标地址通常为 127.0.0.1。";
+    }
+
+    private void SaveAndClose()
+    {
+        string role = _roleCombo.SelectedIndex == 1 ? "join" : "host";
+        BridgeSettings updated = new()
+        {
+            Role = role,
+            LogLevel = _settings.LogLevel,
+            LogFile = _settings.LogFile,
+            StatusFile = _settings.StatusFile,
+            DetectEnabled = _settings.DetectEnabled,
+            DetectIntervalMs = _settings.DetectIntervalMs,
+            DetectMinPort = _settings.DetectMinPort,
+            DetectMaxPort = _settings.DetectMaxPort,
+            ExcludePorts = _settings.ExcludePorts,
+            Tcp = new EndpointSettings
+            {
+                Enabled = _tcpEnabled.Checked,
+                ListenHost = _tcpListenHost.Text.Trim(),
+                ListenPort = (int)_tcpListenPort.Value,
+                TargetHost = string.IsNullOrWhiteSpace(_tcpTargetHost.Text) && role == "host" ? "127.0.0.1" : _tcpTargetHost.Text.Trim(),
+                TargetPort = (int)_tcpTargetPort.Value,
+                ConnectTimeoutMs = (int)_tcpConnectTimeout.Value,
+                IdleTimeoutSec = _settings.Tcp.IdleTimeoutSec,
+            },
+            Udp = new EndpointSettings
+            {
+                Enabled = _udpEnabled.Checked,
+                ListenHost = _udpListenHost.Text.Trim(),
+                ListenPort = (int)_udpListenPort.Value,
+                TargetHost = string.IsNullOrWhiteSpace(_udpTargetHost.Text) && role == "host" ? "127.0.0.1" : _udpTargetHost.Text.Trim(),
+                TargetPort = (int)_udpTargetPort.Value,
+                IdleTimeoutSec = (int)_udpIdleTimeout.Value,
+                ConnectTimeoutMs = _settings.Udp.ConnectTimeoutMs,
+            },
+        };
+        List<string> errors = BridgeConfigFile.Validate(updated);
+        if (errors.Count > 0)
+        {
+            MessageBox.Show(this, string.Join(Environment.NewLine, errors), "无法保存配置", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        try
+        {
+            BridgeConfigFile.Save(_configPath, updated);
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            MessageBox.Show(this, ex.Message, "无法保存配置", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private static CheckBox CreateCheckBox(string text) => new()
+    {
+        Text = text,
+        AutoSize = true,
+        ForeColor = Theme.Text,
+        AccessibleName = text,
+    };
+
+    private static TextBox CreateTextBox() => new()
+    {
+        Anchor = AnchorStyles.Left | AnchorStyles.Right,
+        Margin = new Padding(0, 2, 0, 4),
+    };
+
+    private static NumericUpDown CreateNumber(int value, int minimum = 1, int maximum = 65535) => new()
+    {
+        Minimum = minimum,
+        Maximum = maximum,
+        Value = value,
+        Width = 110,
+        ThousandsSeparator = false,
+        Margin = new Padding(0, 2, 0, 4),
+    };
+
+    private static Button CreateButton(string text, bool primary)
+    {
+        Button button = new()
+        {
+            Text = text,
+            Width = 96,
+            Height = 34,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = primary ? Theme.Accent : Theme.Surface,
+            ForeColor = primary ? Theme.AccentText : Theme.Text,
+            Font = Theme.Ui(9.25F, primary ? FontStyle.Bold : FontStyle.Regular),
+            Cursor = Cursors.Hand,
+            UseVisualStyleBackColor = false,
+            AccessibleName = text,
+        };
+        button.FlatAppearance.BorderSize = 1;
+        button.FlatAppearance.BorderColor = primary ? Theme.Accent : Theme.Border;
+        button.FlatAppearance.MouseOverBackColor = primary ? Theme.AccentHover : Theme.Hover;
+        button.FlatAppearance.MouseDownBackColor = primary ? Theme.AccentPressed : Color.FromArgb(225, 229, 235);
+        return button;
+    }
+}

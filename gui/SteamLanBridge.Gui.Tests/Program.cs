@@ -15,6 +15,8 @@ internal static class Program
         Run("Steam library scan", TestSteamScan);
         Run("mod install and uninstall", TestInstallAndUninstall);
         Run("state round-trip", TestStateRoundTrip);
+        Run("config editor round-trip", TestConfigRoundTrip);
+        Run("bridge status reader", TestBridgeStatusReader);
         Console.WriteLine(_failures == 0 ? "ALL GUI SERVICE TESTS PASSED" : $"{_failures} GUI SERVICE TEST(S) FAILED");
         return _failures == 0 ? 0 : 1;
     }
@@ -237,6 +239,60 @@ internal static class Program
             Check(error is null, "state load reported an error");
             Check(loaded.Games.Count == 1 && loaded.Games[0].Name == "State Game", "state round-trip failed");
             Check(loaded.Games[0].Bitness == GameBitness.X64, "state bitness was not preserved");
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    private static void TestConfigRoundTrip()
+    {
+        string root = NewTempDirectory();
+        try
+        {
+            string path = Path.Combine(root, "slb_config.ini");
+            BridgeSettings initial = BridgeConfigFile.CreateDefault();
+            BridgeConfigFile.Save(path, initial);
+            BridgeSettings loaded = BridgeConfigFile.Load(path);
+            Check(loaded.Role == "host" && loaded.Tcp.Enabled && loaded.Udp.Enabled, "default config did not round-trip");
+            Check(loaded.Tcp.ListenPort == 30001 && loaded.Tcp.TargetPort == 27015, "host ports changed in round-trip");
+
+            loaded.Role = "join";
+            loaded.Tcp.ListenHost = "127.0.0.1";
+            loaded.Tcp.TargetHost = "host.example.com";
+            loaded.Tcp.TargetPort = 31001;
+            loaded.Udp.Enabled = false;
+            BridgeConfigFile.Save(path, loaded);
+            BridgeSettings reloaded = BridgeConfigFile.Load(path);
+            Check(reloaded.Role == "join" && reloaded.Tcp.TargetHost == "host.example.com", "join config did not persist");
+            Check(reloaded.Tcp.TargetPort == 31001 && !reloaded.Udp.Enabled, "join ports/switch did not persist");
+            Check(reloaded.Tcp.ListenHost == "127.0.0.1", "join listen host did not persist");
+
+            BridgeSettings invalid = BridgeConfigFile.CreateDefault();
+            invalid.Role = "join";
+            invalid.Tcp.TargetHost = "";
+            Check(BridgeConfigFile.Validate(invalid).Count > 0, "empty join target should be rejected");
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    private static void TestBridgeStatusReader()
+    {
+        string root = NewTempDirectory();
+        try
+        {
+            string path = Path.Combine(root, "slb_status.txt");
+            File.WriteAllText(path, "pid=1234\ntcp.active_connections=2\nudp.active_sessions=1\ntcp.bytes_forwarded=10\n");
+            BridgeActivitySnapshot active = BridgeStatusReader.Read(path);
+            Check(active.TcpConnections == 2 && active.UdpSessions == 1 && active.Pid == 1234, "status fields were not parsed");
+            Check(active.IsActive && active.Describe().Contains("TCP 2 个连接", StringComparison.Ordinal), "active status summary incorrect");
+            File.WriteAllText(path, "pid=1234\ntcp.active_connections=0\nudp.active_sessions=0\n");
+            BridgeActivitySnapshot idle = BridgeStatusReader.Read(path);
+            Check(!idle.IsActive, "idle status should not be active");
         }
         finally
         {
