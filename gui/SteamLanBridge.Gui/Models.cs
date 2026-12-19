@@ -1,0 +1,66 @@
+using System.Text.Json.Serialization;
+
+namespace SteamLanBridge.Gui;
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum GameSource
+{
+    Steam,
+    Manual,
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum GameBitness
+{
+    Unknown,
+    X86,
+    X64,
+    Arm64,
+}
+
+public sealed class GameEntry
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public GameSource Source { get; set; }
+    public string? SteamAppId { get; set; }
+    public string ExecutablePath { get; set; } = string.Empty;
+    public GameBitness Bitness { get; set; }
+    public string EngineName { get; set; } = "未识别";
+
+    public string? InstallDir { get; set; }
+    public DateTimeOffset? InstalledAtUtc { get; set; }
+    public string? InstallArch { get; set; }
+
+    [JsonIgnore]
+    public bool IsInstalled => !string.IsNullOrWhiteSpace(InstallDir);
+
+    [JsonIgnore]
+    public bool IsAvailable => !string.IsNullOrWhiteSpace(ExecutablePath) && File.Exists(ExecutablePath);
+
+    [JsonIgnore]
+    public bool CanInstall => IsAvailable && (Bitness == GameBitness.X86 || Bitness == GameBitness.X64);
+
+    [JsonIgnore]
+    public string BitnessLabel => Bitness switch
+    {
+        GameBitness.X86 => "x86",
+        GameBitness.X64 => "x64",
+        GameBitness.Arm64 => "ARM64",
+        _ => "未知",
+    };
+
+    [JsonIgnore]
+    public string EngineLabel => string.IsNullOrWhiteSpace(EngineName) ? "未识别" : EngineName;
+
+    [JsonIgnore]
+    public string ConfigPath => IsInstalled ? Path.Combine(InstallDir!, ModInstaller.ConfigFileName) : string.Empty;
+
+    [JsonIgnore]
+    public string LauncherPath => IsInstalled ? Path.Combine(InstallDir!, ModInstaller.LauncherFileName) : string.Empty;
+}
+
+public sealed class GuiState
+{
+    public List<GameEntry> Games { get; set; } = new();
+}

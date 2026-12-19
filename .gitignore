@@ -3,6 +3,8 @@
 /build-*/
 /dist/
 /out/
+/gui/**/bin/
+/gui/**/obj/
 
 # Local runtime output
 slb.log
@@ -18,4 +20,3 @@ slb_config.ini
 .idea/
 Thumbs.db
 Desktop.ini
-

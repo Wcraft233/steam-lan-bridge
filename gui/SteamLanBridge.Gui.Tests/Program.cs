@@ -1,0 +1,246 @@
+using System.Text;
+using SteamLanBridge.Gui;
+
+namespace SteamLanBridge.Gui.Tests;
+
+internal static class Program
+{
+    private static int _failures;
+
+    private static int Main()
+    {
+        Console.OutputEncoding = Encoding.UTF8;
+        Run("PE bitness", TestPeBitness);
+        Run("engine probes", TestEngineProbes);
+        Run("Steam library scan", TestSteamScan);
+        Run("mod install and uninstall", TestInstallAndUninstall);
+        Run("state round-trip", TestStateRoundTrip);
+        Console.WriteLine(_failures == 0 ? "ALL GUI SERVICE TESTS PASSED" : $"{_failures} GUI SERVICE TEST(S) FAILED");
+        return _failures == 0 ? 0 : 1;
+    }
+
+    private static void Run(string name, Action test)
+    {
+        try
+        {
+            test();
+            Console.WriteLine($"[PASS] {name}");
+        }
+        catch (Exception ex)
+        {
+            _failures++;
+            Console.WriteLine($"[FAIL] {name}: {ex.Message}");
+        }
+    }
+
+    private static void Check(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+    }
+
+    private static string NewTempDirectory()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "slb_gui_tests_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(path);
+        return path;
+    }
+
+    private static void WritePe(string path, ushort machine)
+    {
+        byte[] bytes = new byte[0x100];
+        bytes[0] = 0x4D;
+        bytes[1] = 0x5A;
+        BitConverter.GetBytes(0x80).CopyTo(bytes, 0x3C);
+        bytes[0x80] = 0x50;
+        bytes[0x81] = 0x45;
+        BitConverter.GetBytes(machine).CopyTo(bytes, 0x84);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, bytes);
+    }
+
+    private static void TestPeBitness()
+    {
+        string root = NewTempDirectory();
+        try
+        {
+            string x64 = Path.Combine(root, "x64.exe");
+            string x86 = Path.Combine(root, "x86.exe");
+            string arm64 = Path.Combine(root, "arm64.exe");
+            string invalid = Path.Combine(root, "invalid.exe");
+            WritePe(x64, 0x8664);
+            WritePe(x86, 0x014C);
+            WritePe(arm64, 0xAA64);
+            File.WriteAllText(invalid, "not a PE file");
+            Check(PeInspector.Inspect(x64) == GameBitness.X64, "x64 machine not recognized");
+            Check(PeInspector.Inspect(x86) == GameBitness.X86, "x86 machine not recognized");
+            Check(PeInspector.Inspect(arm64) == GameBitness.Arm64, "ARM64 machine not recognized");
+            Check(PeInspector.Inspect(invalid) == GameBitness.Unknown, "invalid file should be unknown");
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    private static void TestEngineProbes()
+    {
+        string root = NewTempDirectory();
+        try
+        {
+            EngineDetector detector = new();
+            string unityDir = Path.Combine(root, "unity");
+            WritePe(Path.Combine(unityDir, "Game.exe"), 0x8664);
+            File.WriteAllText(Path.Combine(unityDir, "UnityPlayer.dll"), "stub");
+            File.WriteAllText(Path.Combine(unityDir, "GameAssembly.dll"), "stub");
+            Check(detector.Detect(Path.Combine(unityDir, "Game.exe")) == "Unity IL2CPP", "Unity IL2CPP probe failed");
+            File.Delete(Path.Combine(unityDir, "GameAssembly.dll"));
+            Check(detector.Detect(Path.Combine(unityDir, "Game.exe")) == "Unity", "Unity probe failed");
+
+            string unrealDir = Path.Combine(root, "unreal", "Game", "Binaries", "Win64");
+            string unrealExe = Path.Combine(unrealDir, "Game-Win64-Shipping.exe");
+            WritePe(unrealExe, 0x8664);
+            Directory.CreateDirectory(Path.Combine(root, "unreal", "Engine", "Binaries"));
+            Check(detector.Detect(unrealExe) == "Unreal Engine", "Unreal probe failed");
+
+            string godotDir = Path.Combine(root, "godot");
+            string godotExe = Path.Combine(godotDir, "Game.exe");
+            WritePe(godotExe, 0x8664);
+            File.WriteAllText(Path.Combine(godotDir, "Game.pck"), "stub");
+            Check(detector.Detect(godotExe) == "Godot", "Godot probe failed");
+
+            string unknownExe = Path.Combine(root, "unknown", "Game.exe");
+            WritePe(unknownExe, 0x8664);
+            Check(detector.Detect(unknownExe) == "未识别", "unknown engine should remain unrecognized");
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    private static void TestSteamScan()
+    {
+        string root = NewTempDirectory();
+        try
+        {
+            string steamRoot = Path.Combine(root, "steam");
+            string library = Path.Combine(root, "library");
+            string steamApps = Path.Combine(library, "steamapps");
+            string gameDir = Path.Combine(steamApps, "common", "Test Game");
+            Directory.CreateDirectory(Path.Combine(steamRoot, "steamapps"));
+            Directory.CreateDirectory(Path.Combine(gameDir, "redist"));
+            WritePe(Path.Combine(gameDir, "Test Game.exe"), 0x8664);
+            WritePe(Path.Combine(gameDir, "redist", "vcredist.exe"), 0x8664);
+            string escapedSteamRoot = steamRoot.Replace(@"\", @"\\", StringComparison.Ordinal);
+            string escapedLibrary = library.Replace(@"\", @"\\", StringComparison.Ordinal);
+            File.WriteAllText(
+                Path.Combine(steamRoot, "steamapps", "libraryfolders.vdf"),
+                "\"libraryfolders\"\n{\n  \"0\" { \"path\" \"" + escapedSteamRoot + "\" }\n  \"1\" { \"path\" \"" + escapedLibrary + "\" }\n}\n");
+            File.WriteAllText(
+                Path.Combine(steamApps, "appmanifest_42.acf"),
+                "\"AppState\"\n{\n  \"appid\" \"42\"\n  \"name\" \"Test Game\"\n  \"installdir\" \"Test Game\"\n}\n");
+
+            List<string> libraries = SteamScanner.ParseLibraryFolders(steamRoot);
+            Check(libraries.Count == 2 &&
+                  libraries.Any(path => string.Equals(path, steamRoot, StringComparison.OrdinalIgnoreCase)) &&
+                  libraries.Any(path => string.Equals(path, library, StringComparison.OrdinalIgnoreCase)),
+                "library path parsing failed");
+            List<string> warnings = new();
+            List<SteamGameCandidate> games = SteamScanner.ScanLibrary(library, warnings);
+            Check(games.Count == 1, "expected one Steam game");
+            Check(games[0].AppId == "42" && games[0].Name == "Test Game", "Steam manifest fields incorrect");
+            Check(string.Equals(Path.GetFileName(games[0].ExecutablePath), "Test Game.exe", StringComparison.OrdinalIgnoreCase),
+                "top-level game exe was not selected");
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    private static void TestInstallAndUninstall()
+    {
+        string root = NewTempDirectory();
+        try
+        {
+            string payloadRoot = Path.Combine(root, "payload");
+            foreach (string arch in new[] { "x64", "x86" })
+            {
+                string directory = Path.Combine(payloadRoot, arch);
+                Directory.CreateDirectory(directory);
+                File.WriteAllText(Path.Combine(directory, ModInstaller.DllFileName), arch + " dll");
+                File.WriteAllText(Path.Combine(directory, ModInstaller.LauncherFileName), arch + " launcher");
+            }
+            string installsRoot = Path.Combine(root, "installs");
+            string exePath = Path.Combine(root, "Test Game.exe");
+            WritePe(exePath, 0x8664);
+            GameEntry game = new()
+            {
+                Id = "steam:42",
+                Name = "Test Game",
+                Source = GameSource.Steam,
+                ExecutablePath = exePath,
+                Bitness = GameBitness.X64,
+                EngineName = "未识别",
+            };
+
+            ModInstaller.Install(game, payloadRoot, installsRoot);
+            Check(game.IsInstalled, "install did not update game state");
+            Check(game.InstallArch == "x64", "install arch should be x64");
+            Check(File.ReadAllText(game.ConfigPath).Contains("role=host", StringComparison.Ordinal), "default host config missing");
+            Check(File.Exists(game.LauncherPath), "launcher was not installed");
+            string installDir = game.InstallDir!;
+
+            ModInstaller.Uninstall(game, installsRoot);
+            Check(!game.IsInstalled, "uninstall did not clear state");
+            Check(!Directory.Exists(installDir), "uninstall left install directory behind");
+
+            game.InstallDir = root;
+            bool refused = false;
+            try
+            {
+                ModInstaller.Uninstall(game, installsRoot);
+            }
+            catch (InvalidOperationException)
+            {
+                refused = true;
+            }
+            Check(refused, "uninstall outside the managed root should be refused");
+            Check(Directory.Exists(root), "safety check deleted an unrelated directory");
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    private static void TestStateRoundTrip()
+    {
+        string root = NewTempDirectory();
+        try
+        {
+            string path = Path.Combine(root, "state.json");
+            StateStore store = new(path);
+            GuiState state = new();
+            state.Games.Add(new GameEntry
+            {
+                Id = "steam:10",
+                Name = "State Game",
+                Source = GameSource.Steam,
+                SteamAppId = "10",
+                ExecutablePath = Path.Combine(root, "Game.exe"),
+                Bitness = GameBitness.X64,
+                EngineName = "Unity",
+            });
+            store.Save(state);
+            GuiState loaded = store.Load(out string? error);
+            Check(error is null, "state load reported an error");
+            Check(loaded.Games.Count == 1 && loaded.Games[0].Name == "State Game", "state round-trip failed");
+            Check(loaded.Games[0].Bitness == GameBitness.X64, "state bitness was not preserved");
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+}

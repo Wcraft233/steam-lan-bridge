@@ -6,8 +6,11 @@ Windows 游戏的 TCP/UDP 直连联机 Mod：主机端把游戏端口开放为�
 
 主机可被朋友直接访问时，加入端填主机的 IP 和端口。主机位于内网时，可先在程序外用 [FRP 等工具](examples/optional-frp) 映射端口，再把映射后的域名和端口填入加入端。
 
+桌面 GUI 可扫描 Steam 游戏或手动添加 exe，读取 PE 头判断 x86/x64，按位数安装模组，并管理启动、配置和卸载。引擎列提供 Unity、Unreal Engine、Godot 的基础探测，探测接口为后续引擎适配预留。
+
 ## 功能
 
+- 桌面 GUI：扫描 Steam 游戏库、手动添加可执行文件、位数识别、引擎基础探测、安装/卸载模组。
 - 在游戏进程中加载 `SteamLanBridge.dll`。
 - **TCP 与 UDP 独立配置**：分别设置直连监听端口、目标地址与目标端口。
 - **直连地址显示**：主机状态文件输出 `direct.tcp` / `direct.udp`，例如 `192.168.1.50:30001`；加入端把填写的域名与端口解析后写入同名字段。
@@ -35,7 +38,19 @@ Windows 游戏的 TCP/UDP 直连联机 Mod：主机端把游戏端口开放为�
 
 主机没有公网直连地址时，可先在程序外用 FRP、云服务器端口转发或 VPN 等工具映射端口，再把映射后的地址填进加入端。
 
-## 快速开始
+## 图形界面（推荐）
+
+从 [Releases](https://github.com/Wcraft233/steam-lan-bridge/releases) 下载 `SteamLanBridge-Gui-win-x64.zip`，解压后运行 `SteamLanBridge.Gui.exe`。压缩包自带 x64 和 x86 两套模组文件。
+
+1. 程序启动后自动扫描 Steam 库；可随时点击“扫描 Steam 游戏”刷新，或点击“添加游戏…”选择不在 Steam 库中的 exe。
+2. 在左侧列表选择游戏，右侧显示位数、引擎和状态。要操作未出现在列表里的游戏，使用“添加游戏…”。
+3. 点击“安装模组”，程序按游戏位数选择 x64 或 x86 模组文件，连同启动器和默认配置复制到 `%LOCALAPPDATA%\SteamLanBridge\installs\<游戏>`。
+4. 点击“编辑配置”，按游戏端口填写主机端或加入端的直连地址、端口和协议；点击“启动游戏”通过模组启动。
+5. 已安装的游戏可点击“卸载模组”，删除安装目录中的模组、配置和状态文件；游戏本体不受影响。
+
+详细说明见 [docs/GUI.md](docs/GUI.md)。
+
+## 手动配置
 
 ### 1. 下载对应位数的发布包
 
@@ -215,15 +230,16 @@ max_port=65535
 - Windows runner 上构建 `x64` 和 `Win32` 两个架构；
 - 运行 `slb_tests`：配置解析、TCP 回显转发、UDP 回显转发、TCP/UDP 套接字检测；
 - 运行 **注入端到端冒烟测试**：`slb_launch.exe` 启动并注入真实子进程，DLL 自动检测该进程的 TCP/UDP 端口，经注入后的桥完成 TCP echo 和 UDP echo，并验证直连地址显示、状态与字节计数；
+- 运行 GUI 服务测试：PE 位数读取、引擎探测、Steam 库扫描、安装/卸载目录安全管理与状态读写；发布自包含的 Windows x64 图形界面；
 - 打包运行文件与示例文件，上传 artifacts；推送 `v*` tag 时自动创建 GitHub Release。
 
-当前版本：`v0.1.2`。提交和标签触发的构建与测试都在 GitHub Actions 上完成；本地开发环境为 Windows、Visual Studio 和 CMake 3.24+。
+当前版本：`v0.2.0`。提交和标签触发的构建与测试都在 GitHub Actions 上完成；本地开发环境为 Windows、.NET 8 SDK、Visual Studio 和 CMake 3.24+。
 
 ## 后续工作
 
 - **Steam SNS 适配器**：保留真实 Steam 登录和大厅，接管 `ConnectP2P` 等 P2P 数据面，让只提供 Steam 大厅入口的游戏也能走这条桥。
 - 针对 Unity、Unreal 等引擎的现成 BepInEx / MelonLoader / UE4SS 外壳。
-- 可选的内置图形配置界面，显示直连 IP 并让加入端直接填写域名和端口。
+- 在 GUI 内直接编辑主机端/加入端参数，无需打开 INI 文件。
 - IPv6、更多协议、会话限额细分与连接并发优化。
 
 详细模块划分见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。

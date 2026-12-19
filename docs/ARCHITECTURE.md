@@ -1,6 +1,6 @@
 # Architecture
 
-## Scope of v0.1.2
+## Scope of v0.2.0
 
 SteamLanBridge is a **direct-IP transport bridge**. The host exposes a local
 game port, and the join side connects through a configured IP/domain and port.
@@ -135,8 +135,9 @@ The planned adapter would need to:
 - serialize P2P messages over the same configurable TCP/UDP bridge;
 - handle game-specific initialization and anti-cheat compatibility.
 
-This adapter is a separate layer and needs game-by-game testing. v0.1.2 covers
-the direct-IP transport bridge.
+This adapter is a separate layer and needs game-by-game testing. v0.2.0 covers
+the direct-IP transport bridge and adds a Windows desktop manager for Steam
+library scanning, game bitness and engine display, and per-game install/uninstall.
 
 ## Trust boundary
 

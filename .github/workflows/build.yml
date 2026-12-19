@@ -62,10 +62,75 @@ jobs:
             dist/SteamLanBridge-${{ matrix.arch }}.zip.sha256
           if-no-files-found: error
 
+  gui:
+    name: Build GUI
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Download payload archives
+        uses: actions/download-artifact@v4
+        with:
+          path: dist/payload-archives
+          pattern: SteamLanBridge-*
+          merge-multiple: true
+
+      - name: Prepare payloads
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "dist/gui-release/payload/x64", "dist/gui-release/payload/x86" | Out-Null
+          foreach ($arch in @("x64", "Win32")) {
+            $archive = "dist/payload-archives/SteamLanBridge-$arch.zip"
+            if (-not (Test-Path -LiteralPath $archive)) { throw "Missing payload archive: $archive" }
+            $extract = "dist/payload-extract/$arch"
+            Expand-Archive -LiteralPath $archive -DestinationPath $extract -Force
+            $source = Join-Path $extract "SteamLanBridge-$arch"
+            $destination = if ($arch -eq "x64") { "x64" } else { "x86" }
+            Copy-Item (Join-Path $source "SteamLanBridge.dll") "dist/gui-release/payload/$destination/SteamLanBridge.dll"
+            Copy-Item (Join-Path $source "slb_launch.exe") "dist/gui-release/payload/$destination/slb_launch.exe"
+          }
+          Copy-Item "README.md", "LICENSE" "dist/gui-release/"
+          Copy-Item "docs" "dist/gui-release/docs" -Recurse -ErrorAction SilentlyContinue
+          Copy-Item "examples" "dist/gui-release/examples" -Recurse -ErrorAction SilentlyContinue
+
+      - name: Test GUI services
+        run: dotnet run --project gui/SteamLanBridge.Gui.Tests/SteamLanBridge.Gui.Tests.csproj -c Release
+
+      - name: Publish GUI
+        run: >
+          dotnet publish gui/SteamLanBridge.Gui/SteamLanBridge.Gui.csproj -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
+          -p:DebugType=None -o dist/gui-publish
+
+      - name: Package GUI
+        shell: pwsh
+        run: |
+          Copy-Item "dist/gui-publish/SteamLanBridge.Gui.exe" "dist/gui-release/"
+          Compress-Archive -Path "dist/gui-release/*" -DestinationPath "dist/SteamLanBridge-Gui-win-x64.zip" -Force
+          Get-FileHash "dist/SteamLanBridge-Gui-win-x64.zip" -Algorithm SHA256 | ForEach-Object {
+            "$($_.Hash)  SteamLanBridge-Gui-win-x64.zip" | Out-File -Encoding ascii "dist/SteamLanBridge-Gui-win-x64.zip.sha256"
+          }
+
+      - name: Upload GUI archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: SteamLanBridge-Gui
+          path: |
+            dist/SteamLanBridge-Gui-win-x64.zip
+            dist/SteamLanBridge-Gui-win-x64.zip.sha256
+          if-no-files-found: error
+
   release:
     name: Publish GitHub release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, gui]
     runs-on: windows-latest
     permissions:
       contents: write
