@@ -104,10 +104,10 @@ internal sealed class DetailsView : UserControl
             ? $"Steam  ·  AppID {game.SteamAppId}"
             : "手动添加";
 
-        List<string> meta = new() { "位数 " + game.BitnessLabel, "引擎 " + game.EngineLabel };
+        List<string> meta = new() { game.BitnessLabel, "引擎 " + game.EngineLabel };
         if (game.IsInstalled) meta.Add("已安装");
         else if (!game.IsAvailable) meta.Add("可执行文件不存在");
-        else if (!game.CanInstall) meta.Add("当前安装包仅支持 x86 / x64");
+        else if (!game.CanInstall) meta.Add("当前安装包仅支持 x64 / Win32");
         else meta.Add("未安装");
         _metaLabel.Text = string.Join("  ·  ", meta);
         _metaLabel.ForeColor = !game.IsInstalled && (!game.IsAvailable || !game.CanInstall) ? Theme.Danger : Theme.Text;

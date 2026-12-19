@@ -77,6 +77,8 @@ internal static class Program
             Check(PeInspector.Inspect(x86) == GameBitness.X86, "x86 machine not recognized");
             Check(PeInspector.Inspect(arm64) == GameBitness.Arm64, "ARM64 machine not recognized");
             Check(PeInspector.Inspect(invalid) == GameBitness.Unknown, "invalid file should be unknown");
+            Check(new GameEntry { Bitness = GameBitness.X64 }.BitnessLabel == "x64", "x64 label should be x64");
+            Check(new GameEntry { Bitness = GameBitness.X86 }.BitnessLabel == "Win32", "32-bit label should be Win32");
         }
         finally
         {

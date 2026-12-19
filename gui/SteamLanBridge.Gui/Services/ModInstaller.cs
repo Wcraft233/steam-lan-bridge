@@ -59,7 +59,7 @@ public static class ModInstaller
     {
         if (!game.IsAvailable) throw new InvalidOperationException("找不到游戏可执行文件，请重新添加游戏。");
         string arch = PayloadArch(game.Bitness);
-        if (arch.Length == 0) throw new InvalidOperationException("当前安装包支持 x86 和 x64 游戏。");
+        if (arch.Length == 0) throw new InvalidOperationException("当前安装包支持 x64 和 Win32 游戏。");
 
         string sourceDirectory = Path.Combine(payloadRoot, arch);
         string dllSource = Path.Combine(sourceDirectory, DllFileName);

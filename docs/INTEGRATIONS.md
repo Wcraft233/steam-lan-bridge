@@ -4,7 +4,7 @@
 
 ## BepInEx 5（Unity Mono）
 
-下载与游戏位数一致的 `SteamLanBridge-BepInEx5-x64.zip` 或 `SteamLanBridge-BepInEx5-x86.zip`，解压到游戏根目录。目录结构应为：
+根据游戏选择 `SteamLanBridge-BepInEx5-x64.zip` 或 `SteamLanBridge-BepInEx5-x86.zip`（Win32 版），解压到游戏根目录。目录结构应为：
 
 ```text
 <游戏目录>\
@@ -16,11 +16,11 @@
             └── slb_config.ini
 ```
 
-游戏需要已安装 BepInEx 5（x64 游戏用 x64 版，x86 游戏用 x86 版）。启动游戏后，BepInEx 控制台会显示 `SteamLanBridge native core loaded`。插件会设置 `SLB_CONFIG` 为同目录的 `slb_config.ini`，再调用 `LoadLibraryW` 启动原生核心。
+游戏需要已安装 BepInEx 5（x64 游戏用 x64 版，Win32 游戏用 Win32 版）。启动游戏后，BepInEx 控制台会显示 `SteamLanBridge native core loaded`。插件会设置 `SLB_CONFIG` 为同目录的 `slb_config.ini`，再调用 `LoadLibraryW` 启动原生核心。
 
 ## MelonLoader（Unity）
 
-下载与游戏位数一致的 `SteamLanBridge-MelonLoader-x64.zip` 或 `SteamLanBridge-MelonLoader-x86.zip`，解压到游戏根目录。目录结构：
+根据游戏选择 `SteamLanBridge-MelonLoader-x64.zip` 或 `SteamLanBridge-MelonLoader-x86.zip`（Win32 版），解压到游戏根目录。目录结构：
 
 ```text
 <游戏目录>\
@@ -31,7 +31,7 @@
         └── slb_config.ini
 ```
 
-需要已安装 MelonLoader 0.7.x（x64 或 x86 与游戏一致）。模组在 `OnInitializeMelon` 中加载原生核心；MelonLoader 日志会出现 `SteamLanBridge native core loaded`。
+需要已安装 MelonLoader 0.7.x（x64 或 Win32 与游戏一致）。模组在 `OnInitializeMelon` 中加载原生核心；MelonLoader 日志会出现 `SteamLanBridge native core loaded`。
 
 ## UE4SS（Unreal，Lua 加载）
 

@@ -2,7 +2,7 @@
 
 `SteamLanBridge.Gui.exe` 是 Windows 10/11 x64 的桌面管理器。它负责找到游戏、识别游戏文件、安装和卸载直连桥模组；联机参数保存在每个游戏的 `slb_config.ini` 中。
 
-GUI 从发布包 `SteamLanBridge-Gui-win-x64.zip` 运行，自包含 .NET 运行环境。包内的 `payload/x64` 和 `payload/x86` 分别用于 x64、x86 游戏。
+GUI 从发布包 `SteamLanBridge-Gui-win-x64.zip` 运行，自包含 .NET 运行环境。包内的 `payload/x64` 和 `payload/x86` 分别用于 x64、Win32 游戏。
 
 ## 主窗口
 
@@ -11,7 +11,7 @@ GUI 从发布包 `SteamLanBridge-Gui-win-x64.zip` 运行，自包含 .NET 运行
 - **扫描 Steam 游戏**：启动时自动执行一次，也可手动刷新。
 - **添加游戏…**：选择一个 `.exe`，用于非 Steam 游戏或 Steam 自动选错主程序的情况。
 
-中间列表每行显示游戏名、位数、引擎、安装状态和可执行文件路径。底部显示最近一次操作结果及游戏库数量。右侧显示所选游戏的位数、引擎、路径和可用操作。
+中间列表每行显示游戏名、版本（x64 / Win32）、引擎、安装状态和可执行文件路径。底部显示最近一次操作结果及游戏库数量。右侧显示所选游戏的 x64 / Win32 版本、引擎、路径和可用操作。
 
 ## 编辑配置
 
@@ -45,16 +45,16 @@ GUI 每 700 毫秒读取已安装游戏的 `slb_status.txt`。当某游戏出现
 
 扫描只读取清单、目录和 PE 头，不启动游戏，也不修改游戏目录。
 
-## 位数识别
+## x64 / Win32 识别
 
-“位数”来自所选 exe 的 PE COFF Machine 字段：
+列表中的“版本”来自所选 exe 的 PE COFF Machine 字段：
 
-- `x86`：0x014C；
+- `Win32`：0x014C；
 - `x64`：0x8664；
 - `ARM64`：0xAA64；
 - 读取失败或其它值显示“未知”。
 
-安装模组要求位数为 x86 或 x64；ARM64 游戏会保留在列表里，但安装按钮不可用。
+安装模组要求版本为 x64 或 Win32；ARM64 游戏会保留在列表里，但安装按钮不可用。
 
 ## 引擎识别
 
@@ -83,7 +83,7 @@ GUI 每 700 毫秒读取已安装游戏的 `slb_status.txt`。当某游戏出现
 ```
 
 - `state.json` 保存游戏库和安装状态。
-- 安装时按游戏位数复制 `payload/x64` 或 `payload/x86` 中的 DLL 和启动器，并生成默认的主机端配置。配置中的 `target_port=27015`、`listen_port=30001/30002` 是示例值，启动前使用“编辑配置”改成游戏实际端口。
+- 安装时按游戏版本复制 `payload/x64` 或 `payload/x86`（Win32）中的 DLL 和启动器，并生成默认的主机端配置。配置中的 `target_port=27015`、`listen_port=30001/30002` 是示例值，启动前使用“编辑配置”改成游戏实际端口。
 - 安装完成后，“启动游戏”调用安装目录中的 `slb_launch.exe`，把游戏路径和 `slb_config.ini` 传入。日志 `slb.log` 与状态 `slb_status.txt` 写在同目录。
 - “打开安装目录”用于查看日志、状态和配置文件。
 - “卸载模组”只会删除 `%LOCALAPPDATA%\SteamLanBridge\installs\` 下由本程序管理的安装目录，并清除安装记录。游戏本体目录和存档不受影响。若游戏正在使用 DLL，请先退出游戏再卸载。
@@ -91,7 +91,7 @@ GUI 每 700 毫秒读取已安装游戏的 `slb_status.txt`。当某游戏出现
 
 ## 已知范围
 
-- 界面为中文，支持 Windows 10/11 x64；可管理 x86 和 x64 游戏。
+- 界面为中文，支持 Windows 10/11 x64；可管理 Win32 和 x64 游戏。
 - 安装的模组默认是 IP:端口级直连桥；在“编辑配置”里勾选 Steam P2P 接管后启用实验性 SNS 适配器（x64，见 [SNS_ADAPTER.md](SNS_ADAPTER.md)）。
 - GUI 管理直连桥、配置、日志和 Steam 扫描；BepInEx 5 / UE4SS 外壳见 [INTEGRATIONS.md](INTEGRATIONS.md)。
 - 扫描和安装依赖本机 Steam 文件与本地磁盘，不联网下载游戏或模组。

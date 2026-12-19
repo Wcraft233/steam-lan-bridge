@@ -9,7 +9,7 @@
 - **加入端连接**：在本机监听游戏需要的端口，转发到对方填写的直连 IP/域名和端口。
 - **TCP / UDP 独立配置**：两种协议分别启用、分别设置端口和地址。
 - **自动检测**：查看游戏进程使用的 TCP 监听端口、UDP 绑定端口和实际转发情况。
-- **桌面 GUI**：扫描 Steam 游戏库或手动添加 exe，识别 x86 / x64，基础识别 Unity、Unreal Engine、Godot，按位数安装模组，支持启动游戏、编辑配置和卸载模组。
+- **桌面 GUI**：扫描 Steam 游戏库或手动添加 exe，识别 x64 或 Win32，基础识别 Unity、Unreal Engine、Godot，安装对应的模组，支持启动游戏、编辑配置和卸载模组。
 - **联机提示**：直连桥开始转发时，GUI 在屏幕右上角显示约 4 秒的“已接管联机转发”提示。
 - **Steam P2P 接管**：保留真实 Steam 登录、好友和大厅；在游戏建立 Steam P2P 联机时，把数据连接改走已经配好的直连桥。适用于只提供 Steam 大厅入口的游戏（x64，实验性）。
 - **多种加载方式**：`slb_launch.exe` 启动器；BepInEx 5、MelonLoader 0.7.3、UE4SS 加载外壳。
@@ -20,24 +20,24 @@
 
 ### 图形界面
 
-- [SteamLanBridge-Gui-win-x64.zip](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-Gui-win-x64.zip)：图形界面，内含 x64 和 x86 两套模组文件。
+- [SteamLanBridge-Gui-win-x64.zip](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-Gui-win-x64.zip)：图形界面，内含 x64 和 Win32 两套模组文件。
 
 ### 手动安装
 
-- [SteamLanBridge-x64.zip](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-x64.zip)：用于 64 位游戏。
-- [SteamLanBridge-Win32.zip](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-Win32.zip)：用于 32 位游戏。
+- [SteamLanBridge-x64.zip](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-x64.zip)：用于 x64 游戏。
+- [SteamLanBridge-Win32.zip](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-Win32.zip)：用于 Win32 游戏。
 
 ### 引擎外壳（可选）
 
-- [SteamLanBridge-BepInEx5-x64.zip](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-BepInEx5-x64.zip) / [x86 版](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-BepInEx5-x86.zip)：BepInEx 5 外壳。
-- [SteamLanBridge-MelonLoader-x64.zip](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-MelonLoader-x64.zip) / [x86 版](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-MelonLoader-x86.zip)：MelonLoader 0.7.3 外壳。
+- [SteamLanBridge-BepInEx5-x64.zip](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-BepInEx5-x64.zip) / [Win32 版](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-BepInEx5-x86.zip)：BepInEx 5 外壳。
+- [SteamLanBridge-MelonLoader-x64.zip](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-MelonLoader-x64.zip) / [Win32 版](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-MelonLoader-x86.zip)：MelonLoader 0.7.3 外壳。
 - [SteamLanBridge-UE4SS.zip](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-UE4SS.zip)：UE4SS x64 外壳。
 
 ## 手动安装与配置
 
 ### 1. 准备文件
 
-下载与游戏位数一致的 `SteamLanBridge-x64.zip` 或 `SteamLanBridge-Win32.zip`，解压到单独目录，例如 `C:\SLB\x64\`。目录中至少有 `slb_launch.exe` 和 `SteamLanBridge.dll`。
+根据游戏选择 `SteamLanBridge-x64.zip` 或 `SteamLanBridge-Win32.zip`，解压到单独目录，例如 `C:\SLB\x64\`。目录中至少有 `slb_launch.exe` 和 `SteamLanBridge.dll`。
 
 把 [examples/slb_config.host.ini](examples/slb_config.host.ini) 或 [examples/slb_config.join.ini](examples/slb_config.join.ini) 复制为同目录的 `slb_config.ini`，再按下面对应角色修改。
 

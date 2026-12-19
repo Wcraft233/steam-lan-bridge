@@ -4,7 +4,7 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 
-[assembly: MelonInfo(typeof(SteamLanBridge.MelonLoader.Plugin), "SteamLanBridge", "0.3.1", "Wcraft233")]
+[assembly: MelonInfo(typeof(SteamLanBridge.MelonLoader.Plugin), "SteamLanBridge", "0.3.2", "Wcraft233")]
 
 namespace SteamLanBridge.MelonLoader;
 
@@ -23,7 +23,7 @@ public sealed class Plugin : MelonMod
         string configPath = Path.Combine(directory, "slb_config.ini");
         if (!File.Exists(nativePath))
         {
-            MelonLogger.Error("SteamLanBridge.dll missing next to the MelonLoader mod. Use the x64 or x86 package matching the game.");
+            MelonLogger.Error("SteamLanBridge.dll missing next to the MelonLoader mod. Use the x64 or Win32 package matching the game.");
             return;
         }
         if (File.Exists(configPath)) Environment.SetEnvironmentVariable("SLB_CONFIG", configPath);

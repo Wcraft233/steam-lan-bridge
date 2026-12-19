@@ -53,7 +53,7 @@ public sealed class MainForm : Form
             AccessibleName = "游戏列表",
         };
         _gameList.Columns.Add("游戏", 260);
-        _gameList.Columns.Add("位数", 70);
+        _gameList.Columns.Add("版本", 70);
         _gameList.Columns.Add("引擎", 116);
         _gameList.Columns.Add("状态", 86);
         _gameList.Columns.Add("可执行文件", 300);
@@ -322,7 +322,7 @@ public sealed class MainForm : Form
         }
         else if (!game.CanInstall)
         {
-            _statusLabel.Text = "已添加游戏；当前模组仅支持 x86 / x64。";
+            _statusLabel.Text = "已添加游戏；当前模组仅支持 x64 / Win32。";
         }
         else
         {

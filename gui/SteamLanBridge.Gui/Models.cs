@@ -44,7 +44,7 @@ public sealed class GameEntry
     [JsonIgnore]
     public string BitnessLabel => Bitness switch
     {
-        GameBitness.X86 => "x86",
+        GameBitness.X86 => "Win32",
         GameBitness.X64 => "x64",
         GameBitness.Arm64 => "ARM64",
         _ => "未知",
