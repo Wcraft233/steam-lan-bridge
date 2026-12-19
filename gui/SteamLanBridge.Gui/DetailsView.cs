@@ -139,6 +139,9 @@ internal sealed class DetailsView : UserControl
     protected override void OnLayout(LayoutEventArgs e)
     {
         base.OnLayout(e);
+        // Setting Padding in the constructor raises OnLayout before the child
+        // controls have been created. There is nothing to position until then.
+        if (_emptyLabel is null) return;
         int x = Padding.Left;
         int width = Math.Max(80, ClientSize.Width - Padding.Horizontal);
         int y = Padding.Top;
