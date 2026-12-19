@@ -67,8 +67,6 @@ public sealed class MainForm : Form
             FixedPanel = FixedPanel.Panel2,
             SplitterWidth = 1,
             BackColor = Theme.Border,
-            Panel1MinSize = 480,
-            Panel2MinSize = 300,
         };
         _split.Panel1.BackColor = Theme.Surface;
         _split.Panel2.BackColor = Theme.Surface;
@@ -180,7 +178,13 @@ public sealed class MainForm : Form
         Diagnostics.Trace("OnShownAsync enter");
         try
         {
-            _split.SplitterDistance = Math.Max(_split.Panel1MinSize, _split.ClientSize.Width - 360);
+            int splitWidth = _split.ClientSize.Width;
+            if (splitWidth > 800)
+            {
+                _split.SplitterDistance = Math.Max(480, splitWidth - 360);
+                _split.Panel1MinSize = 480;
+                _split.Panel2MinSize = 300;
+            }
             Diagnostics.Trace("splitter set " + _split.SplitterDistance);
         }
         catch (InvalidOperationException)
