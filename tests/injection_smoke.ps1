@@ -88,7 +88,10 @@ Set-Content -LiteralPath $configFile -Value $config -Encoding utf8
 
 try {
     & $launcher --game $target --config $configFile -- --tcp $tcpTarget --udp $udpTarget --seconds 30
-    if ($LASTEXITCODE -ne 0) { throw "slb_launch.exe exited with $LASTEXITCODE" }
+    # slb_launch.exe is a Windows GUI-subsystem process; PowerShell does not
+    # wait for it or set LASTEXITCODE. It either starts the injected game or
+    # exits after reporting an error (suppressed by SLB_LAUNCHER_SILENT).
+    # The status-file deadline below is the authoritative success check.
 
     $status = Wait-Status {
         param($text)
