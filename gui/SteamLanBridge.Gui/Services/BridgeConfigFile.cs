@@ -28,6 +28,7 @@ public sealed class BridgeSettings
     public int DetectMaxPort { get; set; } = 65535;
     public string ExcludePorts { get; set; } = string.Empty;
     public bool SteamEnabled { get; set; }
+    public bool SteamPromptOnJoin { get; set; }
 
     public static BridgeSettings CreateDefault() => new()
     {
@@ -57,6 +58,7 @@ public static class BridgeConfigFile
         settings.DetectMaxPort = ParseInt(Get(values, "detect.max_port", "65535"), 65535, 1, 65535);
         settings.ExcludePorts = Get(values, "detect.exclude_ports", string.Empty);
         settings.SteamEnabled = ParseBool(Get(values, "steam.enabled", "false"), false);
+        settings.SteamPromptOnJoin = ParseBool(Get(values, "steam.prompt_on_join", "false"), false);
         if (settings.DetectMinPort > settings.DetectMaxPort)
         {
             settings.DetectMinPort = 1024;
@@ -96,6 +98,7 @@ public static class BridgeConfigFile
         AppendEndpoint(text, "udp", settings.Udp, includeIdle: true);
         text.AppendLine("[steam]");
         text.AppendLine("enabled=" + (settings.SteamEnabled ? "true" : "false"));
+        text.AppendLine("prompt_on_join=" + (settings.SteamPromptOnJoin ? "true" : "false"));
         text.AppendLine("[detect]");
         text.AppendLine("enabled=" + (settings.DetectEnabled ? "true" : "false"));
         text.AppendLine("interval_ms=" + settings.DetectIntervalMs.ToString(CultureInfo.InvariantCulture));

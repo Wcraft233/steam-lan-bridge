@@ -266,12 +266,14 @@ internal static class Program
             loaded.Tcp.TargetPort = 31001;
             loaded.Udp.Enabled = false;
             loaded.SteamEnabled = true;
+            loaded.SteamPromptOnJoin = true;
             BridgeConfigFile.Save(path, loaded);
             BridgeSettings reloaded = BridgeConfigFile.Load(path);
             Check(reloaded.Role == "join" && reloaded.Tcp.TargetHost == "host.example.com", "join config did not persist");
             Check(reloaded.Tcp.TargetPort == 31001 && !reloaded.Udp.Enabled, "join ports/switch did not persist");
             Check(reloaded.Tcp.ListenHost == "127.0.0.1", "join listen host did not persist");
             Check(reloaded.SteamEnabled, "Steam adapter flag did not persist");
+            Check(reloaded.SteamPromptOnJoin, "Steam join prompt flag did not persist");
 
             BridgeSettings invalid = BridgeSettings.CreateDefault();
             invalid.Role = "join";
@@ -294,10 +296,14 @@ internal static class Program
         try
         {
             string path = Path.Combine(root, "slb_status.txt");
-            File.WriteAllText(path, "pid=1234\ntcp.active_connections=2\nudp.active_sessions=1\ntcp.bytes_forwarded=10\n");
+            File.WriteAllText(path, "pid=1234\ntcp.active_connections=2\nudp.active_sessions=1\nsteam.adapter.connections=3\ntcp.bytes_forwarded=10\n");
             BridgeActivitySnapshot active = BridgeStatusReader.Read(path);
-            Check(active.TcpConnections == 2 && active.UdpSessions == 1 && active.Pid == 1234, "status fields were not parsed");
+            Check(active.TcpConnections == 2 && active.UdpSessions == 1 && active.SteamAdapterConnections == 3 && active.Pid == 1234, "status fields were not parsed");
             Check(active.IsActive && active.Describe().Contains("TCP 2 个连接", StringComparison.Ordinal), "active status summary incorrect");
+            Check(active.Describe().Contains("Steam 接管 3 个连接", StringComparison.Ordinal), "adapter connection summary incorrect");
+            File.WriteAllText(path, "pid=1234\ntcp.active_connections=0\nudp.active_sessions=0\nsteam.adapter.connections=1\n");
+            BridgeActivitySnapshot adapterOnly = BridgeStatusReader.Read(path);
+            Check(adapterOnly.IsActive, "adapter-only status should be active");
             File.WriteAllText(path, "pid=1234\ntcp.active_connections=0\nudp.active_sessions=0\n");
             BridgeActivitySnapshot idle = BridgeStatusReader.Read(path);
             Check(!idle.IsActive, "idle status should not be active");

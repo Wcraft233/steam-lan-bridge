@@ -35,6 +35,7 @@ struct BridgeConfig {
     BridgeEndpointConfig udp;
     DetectionConfig detection;
     bool steam_enabled = false;
+    bool steam_prompt_on_join = false;
 
     std::string log_level = "info";
     std::string log_file;

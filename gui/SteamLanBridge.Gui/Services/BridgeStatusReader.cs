@@ -2,15 +2,16 @@ using System.Globalization;
 
 namespace SteamLanBridge.Gui;
 
-public sealed record BridgeActivitySnapshot(int TcpConnections, int UdpSessions, int Pid)
+public sealed record BridgeActivitySnapshot(int TcpConnections, int UdpSessions, int Pid, int SteamAdapterConnections)
 {
-    public bool IsActive => TcpConnections > 0 || UdpSessions > 0;
+    public bool IsActive => TcpConnections > 0 || UdpSessions > 0 || SteamAdapterConnections > 0;
 
     public string Describe()
     {
         List<string> parts = new();
         if (TcpConnections > 0) parts.Add($"TCP {TcpConnections} 个连接");
         if (UdpSessions > 0) parts.Add($"UDP {UdpSessions} 个会话");
+        if (SteamAdapterConnections > 0) parts.Add($"Steam 接管 {SteamAdapterConnections} 个连接");
         return string.Join(" · ", parts);
     }
 }
@@ -21,7 +22,7 @@ public static class BridgeStatusReader
     {
         try
         {
-            if (!File.Exists(statusPath)) return new BridgeActivitySnapshot(0, 0, 0);
+            if (!File.Exists(statusPath)) return new BridgeActivitySnapshot(0, 0, 0, 0);
             Dictionary<string, string> values = new(StringComparer.OrdinalIgnoreCase);
             foreach (string line in File.ReadLines(statusPath))
             {
@@ -32,11 +33,12 @@ public static class BridgeStatusReader
             return new BridgeActivitySnapshot(
                 GetInt(values, "tcp.active_connections"),
                 GetInt(values, "udp.active_sessions"),
-                GetInt(values, "pid"));
+                GetInt(values, "pid"),
+                GetInt(values, "steam.adapter.connections"));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return new BridgeActivitySnapshot(0, 0, 0);
+            return new BridgeActivitySnapshot(0, 0, 0, 0);
         }
     }
 

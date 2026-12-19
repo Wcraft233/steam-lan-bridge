@@ -227,6 +227,7 @@ exclude_ports=27036, 27060
 
 [steam]
 enabled=true
+prompt_on_join=true
 )";
     SLB_CHECK(WriteFileBytes(path, text));
     slb::BridgeConfig config;
@@ -247,6 +248,7 @@ enabled=true
     SLB_CHECK(config.detection.interval_ms == 250);
     SLB_CHECK(config.detection.exclude_ports.size() == 2);
     SLB_CHECK(config.steam_enabled);
+    SLB_CHECK(config.steam_prompt_on_join);
     SLB_CHECK(config.log_file.find("logs") != std::string::npos);
     std::error_code ec;
     std::filesystem::remove(path, ec);

@@ -15,6 +15,9 @@ public:
     struct Options {
         bool host = false;
         uint16_t join_listen_port = 0;
+        bool prompt_on_join = false;
+        std::string suggested_host;
+        uint16_t suggested_port = 0;
     };
 
     SteamSnsAdapter();

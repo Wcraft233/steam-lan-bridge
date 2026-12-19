@@ -138,6 +138,9 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
         SteamSnsAdapter::Options sns_options;
         sns_options.host = config_.role == Role::Host;
         sns_options.join_listen_port = sns_options.host ? 0 : config_.tcp.listen_port;
+        sns_options.prompt_on_join = !sns_options.host && config_.steam_prompt_on_join;
+        sns_options.suggested_host = sns_options.host ? std::string() : config_.tcp.target_host;
+        sns_options.suggested_port = sns_options.host ? 0 : config_.tcp.target_port;
         sns_adapter_ = std::make_unique<SteamSnsAdapter>();
         uint16_t tunnel_port = 0;
         if (!sns_adapter_->Start(sns_options, tunnel_port, error)) {
@@ -146,8 +149,15 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
             return false;
         }
         sns_host_port_ = sns_options.host ? tunnel_port : 0;
-        SLB_LOG_INFO("Steam SNS adapter ready: %s%s", sns_options.host ? "host tunnel 127.0.0.1:" : "join via local TCP listener ",
-                     sns_options.host ? std::to_string(tunnel_port).c_str() : std::to_string(sns_options.join_listen_port).c_str());
+        if (sns_options.host) {
+            SLB_LOG_INFO("Steam SNS adapter ready: host tunnel 127.0.0.1:%u", static_cast<unsigned>(tunnel_port));
+        } else if (sns_options.prompt_on_join) {
+            SLB_LOG_INFO("Steam SNS adapter ready: join with address prompt (local bridge listener %u)",
+                         static_cast<unsigned>(sns_options.join_listen_port));
+        } else {
+            SLB_LOG_INFO("Steam SNS adapter ready: join via local TCP listener %u",
+                         static_cast<unsigned>(sns_options.join_listen_port));
+        }
     }
 
     if (config_.tcp.enabled) {

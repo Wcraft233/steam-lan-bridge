@@ -322,6 +322,10 @@ bool LoadConfigFile(const std::wstring& path, BridgeConfig& out, std::string& er
         error = "steam.enabled requires tcp.enabled=true";
         return false;
     }
+    if (!ParseBool(get("steam.prompt_on_join", "false"), out.steam_prompt_on_join)) {
+        error = "steam.prompt_on_join must be true/false";
+        return false;
+    }
     return true;
 }
 
