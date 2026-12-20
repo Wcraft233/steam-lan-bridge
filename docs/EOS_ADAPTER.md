@@ -12,7 +12,7 @@ enabled=true
 prompt_on_join=true
 ```
 
-主机端保持 `[tcp] enabled=true` 并提供 `listen_port`；加入端使用弹窗时可以不启用 TCP/UDP。FRP 只需要主机端运行，把公网端口映射到主机的 `listen_port`。角色仍由 `[bridge] role` 手动选择。
+主机端保持 `[tcp] enabled=true` 并提供 `listen_port`；加入端使用弹窗时可以不启用 TCP/UDP。FRP 只需要主机端运行，把公网端口映射到主机的 `listen_port`。运行时按游戏行为自动支持主机监听和加入弹窗，不再需要手动选择角色。当前监听端口弹窗由现代 Steam SNS 的 `CreateListenSocketP2P` 触发；EOS 主机沿用临时配置中的监听端口（默认 `30001`）。
 
 适配器会自动检测游戏加载的 `EOSSDK-Win64-Shipping.dll`，不需要修改 EOS SDK 或游戏文件。
 
