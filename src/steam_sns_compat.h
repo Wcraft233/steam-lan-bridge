@@ -24,6 +24,8 @@ constexpr int k_EResultOK = 1;
 constexpr int k_EResultFail = 2;
 constexpr int k_EResultInvalidParam = 8;
 constexpr int k_iSteamNetworkingSocketsCallbacks = 1220;
+constexpr int k_iSteamNetworkingCallbacks = 1200;
+constexpr int kLegacySessionRequestCallback = k_iSteamNetworkingCallbacks + 2;
 
 enum ConnectionState : int32_t {
     k_ESteamNetworkingConnectionState_None = 0,
@@ -130,6 +132,19 @@ struct SteamNetConnectionStatusChangedCallback_t {
     ConnectionState m_eOldState;
 };
 SLB_SNS_ASSERT_SIZE(SteamNetConnectionStatusChangedCallback_t, 728);
+
+struct LegacySessionState {
+    uint8_t m_bConnectionActive;
+    uint8_t m_bConnecting;
+    uint8_t m_eP2PSessionError;
+    uint8_t m_bUsingRelay;
+    int32_t m_nBytesQueuedForSend;
+    int32_t m_nPacketsQueuedForSend;
+    uint32_t m_nRemoteIP;
+    uint16_t m_nRemotePort;
+    uint16_t padding_;
+};
+SLB_SNS_ASSERT_SIZE(LegacySessionState, 20);
 
 // Slot indices for ISteamNetworkingSockets (v012). Methods are appended in
 // later interface versions, so these indices remain valid for existing calls.

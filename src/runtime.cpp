@@ -115,7 +115,8 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
     local_ipv4_ = DetectLocalIPv4();
     SLB_LOG_INFO("local IPv4 for direct display: %s", local_ipv4_.c_str());
 
-    if (!config_.tcp.enabled && !config_.udp.enabled && !config_.detection.enabled) {
+    const bool join_steam_prompt = config_.steam_enabled && config_.role == Role::Join && config_.steam_prompt_on_join;
+    if (!config_.tcp.enabled && !config_.udp.enabled && !config_.detection.enabled && !join_steam_prompt) {
         error = "nothing to do: TCP, UDP and detection are all disabled";
         SLB_LOG_ERROR("%s", error.c_str());
         return false;
@@ -157,8 +158,7 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
         if (sns_options.host) {
             SLB_LOG_INFO("Steam SNS adapter ready: host tunnel 127.0.0.1:%u", static_cast<unsigned>(tunnel_port));
         } else if (sns_options.prompt_on_join) {
-            SLB_LOG_INFO("Steam SNS adapter ready: join with address prompt (local bridge listener %u)",
-                         static_cast<unsigned>(sns_options.join_listen_port));
+            SLB_LOG_INFO("Steam SNS adapter ready: join with address prompt");
         } else {
             SLB_LOG_INFO("Steam SNS adapter ready: join via local TCP listener %u",
                          static_cast<unsigned>(sns_options.join_listen_port));

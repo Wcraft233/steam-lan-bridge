@@ -330,6 +330,13 @@ bool TestSteamDefaults() {
         "[bridge]\nrole=host\n[tcp]\nenabled=false\n[udp]\nenabled=false\n[detect]\nenabled=true\n"
         "[steam]\nenabled=true\n"));
     SLB_CHECK(!slb::LoadConfigFile(path, config, error));
+
+    SLB_CHECK(WriteFileBytes(path,
+        "[bridge]\nrole=join\n[tcp]\nenabled=false\n[udp]\nenabled=false\n[detect]\nenabled=true\n"
+        "[steam]\nenabled=true\nprompt_on_join=true\n"));
+    SLB_CHECK(slb::LoadConfigFile(path, config, error));
+    SLB_CHECK(config.steam_enabled);
+    SLB_CHECK(config.steam_prompt_on_join);
     std::filesystem::remove(path, ec);
     return true;
 }

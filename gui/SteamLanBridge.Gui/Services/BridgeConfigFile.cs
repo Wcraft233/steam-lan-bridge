@@ -61,7 +61,8 @@ public static class BridgeConfigFile
         settings.ExcludePorts = Get(values, "detect.exclude_ports", string.Empty);
         settings.SteamEnabled = ParseBool(Get(values, "steam.enabled", "true"), true);
         settings.SteamPromptOnJoin = ParseBool(Get(values, "steam.prompt_on_join", "true"), true);
-        if (!values.ContainsKey("steam.enabled") && !settings.Tcp.Enabled)
+        if (!values.ContainsKey("steam.enabled") && !settings.Tcp.Enabled &&
+            !(settings.Role == "join" && settings.SteamPromptOnJoin))
         {
             settings.SteamEnabled = false;
             settings.SteamPromptOnJoin = false;
@@ -85,7 +86,11 @@ public static class BridgeConfigFile
         {
             errors.Add("检测端口范围无效。");
         }
-        if (settings.SteamEnabled && !settings.Tcp.Enabled) errors.Add("接管 Steam P2P 需要启用 TCP。");
+        if (settings.SteamEnabled && !settings.Tcp.Enabled &&
+            !(settings.Role == "join" && settings.SteamPromptOnJoin))
+        {
+            errors.Add("接管 Steam P2P 需要启用 TCP，加入端也可启用弹窗输入地址。");
+        }
         return errors;
     }
 

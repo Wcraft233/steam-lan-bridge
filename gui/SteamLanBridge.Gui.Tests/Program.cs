@@ -284,6 +284,9 @@ internal static class Program
             invalid.Tcp.Enabled = false;
             invalid.SteamEnabled = true;
             Check(BridgeConfigFile.Validate(invalid).Count > 0, "Steam adapter without TCP should be rejected");
+            invalid.Role = "join";
+            invalid.SteamPromptOnJoin = true;
+            Check(BridgeConfigFile.Validate(invalid).Count == 0, "join prompt mode should work without TCP");
         }
         finally
         {

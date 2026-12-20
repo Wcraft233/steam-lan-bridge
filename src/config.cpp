@@ -324,14 +324,17 @@ bool LoadConfigFile(const std::wstring& path, BridgeConfig& out, std::string& er
         return false;
     }
     if (out.steam_enabled && !out.tcp.enabled) {
-        if (steam_enabled_explicit) {
-            error = "steam.enabled requires tcp.enabled=true";
-            return false;
+        const bool join_with_address_prompt = out.role == Role::Join && out.steam_prompt_on_join;
+        if (!join_with_address_prompt) {
+            if (steam_enabled_explicit) {
+                error = "steam.enabled requires tcp.enabled=true";
+                return false;
+            }
+            // Steam takeover is on by default when TCP is available. A config
+            // that deliberately disables TCP (for example detect-only) keeps it off.
+            out.steam_enabled = false;
+            out.steam_prompt_on_join = false;
         }
-        // Steam takeover is on by default when TCP is available. A config that
-        // deliberately disables TCP (for example detect-only) keeps it off.
-        out.steam_enabled = false;
-        out.steam_prompt_on_join = false;
     }
     return true;
 }
