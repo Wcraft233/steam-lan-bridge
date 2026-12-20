@@ -1,8 +1,8 @@
 # Steam P2P 接管（实验性，x64）
 
-`[steam] enabled=true` 与 `prompt_on_join=true` 默认启用。`SteamLanBridge.dll` 会在真实 Steam 完成登录后接管 `ISteamNetworkingSockets` 的 P2P 数据面。好友、大厅和身份仍由 Steam 处理；当游戏调用 `ConnectP2P(SteamID)` 时，消息改走主机 / 加入端已经配置的直连 TCP 桥，或弹窗输入直连地址。
+`[steam] enabled=true` 与 `prompt_on_join=true` 默认启用。`SteamLanBridge.dll` 会在真实 Steam 完成登录后接管 Steam 的 P2P 数据面：现代 `ISteamNetworkingSockets` v011–v013 的 `ConnectP2P` 等调用，以及旧版 `ISteamNetworking` v006 的 `SendP2PPacket` / `ReadP2PPacket` 等调用。好友、大厅和身份仍由 Steam 处理；实际联机流量走主机端的 TCP 隧道。
 
-这个功能目前只支持 **x64 Steamworks 游戏**、**主机作为服务端、加入端调用 `ConnectP2P`** 的拓扑。具体游戏需要在真实 Steam 环境中验证。
+这个功能目前只支持 **x64 Steamworks 游戏**、**主机作为服务端、加入端主动连接** 的拓扑。具体游戏需要在真实 Steam 环境中验证。
 
 ## 配置
 
@@ -14,7 +14,7 @@ enabled=true
 prompt_on_join=true
 ```
 
-同时保持 `[tcp] enabled=true`。GUI 的“编辑配置”窗口中，“接管 Steam P2P（保留 Steam 登录与大厅，x64）”和“加入游戏时询问直连 IP / 域名和端口”默认勾选。TCP 未启用且没有显式设置 `steam.enabled` 时，接管会自动关闭；显式设置 `steam.enabled=true` 但禁用 TCP 会报配置错误。x86 构建会跳过 SNS 适配器并继续使用普通直连桥。
+主机端保持 `[tcp] enabled=true`；加入端使用弹窗输入地址时可以不启用 TCP/UDP。GUI 的“编辑配置”窗口中，“接管 Steam P2P（保留 Steam 登录与大厅，x64）”和“加入游戏时询问直连 IP / 域名和端口”默认勾选。选择“加入端”会清空目标地址和端口并关闭 TCP/UDP，弹窗时再输入地址；选择“主机端”时目标地址默认填 `127.0.0.1`。x86 构建会跳过 P2P 适配器并继续使用普通直连桥。
 
 主机端：
 
@@ -26,33 +26,27 @@ role=host
 enabled=true
 listen_host=0.0.0.0
 listen_port=30001
-# 启用 Steam P2P 接管后，主机的 target_port 改由内部隧道自动占用。
+target_host=127.0.0.1
+target_port=27015
 
 [steam]
 enabled=true
 ```
 
-加入端：
+加入端（弹窗输入地址，最小配置）：
 
 ```ini
 [bridge]
 role=join
-
-[tcp]
-enabled=true
-listen_host=127.0.0.1
-listen_port=27015
-target_host=host.example.com
-target_port=30001
 
 [steam]
 enabled=true
 prompt_on_join=true
 ```
 
-主机的 `tcp.listen_port` 仍然是暴露给外部映射 / 直连的端口；原生运行时会把它转发到临时的本机 SNS 适配器端口。加入端不启用 `prompt_on_join` 时，适配器在游戏调用 `ConnectP2P` 时连接本机的 `tcp.listen_port`，再加入端桥把它转发到 `target_host:target_port`。
+主机的 `tcp.listen_port` 是暴露给外部映射 / 直连的端口；原生运行时会把它转发到临时的本机适配器端口。主机在内网时只需要在主机端运行 FRP，把公网端口映射到 `listen_port`；加入端不需要 FRP，填 FRP 提供的公网域名/IP 和端口即可。FRP 映射 TCP 即可。加入端不启用 `prompt_on_join` 时，仍可按原来的方式通过本地 TCP 桥和 `target_host:target_port` 连接。
 
-主机端启用接管后，普通的非 SNS 直连连接仍会由适配器转发到配置里的 `target_host:target_port`，所以不需要 Steam P2P 联机的游戏也能继续使用默认配置。适配器会用一小段时间识别连接开头是否是 SNS 帧。
+主机端启用接管后，普通的非 P2P 直连连接仍会由适配器转发到配置里的 `target_host:target_port`，所以不需要 Steam P2P 联机的游戏也能继续使用默认配置。适配器会用一小段时间识别连接开头是否是隧道帧。
 
 ## 加入时输入地址
 
@@ -65,6 +59,20 @@ prompt_on_join=true
 - 点击“取消”或关闭窗口时，这次连接以 `ProblemDetectedLocally` 状态回调给游戏，游戏可以继续显示自己的联机失败提示。
 
 弹窗在独立的后台线程运行，不会阻塞游戏主线程；多个同时到来的加入请求会依次弹窗。主机端不需要这个开关。弹窗模式不再经过加入端本地 TCP 桥，启用接管后 GUI 的“已接管联机转发”提示会读取状态文件中的 `steam.adapter.connections` 来判断活动连接。
+
+## 旧版 ISteamNetworking（v006）
+
+PlateUp 等旧式 Steamworks 游戏使用 `ISteamNetworking::SendP2PPacket` / `ReadP2PPacket`，没有 `ConnectP2P`。适配器会在同一个 x64 进程中替换旧接口的这些方法：
+
+- `SendP2PPacket`：首次向某个 SteamID 发包时创建虚拟会话，在后台弹窗输入主机的直连 IP / 域名和端口，先缓存数据；
+- `IsP2PPacketAvailable` / `ReadP2PPacket`：从对应通道的虚拟会话队列读取，返回对方 SteamID；
+- `AcceptP2PSessionWithUser`：主机接受连接并回 `ACCEPT`；
+- `CloseP2PSessionWithUser`、`CloseP2PChannelWithUser`、`GetP2PSessionState`；
+- `AllowP2PPacketRelay` 保持原样。
+
+主机收到加入端的虚拟会话时，会向游戏注册的 `P2PSessionRequest_t` 回调投递加入端的 SteamID（通过 `SteamAPI_ISteamUser_GetSteamID` 读取），游戏调用 `AcceptP2PSessionWithUser` 后再开始收发数据。加入端如果在弹窗中取消，旧接口没有对应的连接状态回调，游戏会按自己的超时流程处理。
+
+`P2PSessionRequest_t` 只对通过已替换的 `ISteamNetworking` 建立、且经过隧道进来的会话生效；直接建立的真实 Steam 会话仍会转给原接口。CI 已覆盖编译和配置逻辑，旧接口路径尚未在真实 Steam 游戏中自动化验证。
 
 ## 拦截点
 

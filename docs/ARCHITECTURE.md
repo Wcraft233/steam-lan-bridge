@@ -1,6 +1,6 @@
 # Architecture
 
-## Scope of v0.3.4
+## Scope of v0.4.0
 
 SteamLanBridge is a **direct-IP transport bridge**. The host exposes a local
 game port, and the join side connects through a configured IP/domain and port.
@@ -134,6 +134,11 @@ patches selected `ISteamNetworkingSockets` vtable slots, queues synthetic
 connection-status callbacks captured from `SteamAPI_RegisterCallback`, and
 serializes SNS messages over a small TCP frame protocol. Poll groups,
 user-data, connection info, sending/receiving and status queries are handled.
+The same adapter patches legacy `ISteamNetworking` v006 packet methods, queues
+`P2PSessionRequest_t` callbacks on the host, and carries legacy packets in a
+channel-tagged frame. A join using the address prompt can run without a local
+TCP bridge. The host recognizer falls back to the original TCP target for
+ordinary non-tunnel connections.
 The design covers the host-server / join-client topology on x64 only. See
 `SNS_ADAPTER.md` for the limitations and validation status.
 

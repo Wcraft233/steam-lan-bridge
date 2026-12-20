@@ -105,7 +105,7 @@ target_port=30002           ; 对方 UDP 直连端口
 
 ## Steam P2P 接管怎么配
 
-`[steam]` 的两个开关默认启用：
+接管支持现代 `ISteamNetworkingSockets`（v011–v013）和旧版 `ISteamNetworking` v006（PlateUp 等使用 `SendP2PPacket` 的游戏）。角色仍按 `[bridge] role` 手动选择。`[steam]` 的两个开关默认启用：
 
 ```ini
 [steam]
@@ -113,27 +113,45 @@ enabled=true
 prompt_on_join=true
 ```
 
-需要关闭时把对应项设为 `false`。要求 `[tcp] enabled=true`。在 GUI 的“编辑配置”里，“接管 Steam P2P（保留 Steam 登录与大厅，x64）”和“加入游戏时询问直连 IP / 域名和端口”默认勾选。
+需要关闭时把对应项设为 `false`。在 GUI 的“编辑配置”里，“接管 Steam P2P（保留 Steam 登录与大厅，x64）”和“加入游戏时询问直连 IP / 域名和端口”默认勾选。
 
-- 主机端继续按主机端配置：`listen_port` 是对外直连端口；启用接管后，TCP 目标端口由模组内部使用。
-- 加入端不使用弹窗时，`target_host`、`target_port` 填主机的直连地址。
-- 只支持 x64 Steamworks 游戏、主机作为服务端 / 加入端调用 `ConnectP2P` 的模式。详细说明见 [docs/SNS_ADAPTER.md](docs/SNS_ADAPTER.md)。
+### 主机端
+
+```ini
+[bridge]
+role=host
+
+[tcp]
+enabled=true
+listen_host=0.0.0.0
+listen_port=30001
+target_host=127.0.0.1
+target_port=27015
+
+[steam]
+enabled=true
+```
+
+主机端的 `listen_port` 是给朋友或 FRP 连接的端口；`target_host=127.0.0.1`、`target_port=27015` 用于普通直连回退。主机在内网时，只在主机端运行 FRP，把公网端口映射到 `listen_port`，再把公网域名/IP 和端口给朋友。FRP 只需要映射 TCP；加入端不需要运行 FRP。
 
 ### 加入时输入直连地址
 
-加入端的 `prompt_on_join` 默认是 `true`：
+加入端使用弹窗时，TCP/UDP 可以都不启用，最小配置为：
 
 ```ini
+[bridge]
+role=join
+
 [steam]
 enabled=true
 prompt_on_join=true
 ```
 
-在 GUI 中对应“加入游戏时询问直连 IP / 域名和端口”，默认勾选。
+在 GUI 中选择“加入端”会把目标地址和端口清空，并关闭 TCP/UDP；对应弹窗开关默认勾选。选择“主机端”时目标地址默认填 `127.0.0.1`。
 
-在 Steam 点击“加入游戏”后，游戏发起 Steam P2P 连接时会弹出“SteamLanBridge 加入联机”窗口，填写主机的直连 IP 或域名和端口，点击“连接”即可。输入框支持域名，端口范围 1–65535；窗口会预填配置里的 `target_host` 和 `target_port`，并记住本次运行中上次输入的地址。点击“取消”时，这次游戏连接以失败结束。
+在 Steam 点击“加入游戏”后，游戏发起 Steam P2P 连接时会弹出“SteamLanBridge 加入联机”窗口，填写主机的直连 IP 或域名和端口，点击“连接”即可。输入框支持域名，端口范围 1–65535；如果配置里有 `target_host`、`target_port` 会预填，并记住本次运行中上次输入的地址。点击“取消”时，这次游戏连接以失败结束。
 
-主机端不需要 `prompt_on_join`。使用 FRP 等端口映射时，加入端填映射后的公网域名或 IP 和端口。
+主机端不需要 `prompt_on_join`。使用 FRP 等端口映射时，加入端填映射后的公网域名或 IP 和端口。详细说明见 [docs/SNS_ADAPTER.md](docs/SNS_ADAPTER.md)。
 
 ## 配置项
 
