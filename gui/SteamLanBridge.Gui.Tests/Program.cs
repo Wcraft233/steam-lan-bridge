@@ -1,4 +1,5 @@
 using System.Text;
+using System.Drawing.Imaging;
 using SteamLanBridge.Gui;
 
 namespace SteamLanBridge.Gui.Tests;
@@ -155,6 +156,25 @@ internal static class Program
             Check(games[0].AppId == "42" && games[0].Name == "Test Game", "Steam manifest fields incorrect");
             Check(string.Equals(Path.GetFileName(games[0].ExecutablePath), "Test Game.exe", StringComparison.OrdinalIgnoreCase),
                 "top-level game exe was not selected");
+            Check(games[0].DisplayName == "Test Game", "manifest display name fallback missing");
+            Check(SteamLocalMetadata.ShardIndex(1599600) == 0xE0 && SteamLocalMetadata.ShardIndex(3527290) == 0x09,
+                "Steam appinfo shard index incorrect");
+            Dictionary<string, string> localized = SteamLocalMetadata.ReadLocalizedNames(steamRoot, "schinese", new[] { "42" });
+            Check(localized.Count == 0, "missing appinfo cache should not invent a localized name");
+
+            string logoDirectory = Path.Combine(steamRoot, "appcache", "librarycache", "42", "hash");
+            Directory.CreateDirectory(logoDirectory);
+            string logoPath = Path.Combine(logoDirectory, "logo.png");
+            using (Bitmap bitmap = new(64, 36))
+            {
+                bitmap.Save(logoPath, ImageFormat.Png);
+            }
+            Check(GameLogoService.FindSteamLogo(steamRoot, "42") == logoPath, "local Steam logo was not found");
+            using (Image? logo = GameLogoService.CreateLogoImage(steamRoot, "42", games[0].ExecutablePath))
+            {
+                Check(logo is not null && logo.Width == GameLogoService.LogoWidth && logo.Height == GameLogoService.LogoHeight,
+                    "local game logo was not composed");
+            }
         }
         finally
         {
@@ -328,10 +348,10 @@ internal static class Program
         try
         {
             string path = Path.Combine(root, "slb_status.txt");
-            File.WriteAllText(path, "SteamLanBridge 0.11.0\npid=1234\ntcp.active_connections=2\nudp.active_sessions=1\nsteam.adapter.connections=3\ntcp.bytes_forwarded=10\n");
+            File.WriteAllText(path, "SteamLanBridge 0.12.0\npid=1234\ntcp.active_connections=2\nudp.active_sessions=1\nsteam.adapter.connections=3\ntcp.bytes_forwarded=10\n");
             BridgeActivitySnapshot active = BridgeStatusReader.Read(path);
             Check(active.TcpConnections == 2 && active.UdpSessions == 1 && active.SteamAdapterConnections == 3 && active.Pid == 1234, "status fields were not parsed");
-            Check(active.Version == "0.11.0", "status version was not parsed");
+            Check(active.Version == "0.12.0", "status version was not parsed");
             Check(active.IsActive && active.Describe().Contains("TCP 2 个连接", StringComparison.Ordinal), "active status summary incorrect");
             Check(active.Describe().Contains("Steam 接管 3 个连接", StringComparison.Ordinal), "adapter connection summary incorrect");
             File.WriteAllText(path, "pid=1234\ntcp.active_connections=0\nudp.active_sessions=0\nsteam.adapter.connections=1\n");

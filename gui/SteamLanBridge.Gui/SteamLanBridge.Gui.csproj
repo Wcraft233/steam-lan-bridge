@@ -7,11 +7,14 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>SteamLanBridge.Gui</AssemblyName>
     <RootNamespace>SteamLanBridge.Gui</RootNamespace>
-    <Version>0.11.0</Version>
+    <Version>0.12.0</Version>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationVisualStyles>true</ApplicationVisualStyles>
     <ApplicationUseCompatibleTextRendering>false</ApplicationUseCompatibleTextRendering>
     <DebugType>none</DebugType>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ValveKeyValue" Version="0.20.0.417" />
+  </ItemGroup>
 </Project>

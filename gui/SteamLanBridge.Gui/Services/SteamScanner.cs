@@ -7,7 +7,8 @@ public sealed record SteamGameCandidate(
     string AppId,
     string Name,
     string InstallDirectory,
-    string ExecutablePath);
+    string ExecutablePath,
+    string DisplayName = "");
 
 public sealed class SteamScanResult
 {
@@ -66,6 +67,26 @@ public sealed class SteamScanner
             foreach (SteamGameCandidate game in games)
             {
                 if (seenAppIds.Add(game.AppId)) result.Games.Add(game);
+            }
+        }
+
+        if (result.Games.Count > 0)
+        {
+            Dictionary<string, string> localizedNames = SteamLocalMetadata.ReadLocalizedNames(
+                result.SteamRoot,
+                SteamLocalMetadata.ReadSteamLanguage(),
+                result.Games.Select(game => game.AppId));
+            for (int i = 0; i < result.Games.Count; ++i)
+            {
+                SteamGameCandidate game = result.Games[i];
+                if (localizedNames.TryGetValue(game.AppId, out string? localized) && !string.IsNullOrWhiteSpace(localized))
+                {
+                    result.Games[i] = game with { DisplayName = localized };
+                }
+                else if (string.IsNullOrWhiteSpace(game.DisplayName))
+                {
+                    result.Games[i] = game with { DisplayName = game.Name };
+                }
             }
         }
 
@@ -185,7 +206,7 @@ public sealed class SteamScanner
                     warnings?.Add($"未找到可执行文件：{name}");
                     continue;
                 }
-                games.Add(new SteamGameCandidate(appId, name, gameDirectory, executable));
+                games.Add(new SteamGameCandidate(appId, name, gameDirectory, executable, name));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {

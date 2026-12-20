@@ -51,7 +51,7 @@ public static class GameLibrary
                 state.Games.Add(entry);
             }
 
-            entry.Name = candidate.Name;
+            entry.Name = string.IsNullOrWhiteSpace(candidate.DisplayName) ? candidate.Name : candidate.DisplayName;
             entry.Source = GameSource.Steam;
             entry.SteamAppId = candidate.AppId;
             entry.ExecutablePath = Path.GetFullPath(candidate.ExecutablePath);

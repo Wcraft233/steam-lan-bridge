@@ -10,6 +10,7 @@ public sealed class MainForm : Form
     private readonly Button _scanButton;
     private readonly Button _addButton;
     private readonly ListView _gameList;
+    private readonly ImageList _gameLogoList;
     private readonly DetailsView _details;
     private readonly SplitContainer _split;
     private readonly Label _statusLabel;
@@ -17,6 +18,7 @@ public sealed class MainForm : Form
     private readonly ToastForm _toast = new();
     private readonly System.Windows.Forms.Timer _activityTimer;
     private readonly Dictionary<string, bool> _activeStates = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _logoImageIndexes = new(StringComparer.Ordinal);
     private GuiState _state = new();
     private bool _scanning;
 
@@ -36,6 +38,12 @@ public sealed class MainForm : Form
         _scanButton.Click += async (_, _) => await ScanSteamAsync();
         _addButton.Click += (_, _) => AddGameFromDialog();
 
+        _gameLogoList = new ImageList
+        {
+            ImageSize = new Size(GameLogoService.LogoWidth, GameLogoService.LogoHeight),
+            ColorDepth = ColorDepth.Depth32Bit,
+        };
+
         _gameList = new ListView
         {
             Dock = DockStyle.Fill,
@@ -50,6 +58,7 @@ public sealed class MainForm : Form
             Font = Theme.Ui(9.25F),
             ShowItemToolTips = true,
             UseCompatibleStateImageBehavior = false,
+            SmallImageList = _gameLogoList,
             AccessibleName = "游戏列表",
         };
         _gameList.Columns.Add("游戏", 260);
@@ -232,6 +241,7 @@ public sealed class MainForm : Form
                 changed = true;
             }
         }
+        SteamLocalMetadata.RefreshStateNames(_state);
         if (changed) SaveState();
     }
 
@@ -344,6 +354,7 @@ public sealed class MainForm : Form
         _gameList.BeginUpdate();
         try
         {
+            UpdateGameLogos(sorted);
             _gameList.Items.Clear();
             ListViewItem? toSelect = null;
             foreach (GameEntry game in sorted)
@@ -360,6 +371,7 @@ public sealed class MainForm : Form
                 {
                     Tag = game,
                     ToolTipText = game.ExecutablePath,
+                    ImageIndex = _logoImageIndexes.TryGetValue(game.Id, out int logoIndex) ? logoIndex : -1,
                 };
                 _gameList.Items.Add(item);
                 if (game.Id == selectedId) toSelect = item;
@@ -380,6 +392,20 @@ public sealed class MainForm : Form
         }
         UpdateDetails();
         UpdateSummary();
+    }
+
+    private void UpdateGameLogos(IReadOnlyList<GameEntry> games)
+    {
+        _logoImageIndexes.Clear();
+        _gameLogoList.Images.Clear();
+        string? steamRoot = SteamScanner.FindSteamRoot();
+        foreach (GameEntry game in games)
+        {
+            Image? logo = GameLogoService.CreateLogoImage(steamRoot, game.SteamAppId, game.ExecutablePath);
+            if (logo is null) continue;
+            _logoImageIndexes[game.Id] = _gameLogoList.Images.Count;
+            _gameLogoList.Images.Add(logo);
+        }
     }
 
     private void ResizeListColumns()
