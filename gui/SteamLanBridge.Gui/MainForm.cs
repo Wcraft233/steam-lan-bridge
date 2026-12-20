@@ -482,8 +482,7 @@ public sealed class MainForm : Form
         if (game is null) return;
         try
         {
-            using ConfigEditorForm editor = new(game.ConfigPath, game.Name, game.InstallDir);
-            if (editor.ShowDialog(this) != DialogResult.OK) return;
+            ModInstaller.PrepareRuntimeConfig(game);
             ModInstaller.Launch(game);
             _launchTimesUtc[game.Id] = DateTime.UtcNow;
             _loadNotified.Remove(game.Id);

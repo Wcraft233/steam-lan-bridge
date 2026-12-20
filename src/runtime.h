@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 
@@ -28,6 +29,7 @@ public:
 
 private:
     void StatusLoop();
+    bool RequestHostListenPort(uint16_t port);
     std::string BuildStatus(const DetectionSnapshot& snapshot) const;
     void WriteStatusFile(const DetectionSnapshot& snapshot);
 
@@ -37,6 +39,9 @@ private:
     std::unique_ptr<UdpBridge> udp_bridge_;
     std::unique_ptr<SteamSnsAdapter> sns_adapter_;
     uint16_t sns_host_port_ = 0;
+    std::mutex pending_host_port_mutex_;
+    uint16_t pending_host_listen_port_ = 0;
+    std::atomic<bool> pending_host_listen_port_set_{false};
     std::atomic<bool> running_{false};
     std::atomic<bool> status_stop_{false};
     std::thread status_thread_;

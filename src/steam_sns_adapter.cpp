@@ -257,6 +257,7 @@ struct SteamSnsAdapter::Impl {
     std::mutex prompt_mutex;
     std::string last_prompt_host;
     uint16_t last_prompt_port = 0;
+    std::atomic<bool> host_prompt_started{false};
 
     static std::string Printable(const std::string& value) {
         std::string out = value;
@@ -645,6 +646,7 @@ struct SteamSnsAdapter::Impl {
         std::wstring host;
         std::wstring port;
         bool accepted = false;
+        bool host_mode = false;
         const std::atomic<bool>* stop_flag = nullptr;
     };
 
@@ -676,15 +678,15 @@ struct SteamSnsAdapter::Impl {
                 };
                 const int host_id = 1001;
                 const int port_id = 1002;
-                create_control(0, L"STATIC", L"对方直连地址（IP 或域名）", 0, 16, 14, 360, 20, 0);
+                HWND first_label = create_control(0, L"STATIC", L"对方直连地址（IP 或域名）", 0, 16, 14, 360, 20, 0);
                 HWND host_edit = create_control(WS_EX_CLIENTEDGE, L"EDIT", L"",
                                                WS_TABSTOP | ES_AUTOHSCROLL, 16, 36, 360, 24, host_id);
-                create_control(0, L"STATIC", L"端口", 0, 16, 76, 40, 20, 0);
+                HWND port_label = create_control(0, L"STATIC", L"端口", 0, 16, 76, 40, 20, 0);
                 HWND port_edit = create_control(WS_EX_CLIENTEDGE, L"EDIT", L"",
                                                WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL, 60, 72, 100, 24, port_id);
                 create_control(0, L"BUTTON", L"连接", WS_TABSTOP | BS_DEFPUSHBUTTON, 190, 70, 90, 28, IDOK);
                 create_control(0, L"BUTTON", L"取消", WS_TABSTOP | BS_PUSHBUTTON, 290, 70, 90, 28, IDCANCEL);
-                create_control(0, L"STATIC",
+                HWND hint_label = create_control(0, L"STATIC",
                                L"填主机的直连地址；跨公网时填 FRP 等端口映射后的域名或 IP 和端口。",
                                SS_LEFT, 16, 116, 364, 44, 0);
                 HFONT font = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
@@ -694,6 +696,12 @@ struct SteamSnsAdapter::Impl {
                 if (state != nullptr) {
                     SetWindowTextW(host_edit, state->host.c_str());
                     SetWindowTextW(port_edit, state->port.c_str());
+                    if (state->host_mode) {
+                        SetWindowTextW(first_label, L"主机监听端口（TCP）");
+                        ShowWindow(port_label, SW_HIDE);
+                        ShowWindow(port_edit, SW_HIDE);
+                        SetWindowTextW(hint_label, L"填主机对外监听端口，范围 1–65535；朋友或 FRP 连接到这个端口。");
+                    }
                 }
                 SetTimer(window, 1, 200, nullptr);
                 return 0;
@@ -715,6 +723,21 @@ struct SteamSnsAdapter::Impl {
                     GetDlgItemTextW(window, port_id, port_buffer, 32);
                     std::wstring host = TrimWide(host_buffer);
                     std::wstring port = TrimWide(port_buffer);
+                    if (state->host_mode) {
+                        wchar_t* end = nullptr;
+                        const unsigned long port_value = wcstoul(host.c_str(), &end, 10);
+                        if (host.empty() || end == nullptr || *end != L'\0' || port_value < 1 || port_value > 65535) {
+                            MessageBoxW(window, L"请填写主机监听端口，范围 1–65535。", L"SteamLanBridge",
+                                        MB_OK | MB_ICONWARNING);
+                            SetFocus(GetDlgItem(window, host_id));
+                            return 0;
+                        }
+                        state->host = host;
+                        state->port = host;
+                        state->accepted = true;
+                        DestroyWindow(window);
+                        return 0;
+                    }
                     wchar_t* end = nullptr;
                     const unsigned long port_value = wcstoul(port.c_str(), &end, 10);
                     const bool valid = !host.empty() && !port.empty() && end != nullptr && *end == L'\0' &&
@@ -752,8 +775,8 @@ struct SteamSnsAdapter::Impl {
     bool PromptForJoin(std::string& host, uint16_t& port) {
         std::lock_guard<std::mutex> prompt_lock(prompt_mutex);
         if (stop.load()) return false;
-        const std::string initial_host = last_prompt_host.empty() ? options.suggested_host : last_prompt_host;
-        const uint16_t initial_port = last_prompt_port != 0 ? last_prompt_port : options.suggested_port;
+        const std::string initial_host = options.suggested_host;
+        const uint16_t initial_port = options.suggested_port;
 
         JoinPromptState state;
         state.host = Utf8ToWide(initial_host);
@@ -803,6 +826,67 @@ struct SteamSnsAdapter::Impl {
         last_prompt_port = port;
         SLB_LOG_INFO("Steam SNS join address entered: %s:%u", host.c_str(), static_cast<unsigned>(port));
         return true;
+    }
+
+    bool PromptForHostPort(uint16_t& port) {
+        std::lock_guard<std::mutex> prompt_lock(prompt_mutex);
+        if (stop.load() || !options.request_host_listen_port) return false;
+        JoinPromptState state;
+        state.host_mode = true;
+        state.host = std::to_wstring(options.host_listen_port != 0 ? options.host_listen_port : 30001);
+        state.stop_flag = &stop;
+
+        HINSTANCE instance = GetModuleHandleW(nullptr);
+        WNDCLASSW window_class{};
+        window_class.style = CS_HREDRAW | CS_VREDRAW;
+        window_class.lpfnWndProc = &Impl::JoinPromptWindowProc;
+        window_class.hInstance = instance;
+        window_class.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        window_class.hbrBackground = reinterpret_cast<HBRUSH>(static_cast<INT_PTR>(COLOR_WINDOW + 1));
+        window_class.lpszClassName = L"SteamLanBridgeJoinPrompt";
+        RegisterClassW(&window_class);
+
+        const DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
+        const DWORD ex_style = WS_EX_TOPMOST | WS_EX_CONTROLPARENT | WS_EX_DLGMODALFRAME;
+        RECT window_rect{0, 0, 392, 180};
+        AdjustWindowRectEx(&window_rect, style, FALSE, ex_style);
+        const int width = window_rect.right - window_rect.left;
+        const int height = window_rect.bottom - window_rect.top;
+        const int x = (GetSystemMetrics(SM_CXSCREEN) - width) / 2;
+        const int y = (GetSystemMetrics(SM_CYSCREEN) - height) / 2;
+        HWND window = CreateWindowExW(ex_style, window_class.lpszClassName, L"SteamLanBridge 主机设置", style, x, y,
+                                      width, height, nullptr, nullptr, instance, &state);
+        if (window == nullptr) {
+            SLB_LOG_WARN("Steam host prompt window creation failed: %lu", GetLastError());
+            return false;
+        }
+        ShowWindow(window, SW_SHOWNORMAL);
+        UpdateWindow(window);
+        SetForegroundWindow(window);
+        SetFocus(GetDlgItem(window, 1001));
+        SendDlgItemMessageW(window, 1001, EM_SETSEL, 0, -1);
+
+        MSG message{};
+        while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+            if (IsDialogMessageW(window, &message)) continue;
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        if (!state.accepted) return false;
+        port = static_cast<uint16_t>(wcstoul(state.port.c_str(), nullptr, 10));
+        SLB_LOG_INFO("Steam P2P host listen port entered: %u", static_cast<unsigned>(port));
+        return true;
+    }
+
+    void HostPromptWorker() {
+        uint16_t port = 0;
+        if (!PromptForHostPort(port)) {
+            SLB_LOG_INFO("Steam P2P host settings cancelled; keeping current listen port");
+            return;
+        }
+        if (!options.request_host_listen_port(port)) {
+            SLB_LOG_WARN("could not request host listen port change");
+        }
     }
 
     void OutboundWorker(std::shared_ptr<Connection> connection) {
@@ -1699,7 +1783,7 @@ struct SteamSnsAdapter::Impl {
             current->registry.connections.erase(candidate->handle);
         }
         if (!connection) {
-            if (current->options.host) return forward();
+            if (current->options.host && !current->options.prompt_on_join) return forward();
             connection = std::make_shared<Connection>();
             connection->handle = current->next_connection.fetch_add(1);
             connection->eos = true;
@@ -1966,7 +2050,7 @@ struct SteamSnsAdapter::Impl {
             current->registry.connections.erase(candidate->handle);
         }
         if (!connection) {
-            if (current->options.host) return false;
+            if (current->options.host && !current->options.prompt_on_join) return false;
             connection = std::make_shared<Connection>();
             connection->handle = current->next_connection.fetch_add(1);
             connection->legacy = true;
@@ -2097,18 +2181,26 @@ struct SteamSnsAdapter::Impl {
 
     static uint32_t __fastcall HookCreateListenSocketP2P(void*, int virtual_port, int, const void*) {
         if (current == nullptr) return k_HSteamListenSocket_Invalid;
-        std::lock_guard<std::mutex> lock(current->registry.mutex);
         ListenSocket listen;
         listen.handle = current->next_listen_socket.fetch_add(1);
         listen.virtual_port = virtual_port;
-        current->registry.listen_sockets.emplace(listen.handle, listen);
+        {
+            std::lock_guard<std::mutex> lock(current->registry.mutex);
+            current->registry.listen_sockets.emplace(listen.handle, listen);
+        }
         SLB_LOG_INFO("Steam SNS virtual listener %u on port %d", listen.handle, virtual_port);
+        if (!current->host_prompt_started.exchange(true)) {
+            current->SpawnWorker(std::thread([impl = current] { impl->HostPromptWorker(); }));
+        }
         return listen.handle;
     }
 
     static uint32_t __fastcall HookConnectP2P(void*, const SteamNetworkingIdentity* identity, int virtual_port,
                                               int, const void*) {
-        if (current == nullptr || current->options.join_listen_port == 0) return k_HSteamNetConnection_Invalid;
+        if (current == nullptr ||
+            (current->options.join_listen_port == 0 && !current->options.prompt_on_join)) {
+            return k_HSteamNetConnection_Invalid;
+        }
         auto connection = std::make_shared<Connection>();
         connection->handle = current->next_connection.fetch_add(1);
         connection->virtual_port = static_cast<uint32_t>(virtual_port);

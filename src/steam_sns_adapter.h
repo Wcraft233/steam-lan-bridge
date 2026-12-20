@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -20,6 +21,8 @@ public:
         uint16_t suggested_port = 0;
         std::string fallback_host;
         uint16_t fallback_port = 0;
+        uint16_t host_listen_port = 0;
+        std::function<bool(uint16_t)> request_host_listen_port;
     };
 
     SteamSnsAdapter();

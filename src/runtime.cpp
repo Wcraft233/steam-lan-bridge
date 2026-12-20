@@ -140,9 +140,11 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
         SteamSnsAdapter::Options sns_options;
         sns_options.host = config_.role == Role::Host;
         sns_options.join_listen_port = sns_options.host ? 0 : config_.tcp.listen_port;
-        sns_options.prompt_on_join = !sns_options.host && config_.steam_prompt_on_join;
+        sns_options.prompt_on_join = config_.steam_prompt_on_join;
         sns_options.suggested_host = sns_options.host ? std::string() : config_.tcp.target_host;
         sns_options.suggested_port = sns_options.host ? 0 : config_.tcp.target_port;
+        sns_options.host_listen_port = config_.tcp.listen_port;
+        sns_options.request_host_listen_port = [this](uint16_t port) { return RequestHostListenPort(port); };
         if (sns_options.host) {
             sns_options.fallback_host = config_.tcp.target_host;
             sns_options.fallback_port = config_.tcp.target_port;
@@ -361,6 +363,36 @@ void BridgeRuntime::WriteStatusFile(const DetectionSnapshot& snapshot) {
 
 void BridgeRuntime::StatusLoop() {
     while (!status_stop_.load()) {
+        if (pending_host_listen_port_set_.exchange(false)) {
+            uint16_t port = 0;
+            {
+                std::lock_guard<std::mutex> lock(pending_host_port_mutex_);
+                port = pending_host_listen_port_;
+            }
+            if (port != 0 && tcp_bridge_ && port != config_.tcp.listen_port) {
+                TcpBridgeOptions options;
+                options.listen_host = config_.tcp.listen_host;
+                options.listen_port = port;
+                options.target_host = "127.0.0.1";
+                options.target_port = sns_host_port_;
+                options.connect_timeout_ms = config_.tcp.connect_timeout_ms;
+                auto new_bridge = std::make_unique<TcpBridge>(options);
+                std::string bridge_error;
+                if (new_bridge->Start(bridge_error)) {
+                    tcp_bridge_->Stop();
+                    tcp_bridge_ = std::move(new_bridge);
+                    config_.tcp.listen_port = port;
+                    std::string save_error;
+                    if (!SaveConfigFile(config_.config_path, config_, save_error)) {
+                        SLB_LOG_WARN("could not save host listen port: %s", save_error.c_str());
+                    }
+                    SLB_LOG_INFO("TCP bridge listening port updated to %u", static_cast<unsigned>(port));
+                } else {
+                    SLB_LOG_WARN("could not change TCP listen port to %u: %s", static_cast<unsigned>(port),
+                                 bridge_error.c_str());
+                }
+            }
+        }
         DetectionSnapshot snapshot;
         if (config_.detection.enabled && detector_) snapshot = detector_->Poll();
         WriteStatusFile(snapshot);
@@ -371,6 +403,16 @@ void BridgeRuntime::StatusLoop() {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
     }
+}
+
+bool BridgeRuntime::RequestHostListenPort(uint16_t port) {
+    if (port == 0) return false;
+    {
+        std::lock_guard<std::mutex> lock(pending_host_port_mutex_);
+        pending_host_listen_port_ = port;
+    }
+    pending_host_listen_port_set_.store(true);
+    return true;
 }
 
 }  // namespace slb

@@ -339,4 +339,53 @@ bool LoadConfigFile(const std::wstring& path, BridgeConfig& out, std::string& er
     return true;
 }
 
+bool SaveConfigFile(const std::string& path, const BridgeConfig& config, std::string& error) {
+    error.clear();
+    std::ofstream output(std::filesystem::path(Utf8ToWide(path)), std::ios::binary | std::ios::out | std::ios::trunc);
+    if (!output) {
+        error = "cannot write config file: " + path;
+        return false;
+    }
+    const auto bool_text = [](bool value) { return value ? "true" : "false"; };
+    const auto write_endpoint = [&](const char* name, const BridgeEndpointConfig& endpoint) {
+        output << "[" << name << "]\n";
+        output << "enabled=" << bool_text(endpoint.enabled) << "\n";
+        output << "listen_host=" << endpoint.listen_host << "\n";
+        output << "listen_port=" << endpoint.listen_port << "\n";
+        output << "target_host=" << endpoint.target_host << "\n";
+        output << "target_port=" << endpoint.target_port << "\n";
+        output << "connect_timeout_ms=" << endpoint.connect_timeout_ms << "\n";
+        output << "idle_timeout_sec=" << endpoint.idle_timeout_sec << "\n";
+    };
+    output << "[bridge]\n";
+    output << "role=" << RoleName(config.role) << "\n";
+    output << "log_level=" << config.log_level << "\n";
+    output << "log_file=" << config.log_file << "\n";
+    output << "status_file=" << config.status_file << "\n";
+    write_endpoint("tcp", config.tcp);
+    write_endpoint("udp", config.udp);
+    output << "[steam]\n";
+    output << "enabled=" << bool_text(config.steam_enabled) << "\n";
+    output << "prompt_on_join=" << bool_text(config.steam_prompt_on_join) << "\n";
+    output << "[detect]\n";
+    output << "enabled=" << bool_text(config.detection.enabled) << "\n";
+    output << "interval_ms=" << config.detection.interval_ms << "\n";
+    output << "min_port=" << config.detection.min_port << "\n";
+    output << "max_port=" << config.detection.max_port << "\n";
+    if (!config.detection.exclude_ports.empty()) {
+        output << "exclude_ports=";
+        for (size_t i = 0; i < config.detection.exclude_ports.size(); ++i) {
+            if (i != 0) output << ",";
+            output << config.detection.exclude_ports[i];
+        }
+        output << "\n";
+    }
+    output.flush();
+    if (!output) {
+        error = "could not finish writing config file: " + path;
+        return false;
+    }
+    return true;
+}
+
 }  // namespace slb

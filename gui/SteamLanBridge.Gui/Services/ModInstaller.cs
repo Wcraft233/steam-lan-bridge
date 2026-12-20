@@ -28,6 +28,27 @@ public static class ModInstaller
         return safe + ".ini";
     }
 
+    public static void PrepareRuntimeConfig(GameEntry game)
+    {
+        if (!game.IsInstalled || string.IsNullOrWhiteSpace(game.InstallDir))
+        {
+            throw new InvalidOperationException("请先安装模组。");
+        }
+        BridgeSettings settings = BridgeConfigFile.Load(game.ConfigPath);
+        settings.Role = "host";
+        settings.SteamEnabled = true;
+        settings.SteamPromptOnJoin = true;
+        settings.Tcp.Enabled = true;
+        settings.Udp.Enabled = false;
+        if (string.IsNullOrWhiteSpace(settings.Tcp.ListenHost)) settings.Tcp.ListenHost = "0.0.0.0";
+        if (settings.Tcp.ListenPort < 1) settings.Tcp.ListenPort = 30001;
+        if (string.IsNullOrWhiteSpace(settings.Tcp.TargetHost)) settings.Tcp.TargetHost = "127.0.0.1";
+        if (settings.Tcp.TargetPort < 1) settings.Tcp.TargetPort = 27015;
+        settings.LogFile = Path.Combine(game.InstallDir, "slb.log");
+        settings.StatusFile = Path.Combine(game.InstallDir, "slb_status.txt");
+        BridgeConfigFile.Save(game.ConfigPath, settings);
+    }
+
     public static void Install(GameEntry game, string payloadRoot, string installsRoot)
     {
         if (!game.IsAvailable) throw new InvalidOperationException("找不到游戏可执行文件，请重新添加游戏。");

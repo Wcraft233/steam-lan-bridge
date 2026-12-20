@@ -198,6 +198,14 @@ internal static class Program
             Check(File.Exists(game.LauncherPath), "launcher was not installed");
             string installDir = game.InstallDir!;
 
+            ModInstaller.PrepareRuntimeConfig(game);
+            Check(File.Exists(game.ConfigPath), "runtime config was not generated");
+            BridgeSettings prepared = BridgeConfigFile.Load(game.ConfigPath);
+            Check(prepared.Role == "host" && prepared.SteamEnabled && prepared.SteamPromptOnJoin, "runtime config must force host/P2P settings");
+            Check(prepared.Tcp.Enabled && !prepared.Udp.Enabled, "P2P runtime config should use TCP only");
+            Check(prepared.Tcp.TargetHost == "127.0.0.1" && prepared.Tcp.ListenPort == 30001, "runtime config defaults incorrect");
+            Check(prepared.StatusFile == Path.Combine(installDir, "slb_status.txt"), "status path should stay in install directory");
+
             ModInstaller.Uninstall(game, installsRoot);
             Check(!game.IsInstalled, "uninstall did not clear state");
             Check(!Directory.Exists(installDir), "uninstall left install directory behind");
