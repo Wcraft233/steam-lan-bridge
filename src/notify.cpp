@@ -4,6 +4,7 @@
 
 #include <windows.h>
 
+#include <array>
 #include <string>
 #include <thread>
 #include <utility>
@@ -13,6 +14,7 @@ namespace {
 
 struct ToastState {
     std::wstring text;
+    std::array<bool, 256> initial_keys{};
 };
 
 LRESULT CALLBACK ToastWindowProc(HWND window, UINT message, WPARAM w_param, LPARAM l_param) {
@@ -40,13 +42,34 @@ LRESULT CALLBACK ToastWindowProc(HWND window, UINT message, WPARAM w_param, LPAR
                                      DEFAULT_PITCH, L"Segoe UI");
             HGDIOBJ previous = SelectObject(dc, font);
             const wchar_t* text = state != nullptr ? state->text.c_str() : L"SteamLanBridge";
-            DrawTextW(dc, text, -1, &bounds, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            RECT text_bounds{18, 0, bounds.right - 92, bounds.bottom};
+            DrawTextW(dc, text, -1, &text_bounds, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            RECT close_bounds{bounds.right - 78, 12, bounds.right - 12, bounds.bottom - 12};
+            HBRUSH close_background = CreateSolidBrush(RGB(68, 79, 92));
+            FillRect(dc, &close_bounds, close_background);
+            DeleteObject(close_background);
+            DrawTextW(dc, L"关闭", -1, &close_bounds, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             SelectObject(dc, previous);
             DeleteObject(font);
             EndPaint(window, &paint);
             return 0;
         }
         case WM_TIMER:
+            if (state != nullptr) {
+                for (int key = 0x08; key < 0xFE; ++key) {
+                    if (key >= 0x01 && key <= 0x06) continue;
+                    if ((GetAsyncKeyState(key) & 0x8000) != 0 && !state->initial_keys[key]) {
+                        DestroyWindow(window);
+                        return 0;
+                    }
+                }
+            }
+            return 0;
+        case WM_LBUTTONDOWN:
+            DestroyWindow(window);
+            return 0;
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN:
             DestroyWindow(window);
             return 0;
         case WM_DESTROY:
@@ -67,8 +90,11 @@ void ShowToastThread(std::wstring text) {
     RegisterClassW(&window_class);
 
     ToastState state{std::move(text)};
-    const int width = 380;
-    const int height = 56;
+    for (int key = 0x08; key < 0xFE; ++key) {
+        state.initial_keys[key] = (GetAsyncKeyState(key) & 0x8000) != 0;
+    }
+    const int width = 460;
+    const int height = 60;
     const int x = GetSystemMetrics(SM_CXSCREEN) - width - 24;
     const int y = 24;
     HWND window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -77,7 +103,7 @@ void ShowToastThread(std::wstring text) {
     if (window == nullptr) return;
     SetWindowPos(window, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     ShowWindow(window, SW_SHOWNOACTIVATE);
-    SetTimer(window, 1, 3200, nullptr);
+    SetTimer(window, 1, 20, nullptr);
     MSG message{};
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
         TranslateMessage(&message);
