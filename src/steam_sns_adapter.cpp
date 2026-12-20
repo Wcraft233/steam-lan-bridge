@@ -10,6 +10,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <tlhelp32.h>
+#include <MinHook.h>
 
 #include <algorithm>
 #include <atomic>
@@ -1331,54 +1332,54 @@ struct SteamSnsAdapter::Impl {
         if (eos_hooks_installed || module == nullptr) return;
         eos_module = module;
         const auto proc = [&](const char* name) { return GetProcAddress(module, name); };
-        eos_send_original = reinterpret_cast<FnEosSendPacket>(proc("EOS_P2P_SendPacket"));
-        eos_get_size_original = reinterpret_cast<FnEosGetNextReceivedPacketSize>(proc("EOS_P2P_GetNextReceivedPacketSize"));
-        eos_receive_original = reinterpret_cast<FnEosReceivePacket>(proc("EOS_P2P_ReceivePacket"));
-        eos_accept_original = reinterpret_cast<FnEosAcceptConnection>(proc("EOS_P2P_AcceptConnection"));
-        eos_close_original = reinterpret_cast<FnEosCloseConnection>(proc("EOS_P2P_CloseConnection"));
-        eos_close_all_original = reinterpret_cast<FnEosCloseConnections>(proc("EOS_P2P_CloseConnections"));
-        eos_tick_original = reinterpret_cast<FnEosPlatformTick>(proc("EOS_Platform_Tick"));
-        eos_add_request_original = reinterpret_cast<FnEosAddNotifyRequest>(proc("EOS_P2P_AddNotifyPeerConnectionRequest"));
-        eos_remove_request_original = reinterpret_cast<FnEosRemoveNotify>(proc("EOS_P2P_RemoveNotifyPeerConnectionRequest"));
-        eos_add_established_original = reinterpret_cast<FnEosAddNotifyEstablished>(
-            proc("EOS_P2P_AddNotifyPeerConnectionEstablished"));
-        eos_remove_established_original = reinterpret_cast<FnEosRemoveNotify>(
-            proc("EOS_P2P_RemoveNotifyPeerConnectionEstablished"));
         eos_user_id_to_string = reinterpret_cast<FnEosProductUserIdToString>(proc("EOS_ProductUserId_ToString"));
         eos_user_id_from_string = reinterpret_cast<FnEosProductUserIdFromString>(proc("EOS_ProductUserId_FromString"));
-        eos_hooks_installed = true;
-        RefreshEosIats();
-        SLB_LOG_INFO("EOS P2P hooks installed: %s", eos_send_original != nullptr ? "available" : "missing exports");
-    }
 
-    void RefreshEosIats() {
-        if (!eos_hooks_installed) return;
-        const auto patch = [&](const char* name, void* replacement, void* original) {
-            if (original == nullptr) return 0;
-            return PatchAllModuleIats(name, replacement, original);
+        const MH_STATUS init_status = MH_Initialize();
+        if (init_status != MH_OK && init_status != MH_ERROR_ALREADY_INITIALIZED) {
+            SLB_LOG_WARN("MinHook initialize failed: %s", MH_StatusToString(init_status));
+            return;
+        }
+        int hooked = 0;
+        const auto hook = [&](const char* name, void* detour) -> void* {
+            void* target = reinterpret_cast<void*>(proc(name));
+            if (target == nullptr) return nullptr;
+            LPVOID original = nullptr;
+            const MH_STATUS status = MH_CreateHook(target, detour, &original);
+            if (status != MH_OK) {
+                SLB_LOG_WARN("MinHook create failed for %s: %s", name, MH_StatusToString(status));
+                return nullptr;
+            }
+            ++hooked;
+            return original;
         };
-        patch("EOS_P2P_SendPacket", reinterpret_cast<void*>(&HookEosSendPacket),
-              reinterpret_cast<void*>(eos_send_original));
-        patch("EOS_P2P_GetNextReceivedPacketSize", reinterpret_cast<void*>(&HookEosGetNextReceivedPacketSize),
-              reinterpret_cast<void*>(eos_get_size_original));
-        patch("EOS_P2P_ReceivePacket", reinterpret_cast<void*>(&HookEosReceivePacket),
-              reinterpret_cast<void*>(eos_receive_original));
-        patch("EOS_P2P_AcceptConnection", reinterpret_cast<void*>(&HookEosAcceptConnection),
-              reinterpret_cast<void*>(eos_accept_original));
-        patch("EOS_P2P_CloseConnection", reinterpret_cast<void*>(&HookEosCloseConnection),
-              reinterpret_cast<void*>(eos_close_original));
-        patch("EOS_P2P_CloseConnections", reinterpret_cast<void*>(&HookEosCloseConnections),
-              reinterpret_cast<void*>(eos_close_all_original));
-        patch("EOS_Platform_Tick", reinterpret_cast<void*>(&HookEosPlatformTick),
-              reinterpret_cast<void*>(eos_tick_original));
-        patch("EOS_P2P_AddNotifyPeerConnectionRequest", reinterpret_cast<void*>(&HookEosAddNotifyRequest),
-              reinterpret_cast<void*>(eos_add_request_original));
-        patch("EOS_P2P_RemoveNotifyPeerConnectionRequest", reinterpret_cast<void*>(&HookEosRemoveNotifyRequest),
-              reinterpret_cast<void*>(eos_remove_request_original));
-        patch("EOS_P2P_AddNotifyPeerConnectionEstablished", reinterpret_cast<void*>(&HookEosAddNotifyEstablished),
-              reinterpret_cast<void*>(eos_add_established_original));
-        patch("EOS_P2P_RemoveNotifyPeerConnectionEstablished", reinterpret_cast<void*>(&HookEosRemoveNotifyEstablished),
-              reinterpret_cast<void*>(eos_remove_established_original));
+        eos_send_original = reinterpret_cast<FnEosSendPacket>(
+            hook("EOS_P2P_SendPacket", reinterpret_cast<void*>(&HookEosSendPacket)));
+        eos_get_size_original = reinterpret_cast<FnEosGetNextReceivedPacketSize>(
+            hook("EOS_P2P_GetNextReceivedPacketSize", reinterpret_cast<void*>(&HookEosGetNextReceivedPacketSize)));
+        eos_receive_original = reinterpret_cast<FnEosReceivePacket>(
+            hook("EOS_P2P_ReceivePacket", reinterpret_cast<void*>(&HookEosReceivePacket)));
+        eos_accept_original = reinterpret_cast<FnEosAcceptConnection>(
+            hook("EOS_P2P_AcceptConnection", reinterpret_cast<void*>(&HookEosAcceptConnection)));
+        eos_close_original = reinterpret_cast<FnEosCloseConnection>(
+            hook("EOS_P2P_CloseConnection", reinterpret_cast<void*>(&HookEosCloseConnection)));
+        eos_close_all_original = reinterpret_cast<FnEosCloseConnections>(
+            hook("EOS_P2P_CloseConnections", reinterpret_cast<void*>(&HookEosCloseConnections)));
+        eos_tick_original = reinterpret_cast<FnEosPlatformTick>(
+            hook("EOS_Platform_Tick", reinterpret_cast<void*>(&HookEosPlatformTick)));
+        eos_add_request_original = reinterpret_cast<FnEosAddNotifyRequest>(
+            hook("EOS_P2P_AddNotifyPeerConnectionRequest", reinterpret_cast<void*>(&HookEosAddNotifyRequest)));
+        eos_remove_request_original = reinterpret_cast<FnEosRemoveNotify>(
+            hook("EOS_P2P_RemoveNotifyPeerConnectionRequest", reinterpret_cast<void*>(&HookEosRemoveNotifyRequest)));
+        eos_add_established_original = reinterpret_cast<FnEosAddNotifyEstablished>(
+            hook("EOS_P2P_AddNotifyPeerConnectionEstablished", reinterpret_cast<void*>(&HookEosAddNotifyEstablished)));
+        eos_remove_established_original = reinterpret_cast<FnEosRemoveNotify>(
+            hook("EOS_P2P_RemoveNotifyPeerConnectionEstablished",
+                 reinterpret_cast<void*>(&HookEosRemoveNotifyEstablished)));
+        eos_hooks_installed = true;
+        const MH_STATUS enable_status = MH_EnableHook(MH_ALL_HOOKS);
+        SLB_LOG_INFO("EOS P2P export hooks installed via MinHook: %d (%s)", hooked,
+                     MH_StatusToString(enable_status));
     }
 
     static void* ResolveSnsInterface(HMODULE steam_module) {
@@ -1466,7 +1467,6 @@ struct SteamSnsAdapter::Impl {
     }
 
     void HookLoop() {
-        auto last_eos_refresh = std::chrono::steady_clock::now() - std::chrono::seconds(2);
         while (!stop.load()) {
             HMODULE steam_module = GetModuleHandleW(L"steam_api64.dll");
             if (steam_module != nullptr) {
@@ -1492,11 +1492,7 @@ struct SteamSnsAdapter::Impl {
                 HMODULE eos_module_handle = GetModuleHandleW(L"EOSSDK-Win64-Shipping.dll");
                 if (eos_module_handle != nullptr) {
                     InstallEosHooks(eos_module_handle);
-                    last_eos_refresh = std::chrono::steady_clock::now();
                 }
-            } else if (std::chrono::steady_clock::now() - last_eos_refresh >= std::chrono::seconds(1)) {
-                RefreshEosIats();
-                last_eos_refresh = std::chrono::steady_clock::now();
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
@@ -2596,6 +2592,9 @@ bool SteamSnsAdapter::Start(const Options& options, uint16_t& host_tunnel_port, 
 void SteamSnsAdapter::Stop() {
     if (impl_ == nullptr || !impl_->running.exchange(false)) return;
     impl_->stop.store(true);
+    if (impl_->eos_hooks_installed) {
+        MH_DisableHook(MH_ALL_HOOKS);
+    }
     if (impl_->listen_socket != INVALID_SOCKET) {
         closesocket(impl_->listen_socket);
         impl_->listen_socket = INVALID_SOCKET;
