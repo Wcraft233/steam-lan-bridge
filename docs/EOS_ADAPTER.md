@@ -18,7 +18,7 @@ prompt_on_join=true
 
 ## 拦截的接口
 
-EOS P2P 是 C 导出函数接口，不是 C++ vtable。适配器通过各模块的导入表替换以下函数：
+EOS P2P 是 C 导出函数接口，不是 C++ vtable。适配器用 MinHook 在 `EOSSDK-Win64-Shipping.dll` 的导出函数入口安装跳板，因此原生导入调用和 Unity Mono 的 P/Invoke 调用都会经过以下 Hook：
 
 - `EOS_P2P_SendPacket`
 - `EOS_P2P_GetNextReceivedPacketSize`
@@ -51,6 +51,7 @@ EOS P2P 是 C 导出函数接口，不是 C++ vtable。适配器通过各模块�
 ## 当前范围
 
 - 只支持 x64、动态加载 `EOSSDK-Win64-Shipping.dll` 的游戏；使用其它 EOSSDK 文件名、静态链接 EOS 或自行封装 EOS 的游戏可能需要额外适配。
+- PEAK 的 `EpicOnlineService.dll` 是 Unity Mono 托管程序集，经 P/Invoke 调用 EOS；早期的 IAT Hook 抓不到，现已改为导出函数入口 Hook。
 - 只会接管实际调用 EOS P2P 的游戏。只用 EOS 做登录/会话、实际联机走 Steam、专用服务器或 Photon 等其它传输的游戏不会经过这条隧道。
 - 已实现连接请求、连接建立、收发和关闭；连接中断/关闭通知 `EOS_P2P_AddNotifyPeerConnectionClosed` / `Interrupted` 暂未合成。
 - 不改变 EOS 登录、好友、会话和大厅，也不使用 Epic 的中继服务器承载数据。
