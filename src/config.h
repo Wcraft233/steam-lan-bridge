@@ -36,6 +36,8 @@ struct BridgeConfig {
     DetectionConfig detection;
     bool steam_enabled = true;
     bool steam_prompt_on_join = true;
+    std::string steam_last_join_host;
+    uint16_t steam_last_join_port = 0;
 
     std::string log_level = "info";
     std::string log_file;

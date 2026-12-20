@@ -267,10 +267,13 @@ internal static class Program
             string path = Path.Combine(root, "slb_config.ini");
             BridgeSettings initial = BridgeSettings.CreateDefault();
             Check(initial.SteamEnabled && initial.SteamPromptOnJoin, "Steam takeover and join prompt should default on");
+            initial.LastJoinHost = "last.example.com";
+            initial.LastJoinPort = 30001;
             BridgeConfigFile.Save(path, initial);
             BridgeSettings loaded = BridgeConfigFile.Load(path);
             Check(loaded.Role == "host" && loaded.Tcp.Enabled && loaded.Udp.Enabled, "default config did not round-trip");
             Check(loaded.Tcp.ListenPort == 30001 && loaded.Tcp.TargetPort == 27015, "host ports changed in round-trip");
+            Check(loaded.LastJoinHost == "last.example.com" && loaded.LastJoinPort == 30001, "last join target did not round-trip");
 
             loaded.Role = "join";
             loaded.Tcp.ListenHost = "127.0.0.1";

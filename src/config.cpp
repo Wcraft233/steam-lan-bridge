@@ -323,6 +323,12 @@ bool LoadConfigFile(const std::wstring& path, BridgeConfig& out, std::string& er
         error = "steam.prompt_on_join must be true/false";
         return false;
     }
+    out.steam_last_join_host = get("steam.last_join_host", "");
+    const std::string last_join_port = get("steam.last_join_port", "");
+    if (!last_join_port.empty() && !ParsePort(last_join_port, out.steam_last_join_port)) {
+        error = "steam.last_join_port must be an integer in 1..65535";
+        return false;
+    }
     if (out.steam_enabled && !out.tcp.enabled) {
         const bool join_with_address_prompt = out.role == Role::Join && out.steam_prompt_on_join;
         if (!join_with_address_prompt) {
@@ -367,6 +373,8 @@ bool SaveConfigFile(const std::string& path, const BridgeConfig& config, std::st
     output << "[steam]\n";
     output << "enabled=" << bool_text(config.steam_enabled) << "\n";
     output << "prompt_on_join=" << bool_text(config.steam_prompt_on_join) << "\n";
+    output << "last_join_host=" << config.steam_last_join_host << "\n";
+    output << "last_join_port=" << (config.steam_last_join_port != 0 ? std::to_string(config.steam_last_join_port) : "") << "\n";
     output << "[detect]\n";
     output << "enabled=" << bool_text(config.detection.enabled) << "\n";
     output << "interval_ms=" << config.detection.interval_ms << "\n";

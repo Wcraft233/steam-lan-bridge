@@ -251,6 +251,8 @@ internal sealed class ConfigEditorForm : Form
             ExcludePorts = _settings.ExcludePorts,
             SteamEnabled = true,
             SteamPromptOnJoin = true,
+            LastJoinHost = _settings.LastJoinHost,
+            LastJoinPort = _settings.LastJoinPort,
             Tcp = new EndpointSettings
             {
                 Enabled = _tcpEnabled.Checked,

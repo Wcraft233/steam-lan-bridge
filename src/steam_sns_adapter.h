@@ -23,6 +23,7 @@ public:
         uint16_t fallback_port = 0;
         uint16_t host_listen_port = 0;
         std::function<bool(uint16_t)> request_host_listen_port;
+        std::function<void(const std::string&, uint16_t)> remember_join_target;
     };
 
     SteamSnsAdapter();

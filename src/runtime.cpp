@@ -141,10 +141,13 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
         sns_options.host = config_.role == Role::Host;
         sns_options.join_listen_port = sns_options.host ? 0 : config_.tcp.listen_port;
         sns_options.prompt_on_join = config_.steam_prompt_on_join;
-        sns_options.suggested_host = sns_options.host ? std::string() : config_.tcp.target_host;
-        sns_options.suggested_port = sns_options.host ? 0 : config_.tcp.target_port;
+        sns_options.suggested_host = config_.steam_last_join_host;
+        sns_options.suggested_port = config_.steam_last_join_port;
         sns_options.host_listen_port = config_.tcp.listen_port;
         sns_options.request_host_listen_port = [this](uint16_t port) { return RequestHostListenPort(port); };
+        sns_options.remember_join_target = [this](const std::string& host, uint16_t port) {
+            RememberJoinTarget(host, port);
+        };
         if (sns_options.host) {
             sns_options.fallback_host = config_.tcp.target_host;
             sns_options.fallback_port = config_.tcp.target_port;
@@ -363,6 +366,23 @@ void BridgeRuntime::WriteStatusFile(const DetectionSnapshot& snapshot) {
 
 void BridgeRuntime::StatusLoop() {
     while (!status_stop_.load()) {
+        if (pending_join_set_.exchange(false)) {
+            std::string join_host;
+            uint16_t join_port = 0;
+            {
+                std::lock_guard<std::mutex> lock(pending_join_mutex_);
+                join_host = pending_join_host_;
+                join_port = pending_join_port_;
+            }
+            if (!join_host.empty() && join_port != 0) {
+                config_.steam_last_join_host = join_host;
+                config_.steam_last_join_port = join_port;
+                std::string save_error;
+                if (!SaveConfigFile(config_.config_path, config_, save_error)) {
+                    SLB_LOG_WARN("could not save last join target: %s", save_error.c_str());
+                }
+            }
+        }
         if (pending_host_listen_port_set_.exchange(false)) {
             uint16_t port = 0;
             {
@@ -413,6 +433,16 @@ bool BridgeRuntime::RequestHostListenPort(uint16_t port) {
     }
     pending_host_listen_port_set_.store(true);
     return true;
+}
+
+void BridgeRuntime::RememberJoinTarget(const std::string& host, uint16_t port) {
+    if (host.empty() || port == 0) return;
+    {
+        std::lock_guard<std::mutex> lock(pending_join_mutex_);
+        pending_join_host_ = host;
+        pending_join_port_ = port;
+    }
+    pending_join_set_.store(true);
 }
 
 }  // namespace slb

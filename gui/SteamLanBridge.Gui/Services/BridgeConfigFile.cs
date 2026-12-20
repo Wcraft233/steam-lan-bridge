@@ -29,6 +29,8 @@ public sealed class BridgeSettings
     public string ExcludePorts { get; set; } = string.Empty;
     public bool SteamEnabled { get; set; } = true;
     public bool SteamPromptOnJoin { get; set; } = true;
+    public string LastJoinHost { get; set; } = string.Empty;
+    public int LastJoinPort { get; set; }
 
     public static BridgeSettings CreateDefault() => new()
     {
@@ -61,6 +63,8 @@ public static class BridgeConfigFile
         settings.ExcludePorts = Get(values, "detect.exclude_ports", string.Empty);
         settings.SteamEnabled = ParseBool(Get(values, "steam.enabled", "true"), true);
         settings.SteamPromptOnJoin = ParseBool(Get(values, "steam.prompt_on_join", "true"), true);
+        settings.LastJoinHost = Get(values, "steam.last_join_host", string.Empty);
+        settings.LastJoinPort = ParseInt(Get(values, "steam.last_join_port", "0"), 0, 0, 65535);
         if (!values.ContainsKey("steam.enabled") && !settings.Tcp.Enabled &&
             !(settings.Role == "join" && settings.SteamPromptOnJoin))
         {
@@ -111,6 +115,8 @@ public static class BridgeConfigFile
         text.AppendLine("[steam]");
         text.AppendLine("enabled=" + (settings.SteamEnabled ? "true" : "false"));
         text.AppendLine("prompt_on_join=" + (settings.SteamPromptOnJoin ? "true" : "false"));
+        text.AppendLine("last_join_host=" + settings.LastJoinHost);
+        text.AppendLine("last_join_port=" + (settings.LastJoinPort > 0 ? settings.LastJoinPort.ToString(CultureInfo.InvariantCulture) : string.Empty));
         text.AppendLine("[detect]");
         text.AppendLine("enabled=" + (settings.DetectEnabled ? "true" : "false"));
         text.AppendLine("interval_ms=" + settings.DetectIntervalMs.ToString(CultureInfo.InvariantCulture));

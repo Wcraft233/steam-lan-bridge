@@ -30,6 +30,7 @@ public:
 private:
     void StatusLoop();
     bool RequestHostListenPort(uint16_t port);
+    void RememberJoinTarget(const std::string& host, uint16_t port);
     std::string BuildStatus(const DetectionSnapshot& snapshot) const;
     void WriteStatusFile(const DetectionSnapshot& snapshot);
 
@@ -42,6 +43,10 @@ private:
     std::mutex pending_host_port_mutex_;
     uint16_t pending_host_listen_port_ = 0;
     std::atomic<bool> pending_host_listen_port_set_{false};
+    std::mutex pending_join_mutex_;
+    std::string pending_join_host_;
+    uint16_t pending_join_port_ = 0;
+    std::atomic<bool> pending_join_set_{false};
     std::atomic<bool> running_{false};
     std::atomic<bool> status_stop_{false};
     std::thread status_thread_;

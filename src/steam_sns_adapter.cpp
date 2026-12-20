@@ -645,10 +645,30 @@ struct SteamSnsAdapter::Impl {
     struct JoinPromptState {
         std::wstring host;
         std::wstring port;
+        std::wstring join_host_default;
+        std::wstring join_port_default;
+        std::wstring host_port_default;
         bool accepted = false;
         bool host_mode = false;
         const std::atomic<bool>* stop_flag = nullptr;
     };
+
+    static void ApplyPromptMode(HWND window, JoinPromptState* state) {
+        if (state == nullptr) return;
+        SetWindowTextW(GetDlgItem(window, 1005),
+                       state->host_mode ? L"主机监听端口（TCP）" : L"对方直连地址（IP 或域名）");
+        ShowWindow(GetDlgItem(window, 1006), state->host_mode ? SW_HIDE : SW_SHOW);
+        ShowWindow(GetDlgItem(window, 1002), state->host_mode ? SW_HIDE : SW_SHOW);
+        SetWindowTextW(GetDlgItem(window, 1007),
+                       state->host_mode ? L"填主机对外监听端口，范围 1–65535；朋友或 FRP 连接到这个端口。"
+                                        : L"填主机的直连地址；跨公网时填 FRP 等端口映射后的域名或 IP 和端口。");
+        SetWindowTextW(GetDlgItem(window, 1001),
+                       state->host_mode ? state->host_port_default.c_str() : state->join_host_default.c_str());
+        SetWindowTextW(GetDlgItem(window, 1002), state->host_mode ? L"" : state->join_port_default.c_str());
+        SendDlgItemMessageW(window, 1004, CB_SETCURSEL, state->host_mode ? 0 : 1, 0);
+        SetFocus(GetDlgItem(window, 1001));
+        SendDlgItemMessageW(window, 1001, EM_SETSEL, 0, -1);
+    }
 
     static std::wstring TrimWide(std::wstring text) {
         const wchar_t* whitespace = L" \t\r\n";
@@ -678,30 +698,28 @@ struct SteamSnsAdapter::Impl {
                 };
                 const int host_id = 1001;
                 const int port_id = 1002;
-                HWND first_label = create_control(0, L"STATIC", L"对方直连地址（IP 或域名）", 0, 16, 14, 360, 20, 0);
+                create_control(0, L"STATIC", L"角色", 0, 16, 14, 40, 20, 0);
+                HWND role_combo = create_control(0, L"COMBOBOX", L"",
+                                                WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 60, 10, 150, 200, 1004);
+                SendMessageW(role_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"主机端"));
+                SendMessageW(role_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"加入端"));
+                create_control(0, L"STATIC", L"对方直连地址（IP 或域名）", 0, 16, 46, 360, 20, 1005);
                 HWND host_edit = create_control(WS_EX_CLIENTEDGE, L"EDIT", L"",
-                                               WS_TABSTOP | ES_AUTOHSCROLL, 16, 36, 360, 24, host_id);
-                HWND port_label = create_control(0, L"STATIC", L"端口", 0, 16, 76, 40, 20, 0);
+                                               WS_TABSTOP | ES_AUTOHSCROLL, 16, 68, 360, 24, host_id);
+                HWND port_label = create_control(0, L"STATIC", L"端口", 0, 16, 108, 40, 20, 1006);
                 HWND port_edit = create_control(WS_EX_CLIENTEDGE, L"EDIT", L"",
-                                               WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL, 60, 72, 100, 24, port_id);
-                create_control(0, L"BUTTON", L"连接", WS_TABSTOP | BS_DEFPUSHBUTTON, 190, 70, 90, 28, IDOK);
-                create_control(0, L"BUTTON", L"取消", WS_TABSTOP | BS_PUSHBUTTON, 290, 70, 90, 28, IDCANCEL);
+                                               WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL, 60, 104, 100, 24, port_id);
+                create_control(0, L"BUTTON", L"确定", WS_TABSTOP | BS_DEFPUSHBUTTON, 190, 102, 90, 28, IDOK);
+                create_control(0, L"BUTTON", L"取消", WS_TABSTOP | BS_PUSHBUTTON, 290, 102, 90, 28, IDCANCEL);
                 HWND hint_label = create_control(0, L"STATIC",
                                L"填主机的直连地址；跨公网时填 FRP 等端口映射后的域名或 IP 和端口。",
-                               SS_LEFT, 16, 116, 364, 44, 0);
+                               SS_LEFT, 16, 148, 364, 44, 1007);
                 HFONT font = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
                 for (HWND child = GetWindow(window, GW_CHILD); child != nullptr; child = GetWindow(child, GW_HWNDNEXT)) {
                     SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
                 }
                 if (state != nullptr) {
-                    SetWindowTextW(host_edit, state->host.c_str());
-                    SetWindowTextW(port_edit, state->port.c_str());
-                    if (state->host_mode) {
-                        SetWindowTextW(first_label, L"主机监听端口（TCP）");
-                        ShowWindow(port_label, SW_HIDE);
-                        ShowWindow(port_edit, SW_HIDE);
-                        SetWindowTextW(hint_label, L"填主机对外监听端口，范围 1–65535；朋友或 FRP 连接到这个端口。");
-                    }
+                    ApplyPromptMode(window, state);
                 }
                 SetTimer(window, 1, 200, nullptr);
                 return 0;
@@ -714,6 +732,11 @@ struct SteamSnsAdapter::Impl {
             }
             case WM_COMMAND: {
                 if (state == nullptr) return 0;
+                if (LOWORD(w_param) == 1004 && HIWORD(w_param) == CBN_SELCHANGE) {
+                    state->host_mode = SendDlgItemMessageW(window, 1004, CB_GETCURSEL, 0, 0) == 0;
+                    ApplyPromptMode(window, state);
+                    return 0;
+                }
                 if (LOWORD(w_param) == IDOK) {
                     constexpr int host_id = 1001;
                     constexpr int port_id = 1002;
@@ -775,12 +798,15 @@ struct SteamSnsAdapter::Impl {
     bool PromptForJoin(std::string& host, uint16_t& port) {
         std::lock_guard<std::mutex> prompt_lock(prompt_mutex);
         if (stop.load()) return false;
-        const std::string initial_host = options.suggested_host;
-        const uint16_t initial_port = options.suggested_port;
+        const std::string initial_host = last_prompt_host.empty() ? options.suggested_host : last_prompt_host;
+        const uint16_t initial_port = last_prompt_port != 0 ? last_prompt_port : options.suggested_port;
 
         JoinPromptState state;
         state.host = Utf8ToWide(initial_host);
         state.port = initial_port != 0 ? std::to_wstring(initial_port) : std::wstring();
+        state.join_host_default = state.host;
+        state.join_port_default = state.port;
+        state.host_port_default = std::to_wstring(options.host_listen_port != 0 ? options.host_listen_port : 30001);
         state.stop_flag = &stop;
 
         HINSTANCE instance = GetModuleHandleW(nullptr);
@@ -795,7 +821,7 @@ struct SteamSnsAdapter::Impl {
 
         const DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
         const DWORD ex_style = WS_EX_TOPMOST | WS_EX_CONTROLPARENT | WS_EX_DLGMODALFRAME;
-        RECT window_rect{0, 0, 392, 180};
+        RECT window_rect{0, 0, 392, 214};
         AdjustWindowRectEx(&window_rect, style, FALSE, ex_style);
         const int width = window_rect.right - window_rect.left;
         const int height = window_rect.bottom - window_rect.top;
@@ -820,10 +846,17 @@ struct SteamSnsAdapter::Impl {
             DispatchMessageW(&message);
         }
         if (!state.accepted) return false;
+        if (state.host_mode) {
+            const uint16_t host_port = static_cast<uint16_t>(wcstoul(state.host.c_str(), nullptr, 10));
+            if (options.request_host_listen_port && host_port != 0) options.request_host_listen_port(host_port);
+            SLB_LOG_INFO("user selected host role in join prompt; listen port %u", static_cast<unsigned>(host_port));
+            return false;
+        }
         host = WideToUtf8(state.host);
         port = static_cast<uint16_t>(wcstoul(state.port.c_str(), nullptr, 10));
         last_prompt_host = host;
         last_prompt_port = port;
+        if (options.remember_join_target) options.remember_join_target(host, port);
         SLB_LOG_INFO("Steam SNS join address entered: %s:%u", host.c_str(), static_cast<unsigned>(port));
         return true;
     }
@@ -833,7 +866,12 @@ struct SteamSnsAdapter::Impl {
         if (stop.load() || !options.request_host_listen_port) return false;
         JoinPromptState state;
         state.host_mode = true;
-        state.host = std::to_wstring(options.host_listen_port != 0 ? options.host_listen_port : 30001);
+        state.join_host_default = Utf8ToWide(last_prompt_host.empty() ? options.suggested_host : last_prompt_host);
+        state.join_port_default = last_prompt_port != 0
+            ? std::to_wstring(last_prompt_port)
+            : (options.suggested_port != 0 ? std::to_wstring(options.suggested_port) : std::wstring());
+        state.host_port_default = std::to_wstring(options.host_listen_port != 0 ? options.host_listen_port : 30001);
+        state.host = state.host_port_default;
         state.stop_flag = &stop;
 
         HINSTANCE instance = GetModuleHandleW(nullptr);
@@ -848,7 +886,7 @@ struct SteamSnsAdapter::Impl {
 
         const DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
         const DWORD ex_style = WS_EX_TOPMOST | WS_EX_CONTROLPARENT | WS_EX_DLGMODALFRAME;
-        RECT window_rect{0, 0, 392, 180};
+        RECT window_rect{0, 0, 392, 214};
         AdjustWindowRectEx(&window_rect, style, FALSE, ex_style);
         const int width = window_rect.right - window_rect.left;
         const int height = window_rect.bottom - window_rect.top;
@@ -873,6 +911,17 @@ struct SteamSnsAdapter::Impl {
             DispatchMessageW(&message);
         }
         if (!state.accepted) return false;
+        if (!state.host_mode) {
+            std::string join_host = WideToUtf8(state.host);
+            const uint16_t join_port = static_cast<uint16_t>(wcstoul(state.port.c_str(), nullptr, 10));
+            if (!join_host.empty() && join_port != 0) {
+                last_prompt_host = join_host;
+                last_prompt_port = join_port;
+                if (options.remember_join_target) options.remember_join_target(join_host, join_port);
+            }
+            SLB_LOG_INFO("user selected join role in host prompt; target saved");
+            return false;
+        }
         port = static_cast<uint16_t>(wcstoul(state.port.c_str(), nullptr, 10));
         SLB_LOG_INFO("Steam P2P host listen port entered: %u", static_cast<unsigned>(port));
         return true;
