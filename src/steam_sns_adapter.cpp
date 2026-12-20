@@ -1,6 +1,7 @@
 #include "steam_sns_adapter.h"
 
 #include "config.h"
+#include "eos_p2p_compat.h"
 #include "log.h"
 #include "net.h"
 #include "steam_sns_compat.h"
@@ -53,8 +54,10 @@ constexpr uint32_t kFrameAccept = 2;
 constexpr uint32_t kFrameData = 3;
 constexpr uint32_t kFrameClose = 4;
 constexpr uint32_t kFrameLegacyData = 5;
+constexpr uint32_t kFrameEosData = 6;
 constexpr uint32_t kMaxFramePayload = 8u * 1024u * 1024u;
 constexpr int kLegacySlotCount = 8;
+constexpr size_t kEosHelloUserIdBytes = 256;
 
 struct FrameHeader {
     uint32_t magic;
@@ -87,6 +90,10 @@ struct SteamSnsAdapter::Impl {
         SteamNetworkingIdentity remote_identity{};
         bool legacy = false;
         uint64_t steam_id_remote = 0;
+        bool eos = false;
+        std::string eos_local_user_id;
+        std::string eos_remote_user_id;
+        eos::EosSocketId eos_socket{};
         std::mutex mutex;
         std::deque<Message> inbound_messages;
         std::vector<Message> pending_outbound;
@@ -153,6 +160,22 @@ struct SteamSnsAdapter::Impl {
     using FnLegacyGetP2PSessionState = bool(__fastcall*)(void*, uint64_t, void*);
     using FnLegacyAllowP2PPacketRelay = bool(__fastcall*)(void*, bool);
 
+    using FnEosSendPacket = int32_t(__fastcall*)(void*, const eos::EosSendPacketOptions*);
+    using FnEosGetNextReceivedPacketSize = int32_t(__fastcall*)(void*, const eos::EosGetNextReceivedPacketSizeOptions*, uint32_t*);
+    using FnEosReceivePacket = int32_t(__fastcall*)(void*, const eos::EosReceivePacketOptions*, void**, eos::EosSocketId*,
+                                                   uint8_t*, void*, uint32_t*);
+    using FnEosAcceptConnection = int32_t(__fastcall*)(void*, const eos::EosAcceptConnectionOptions*);
+    using FnEosCloseConnection = int32_t(__fastcall*)(void*, const eos::EosCloseConnectionOptions*);
+    using FnEosCloseConnections = int32_t(__fastcall*)(void*, const eos::EosCloseConnectionsOptions*);
+    using FnEosPlatformTick = void(__fastcall*)(void*);
+    using FnEosAddNotifyRequest = uint64_t(__fastcall*)(
+        void*, const eos::EosAddNotifyPeerConnectionRequestOptions*, void*, void*);
+    using FnEosRemoveNotify = void(__fastcall*)(void*, uint64_t);
+    using FnEosAddNotifyEstablished = uint64_t(__fastcall*)(
+        void*, const eos::EosAddNotifyPeerConnectionEstablishedOptions*, void*, void*);
+    using FnEosProductUserIdToString = int32_t(__fastcall*)(void*, char*, int32_t*);
+    using FnEosProductUserIdFromString = void* (__fastcall*)(const char*);
+
     static Impl* current;
 
     Options options;
@@ -176,6 +199,21 @@ struct SteamSnsAdapter::Impl {
     void* legacy_original_vtable[kLegacySlotCount]{};
     bool legacy_vtable_patched = false;
     std::atomic<uint64_t> local_steam_id{0};
+    HMODULE eos_module = nullptr;
+    bool eos_hooks_installed = false;
+    FnEosSendPacket eos_send_original = nullptr;
+    FnEosGetNextReceivedPacketSize eos_get_size_original = nullptr;
+    FnEosReceivePacket eos_receive_original = nullptr;
+    FnEosAcceptConnection eos_accept_original = nullptr;
+    FnEosCloseConnection eos_close_original = nullptr;
+    FnEosCloseConnections eos_close_all_original = nullptr;
+    FnEosPlatformTick eos_tick_original = nullptr;
+    FnEosAddNotifyRequest eos_add_request_original = nullptr;
+    FnEosRemoveNotify eos_remove_request_original = nullptr;
+    FnEosAddNotifyEstablished eos_add_established_original = nullptr;
+    FnEosRemoveNotify eos_remove_established_original = nullptr;
+    FnEosProductUserIdToString eos_user_id_to_string = nullptr;
+    FnEosProductUserIdFromString eos_user_id_from_string = nullptr;
     bool callback_hooks_installed = false;
     FnRegisterCallback register_callback_original = nullptr;
     FnUnregisterCallback unregister_callback_original = nullptr;
@@ -187,6 +225,35 @@ struct SteamSnsAdapter::Impl {
     std::mutex events_mutex;
     std::deque<SteamNetConnectionStatusChangedCallback_t> pending_events;
     std::deque<uint64_t> pending_legacy_requests;
+    struct EosRequestRegistration {
+        uint64_t notification_id = 0;
+        std::string local_user_id;
+        eos::EosSocketId socket_filter{};
+        bool has_socket_filter = false;
+        void* client_data = nullptr;
+        void* callback = nullptr;
+    };
+    struct EosEstablishedRegistration {
+        uint64_t notification_id = 0;
+        std::string local_user_id;
+        eos::EosSocketId socket_filter{};
+        bool has_socket_filter = false;
+        void* client_data = nullptr;
+        void* callback = nullptr;
+    };
+    struct EosPendingRequest {
+        std::string remote_user_id;
+        eos::EosSocketId socket{};
+    };
+    struct EosPendingEstablished {
+        std::string local_user_id;
+        std::string remote_user_id;
+        eos::EosSocketId socket{};
+    };
+    std::vector<EosRequestRegistration> eos_request_registrations;
+    std::vector<EosEstablishedRegistration> eos_established_registrations;
+    std::deque<EosPendingRequest> pending_eos_requests;
+    std::deque<EosPendingEstablished> pending_eos_established;
     std::mutex prompt_mutex;
     std::string last_prompt_host;
     uint16_t last_prompt_port = 0;
@@ -305,13 +372,17 @@ struct SteamSnsAdapter::Impl {
                 connection->pending_outbound.clear();
             }
         }
-        if (!connection->legacy) {
+        if (!connection->legacy && !connection->eos) {
             std::lock_guard<std::mutex> lock(events_mutex);
             if (pending_events.size() >= 1024) pending_events.pop_front();
             pending_events.push_back(event);
         }
-        SLB_LOG_INFO("%s connection %u: %d -> %d", connection->legacy ? "Steam legacy" : "Steam SNS",
+        SLB_LOG_INFO("%s connection %u: %d -> %d",
+                     connection->eos ? "EOS P2P" : (connection->legacy ? "Steam legacy" : "Steam SNS"),
                      connection->handle, static_cast<int>(old_state), static_cast<int>(new_state));
+        if (connection->eos && new_state == k_ESteamNetworkingConnectionState_Connected) {
+            QueueEosEstablished(*connection);
+        }
     }
 
     void FlushPending(const std::shared_ptr<Connection>& connection) {
@@ -329,6 +400,11 @@ struct SteamSnsAdapter::Impl {
                 std::memcpy(payload.data(), &channel, 4);
                 if (!message.data.empty()) std::memcpy(payload.data() + 4, message.data.data(), message.data.size());
                 sent = SendFrame(*connection, kFrameLegacyData, payload.data(), static_cast<uint32_t>(payload.size()));
+            } else if (connection->eos) {
+                std::vector<uint8_t> payload(1 + message.data.size());
+                payload[0] = static_cast<uint8_t>(message.channel);
+                if (!message.data.empty()) std::memcpy(payload.data() + 1, message.data.data(), message.data.size());
+                sent = SendFrame(*connection, kFrameEosData, payload.data(), static_cast<uint32_t>(payload.size()));
             } else {
                 sent = SendFrame(*connection, kFrameData, message.data.data(), static_cast<uint32_t>(message.data.size()));
             }
@@ -456,6 +532,15 @@ struct SteamSnsAdapter::Impl {
                 message.channel = static_cast<int>(ntohl(channel));
                 message.data = std::move(data);
                 connection->inbound_messages.push_back(std::move(message));
+            } else if (type == kFrameEosData) {
+                if (payload.empty()) break;
+                std::vector<uint8_t> data(payload.begin() + 1, payload.end());
+                std::lock_guard<std::mutex> lock(connection->mutex);
+                Message message;
+                message.number = connection->next_received_number++;
+                message.channel = static_cast<int>(payload[0]);
+                message.data = std::move(data);
+                connection->inbound_messages.push_back(std::move(message));
             } else if (type == kFrameClose) {
                 break;
             }
@@ -469,7 +554,8 @@ struct SteamSnsAdapter::Impl {
             SetState(connection, k_ESteamNetworkingConnectionState_ClosedByPeer);
         }
         CloseConnectionSocket(*connection);
-        SLB_LOG_INFO("%s connection %u closed (%s)", connection->legacy ? "Steam legacy" : "Steam SNS",
+        SLB_LOG_INFO("%s connection %u closed (%s)",
+                     connection->eos ? "EOS P2P" : (connection->legacy ? "Steam legacy" : "Steam SNS"),
                      connection->handle,
                      connection->inbound ? "inbound" : "outbound");
     }
@@ -488,10 +574,26 @@ struct SteamSnsAdapter::Impl {
         if (hello.size() >= 4 + sizeof(remote_identity)) {
             std::memcpy(&remote_identity, hello.data() + 4, sizeof(remote_identity));
         }
-        const bool legacy = hello.size() > 4 + sizeof(remote_identity) && hello[4 + sizeof(remote_identity)] == 1;
+        const uint8_t hello_kind = hello.size() > 4 + sizeof(remote_identity)
+            ? static_cast<uint8_t>(hello[4 + sizeof(remote_identity)])
+            : 0;
+        const bool legacy = hello_kind == 1;
+        const bool eos_transport = hello_kind == 2;
+        eos::EosSocketId eos_socket{};
+        std::string eos_remote_user_id;
+        if (eos_transport) {
+            const size_t socket_offset = 4 + sizeof(remote_identity) + 1;
+            if (hello.size() >= socket_offset + sizeof(eos_socket) + kEosHelloUserIdBytes) {
+                std::memcpy(&eos_socket, hello.data() + socket_offset, sizeof(eos_socket));
+                const char* id_begin = reinterpret_cast<const char*>(hello.data() + socket_offset + sizeof(eos_socket));
+                size_t id_length = 0;
+                while (id_length < kEosHelloUserIdBytes && id_begin[id_length] != '\0') ++id_length;
+                eos_remote_user_id.assign(id_begin, id_length);
+            }
+        }
 
         uint32_t listen_handle = 0;
-        if (!legacy) {
+        if (!legacy && !eos_transport) {
             {
                 std::lock_guard<std::mutex> lock(registry.mutex);
                 for (const auto& entry : registry.listen_sockets) {
@@ -516,12 +618,18 @@ struct SteamSnsAdapter::Impl {
         connection->remote_identity = remote_identity;
         connection->legacy = legacy;
         connection->steam_id_remote = remote_identity.m_steamID64;
+        connection->eos = eos_transport;
+        connection->eos_remote_user_id = eos_remote_user_id;
+        connection->eos_socket = eos_socket;
         connection->socket_handle = socket_handle;
         {
             std::lock_guard<std::mutex> lock(registry.mutex);
             registry.connections.emplace(connection->handle, connection);
         }
-        if (legacy) {
+        if (eos_transport) {
+            SLB_LOG_INFO("EOS P2P inbound connection %u from %s socket %s", connection->handle,
+                         eos_remote_user_id.c_str(), eos_socket.SocketName);
+        } else if (legacy) {
             SLB_LOG_INFO("Steam legacy inbound connection %u from SteamID %llu", connection->handle,
                          static_cast<unsigned long long>(connection->steam_id_remote));
         } else {
@@ -529,6 +637,7 @@ struct SteamSnsAdapter::Impl {
         }
         SetState(connection, k_ESteamNetworkingConnectionState_Connecting);
         if (legacy) QueueLegacySessionRequest(connection->steam_id_remote);
+        if (eos_transport) QueueEosRequest(eos_remote_user_id, eos_socket);
         ReaderLoop(connection, socket_handle);
     }
 
@@ -731,15 +840,25 @@ struct SteamSnsAdapter::Impl {
             connection->socket_handle = socket_handle;
         }
 
-        std::vector<uint8_t> hello(4 + sizeof(SteamNetworkingIdentity) + (connection->legacy ? 1 : 0));
+        const size_t hello_extra = connection->legacy
+            ? 1
+            : (connection->eos ? 1 + sizeof(eos::EosSocketId) + kEosHelloUserIdBytes : 0);
+        std::vector<uint8_t> hello(4 + sizeof(SteamNetworkingIdentity) + hello_extra);
         uint32_t virtual_port_network = htonl(connection->virtual_port);
         std::memcpy(hello.data(), &virtual_port_network, 4);
         SteamNetworkingIdentity local_identity{};
-        if (connection->legacy) {
+        const size_t kind_offset = 4 + sizeof(SteamNetworkingIdentity);
+        if (connection->eos) {
+            hello[kind_offset] = 2;
+            std::memcpy(hello.data() + kind_offset + 1, &connection->eos_socket, sizeof(connection->eos_socket));
+            const size_t id_offset = kind_offset + 1 + sizeof(connection->eos_socket);
+            const size_t id_length = std::min(connection->eos_local_user_id.size(), kEosHelloUserIdBytes - 1);
+            if (id_length > 0) std::memcpy(hello.data() + id_offset, connection->eos_local_user_id.data(), id_length);
+        } else if (connection->legacy) {
             local_identity.m_eType = 1;
             local_identity.m_cbSize = 8;
             local_identity.m_steamID64 = GetLocalSteamId();
-            hello.back() = 1;
+            hello[kind_offset] = 1;
         } else if (real_interface != nullptr && original_vtable[kSlotGetIdentity] != nullptr) {
             auto get_identity = reinterpret_cast<FnGetIdentity>(original_vtable[kSlotGetIdentity]);
             get_identity(real_interface, &local_identity);
@@ -758,7 +877,8 @@ struct SteamSnsAdapter::Impl {
             CloseConnectionSocket(*connection);
             return;
         }
-        SLB_LOG_INFO("%s outbound connection %u connected through tunnel", connection->legacy ? "Steam legacy" : "Steam SNS",
+        SLB_LOG_INFO("%s outbound connection %u connected through tunnel",
+                     connection->eos ? "EOS P2P" : (connection->legacy ? "Steam legacy" : "Steam SNS"),
                      connection->handle);
         SetState(connection, k_ESteamNetworkingConnectionState_Connected);
         FlushPending(connection);
@@ -925,10 +1045,18 @@ struct SteamSnsAdapter::Impl {
     void DispatchCallbacks() {
         std::deque<SteamNetConnectionStatusChangedCallback_t> events;
         std::deque<uint64_t> legacy_events;
+        std::deque<EosPendingRequest> eos_events;
+        std::deque<EosPendingEstablished> eos_established_events;
+        std::vector<EosRequestRegistration> request_registrations;
+        std::vector<EosEstablishedRegistration> established_registrations;
         {
             std::lock_guard<std::mutex> lock(events_mutex);
             events.swap(pending_events);
             legacy_events.swap(pending_legacy_requests);
+            eos_events.swap(pending_eos_requests);
+            eos_established_events.swap(pending_eos_established);
+            request_registrations = eos_request_registrations;
+            established_registrations = eos_established_registrations;
         }
 
         std::vector<void*> callbacks;
@@ -957,6 +1085,38 @@ struct SteamSnsAdapter::Impl {
                 using RunCallback = void(__fastcall*)(void*, void*);
                 auto run = reinterpret_cast<RunCallback>(vtable[0]);
                 run(callback, &steam_id);
+            }
+        }
+        for (const EosPendingRequest& event : eos_events) {
+            for (const EosRequestRegistration& registration : request_registrations) {
+                if (registration.callback == nullptr) continue;
+                if (registration.has_socket_filter && !EosSocketEquals(registration.socket_filter, event.socket)) continue;
+                eos::EosIncomingConnectionRequestInfo info{};
+                info.ClientData = registration.client_data;
+                info.LocalUserId = EosUserIdFromString(registration.local_user_id);
+                info.RemoteUserId = EosUserIdFromString(event.remote_user_id);
+                info.SocketId = &event.socket;
+                if (info.LocalUserId == nullptr || info.RemoteUserId == nullptr) continue;
+                using EosRequestCallback = void(__fastcall*)(const eos::EosIncomingConnectionRequestInfo*);
+                reinterpret_cast<EosRequestCallback>(registration.callback)(&info);
+            }
+        }
+        for (const EosPendingEstablished& event : eos_established_events) {
+            for (const EosEstablishedRegistration& registration : established_registrations) {
+                if (registration.callback == nullptr) continue;
+                if (!registration.local_user_id.empty() && !event.local_user_id.empty() &&
+                    registration.local_user_id != event.local_user_id) continue;
+                if (registration.has_socket_filter && !EosSocketEquals(registration.socket_filter, event.socket)) continue;
+                eos::EosPeerConnectionEstablishedInfo info{};
+                info.ClientData = registration.client_data;
+                info.LocalUserId = EosUserIdFromString(event.local_user_id);
+                info.RemoteUserId = EosUserIdFromString(event.remote_user_id);
+                info.SocketId = &event.socket;
+                info.ConnectionType = eos::kConnectionEstablishedNew;
+                info.NetworkType = eos::kNetworkRelayed;
+                if (info.LocalUserId == nullptr || info.RemoteUserId == nullptr) continue;
+                using EosEstablishedCallback = void(__fastcall*)(const eos::EosPeerConnectionEstablishedInfo*);
+                reinterpret_cast<EosEstablishedCallback>(registration.callback)(&info);
             }
         }
     }
@@ -1032,6 +1192,60 @@ struct SteamSnsAdapter::Impl {
         }
         callback_hooks_installed = true;
         SLB_LOG_INFO("Steam SNS callback hook installed: %d IAT entries patched", patched);
+    }
+
+    void InstallEosHooks(HMODULE module) {
+        if (eos_hooks_installed || module == nullptr) return;
+        eos_module = module;
+        const auto proc = [&](const char* name) { return GetProcAddress(module, name); };
+        eos_send_original = reinterpret_cast<FnEosSendPacket>(proc("EOS_P2P_SendPacket"));
+        eos_get_size_original = reinterpret_cast<FnEosGetNextReceivedPacketSize>(proc("EOS_P2P_GetNextReceivedPacketSize"));
+        eos_receive_original = reinterpret_cast<FnEosReceivePacket>(proc("EOS_P2P_ReceivePacket"));
+        eos_accept_original = reinterpret_cast<FnEosAcceptConnection>(proc("EOS_P2P_AcceptConnection"));
+        eos_close_original = reinterpret_cast<FnEosCloseConnection>(proc("EOS_P2P_CloseConnection"));
+        eos_close_all_original = reinterpret_cast<FnEosCloseConnections>(proc("EOS_P2P_CloseConnections"));
+        eos_tick_original = reinterpret_cast<FnEosPlatformTick>(proc("EOS_Platform_Tick"));
+        eos_add_request_original = reinterpret_cast<FnEosAddNotifyRequest>(proc("EOS_P2P_AddNotifyPeerConnectionRequest"));
+        eos_remove_request_original = reinterpret_cast<FnEosRemoveNotify>(proc("EOS_P2P_RemoveNotifyPeerConnectionRequest"));
+        eos_add_established_original = reinterpret_cast<FnEosAddNotifyEstablished>(
+            proc("EOS_P2P_AddNotifyPeerConnectionEstablished"));
+        eos_remove_established_original = reinterpret_cast<FnEosRemoveNotify>(
+            proc("EOS_P2P_RemoveNotifyPeerConnectionEstablished"));
+        eos_user_id_to_string = reinterpret_cast<FnEosProductUserIdToString>(proc("EOS_ProductUserId_ToString"));
+        eos_user_id_from_string = reinterpret_cast<FnEosProductUserIdFromString>(proc("EOS_ProductUserId_FromString"));
+        eos_hooks_installed = true;
+        RefreshEosIats();
+        SLB_LOG_INFO("EOS P2P hooks installed: %s", eos_send_original != nullptr ? "available" : "missing exports");
+    }
+
+    void RefreshEosIats() {
+        if (!eos_hooks_installed) return;
+        const auto patch = [&](const char* name, void* replacement, void* original) {
+            if (original == nullptr) return 0;
+            return PatchAllModuleIats(name, replacement, original);
+        };
+        patch("EOS_P2P_SendPacket", reinterpret_cast<void*>(&HookEosSendPacket),
+              reinterpret_cast<void*>(eos_send_original));
+        patch("EOS_P2P_GetNextReceivedPacketSize", reinterpret_cast<void*>(&HookEosGetNextReceivedPacketSize),
+              reinterpret_cast<void*>(eos_get_size_original));
+        patch("EOS_P2P_ReceivePacket", reinterpret_cast<void*>(&HookEosReceivePacket),
+              reinterpret_cast<void*>(eos_receive_original));
+        patch("EOS_P2P_AcceptConnection", reinterpret_cast<void*>(&HookEosAcceptConnection),
+              reinterpret_cast<void*>(eos_accept_original));
+        patch("EOS_P2P_CloseConnection", reinterpret_cast<void*>(&HookEosCloseConnection),
+              reinterpret_cast<void*>(eos_close_original));
+        patch("EOS_P2P_CloseConnections", reinterpret_cast<void*>(&HookEosCloseConnections),
+              reinterpret_cast<void*>(eos_close_all_original));
+        patch("EOS_Platform_Tick", reinterpret_cast<void*>(&HookEosPlatformTick),
+              reinterpret_cast<void*>(eos_tick_original));
+        patch("EOS_P2P_AddNotifyPeerConnectionRequest", reinterpret_cast<void*>(&HookEosAddNotifyRequest),
+              reinterpret_cast<void*>(eos_add_request_original));
+        patch("EOS_P2P_RemoveNotifyPeerConnectionRequest", reinterpret_cast<void*>(&HookEosRemoveNotifyRequest),
+              reinterpret_cast<void*>(eos_remove_request_original));
+        patch("EOS_P2P_AddNotifyPeerConnectionEstablished", reinterpret_cast<void*>(&HookEosAddNotifyEstablished),
+              reinterpret_cast<void*>(eos_add_established_original));
+        patch("EOS_P2P_RemoveNotifyPeerConnectionEstablished", reinterpret_cast<void*>(&HookEosRemoveNotifyEstablished),
+              reinterpret_cast<void*>(eos_remove_established_original));
     }
 
     static void* ResolveSnsInterface(HMODULE steam_module) {
@@ -1119,6 +1333,7 @@ struct SteamSnsAdapter::Impl {
     }
 
     void HookLoop() {
+        auto last_eos_refresh = std::chrono::steady_clock::now() - std::chrono::seconds(2);
         while (!stop.load()) {
             HMODULE steam_module = GetModuleHandleW(L"steam_api64.dll");
             if (steam_module != nullptr) {
@@ -1139,9 +1354,18 @@ struct SteamSnsAdapter::Impl {
                         PatchLegacyVtable(*this, interface_pointer);
                     }
                 }
-                if (vtable_patched && legacy_vtable_patched) break;
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            if (!eos_hooks_installed) {
+                HMODULE eos_module_handle = GetModuleHandleW(L"EOSSDK-Win64-Shipping.dll");
+                if (eos_module_handle != nullptr) {
+                    InstallEosHooks(eos_module_handle);
+                    last_eos_refresh = std::chrono::steady_clock::now();
+                }
+            } else if (std::chrono::steady_clock::now() - last_eos_refresh >= std::chrono::seconds(1)) {
+                RefreshEosIats();
+                last_eos_refresh = std::chrono::steady_clock::now();
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
     }
 
@@ -1278,6 +1502,135 @@ struct SteamSnsAdapter::Impl {
         return false;
     }
 
+    std::string EosUserIdToString(void* product_user_id) {
+        if (product_user_id == nullptr || eos_user_id_to_string == nullptr) return {};
+        char buffer[256]{};
+        int32_t length = static_cast<int32_t>(sizeof(buffer));
+        if (eos_user_id_to_string(product_user_id, buffer, &length) != eos::kSuccess) return {};
+        buffer[sizeof(buffer) - 1] = '\0';
+        return std::string(buffer);
+    }
+
+    void* EosUserIdFromString(const std::string& product_user_id) {
+        if (product_user_id.empty() || eos_user_id_from_string == nullptr) return nullptr;
+        return eos_user_id_from_string(product_user_id.c_str());
+    }
+
+    static bool EosSocketEquals(const eos::EosSocketId& left, const eos::EosSocketId& right) {
+        return std::strncmp(left.SocketName, right.SocketName, sizeof(left.SocketName)) == 0;
+    }
+
+    std::shared_ptr<Connection> FindEosConnection(const std::string& remote_user_id,
+                                                  const eos::EosSocketId& socket) {
+        std::lock_guard<std::mutex> lock(registry.mutex);
+        for (const auto& entry : registry.connections) {
+            if (entry.second->eos && entry.second->eos_remote_user_id == remote_user_id &&
+                EosSocketEquals(entry.second->eos_socket, socket)) {
+                return entry.second;
+            }
+        }
+        return nullptr;
+    }
+
+    void QueueEosRequest(const std::string& remote_user_id, const eos::EosSocketId& socket) {
+        std::lock_guard<std::mutex> lock(events_mutex);
+        if (pending_eos_requests.size() >= 1024) pending_eos_requests.pop_front();
+        pending_eos_requests.push_back(EosPendingRequest{remote_user_id, socket});
+    }
+
+    void QueueEosEstablished(Connection& connection) {
+        EosPendingEstablished event;
+        {
+            std::lock_guard<std::mutex> lock(connection.mutex);
+            if (!connection.eos) return;
+            event.local_user_id = connection.eos_local_user_id;
+            event.remote_user_id = connection.eos_remote_user_id;
+            event.socket = connection.eos_socket;
+        }
+        if (event.remote_user_id.empty()) return;
+        std::lock_guard<std::mutex> lock(events_mutex);
+        if (pending_eos_established.size() >= 1024) pending_eos_established.pop_front();
+        pending_eos_established.push_back(std::move(event));
+    }
+
+    bool SendEosPacket(const std::shared_ptr<Connection>& connection, const void* data, uint32_t length,
+                       int channel) {
+        if (length > kMaxFramePayload - 1 || (length > 0 && data == nullptr)) return false;
+        std::vector<uint8_t> bytes;
+        if (length > 0) bytes.assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + length);
+        bool connected = false;
+        {
+            std::lock_guard<std::mutex> lock(connection->mutex);
+            const int64_t number = connection->next_message_number++;
+            if (connection->state == k_ESteamNetworkingConnectionState_Connected) {
+                connected = true;
+            } else if (connection->state == k_ESteamNetworkingConnectionState_Connecting) {
+                connection->pending_outbound.push_back(Message{std::move(bytes), number, channel});
+                return true;
+            } else {
+                return false;
+            }
+        }
+        if (connected) {
+            std::vector<uint8_t> payload(1 + bytes.size());
+            payload[0] = static_cast<uint8_t>(channel);
+            if (!bytes.empty()) std::memcpy(payload.data() + 1, bytes.data(), bytes.size());
+            if (!SendFrame(*connection, kFrameEosData, payload.data(), static_cast<uint32_t>(payload.size()))) {
+                SetState(connection, k_ESteamNetworkingConnectionState_ProblemDetectedLocally);
+                CloseConnectionSocket(*connection);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool EosPeekPacketSize(const uint8_t* requested_channel, uint32_t& packet_size) {
+        std::vector<std::shared_ptr<Connection>> connections;
+        {
+            std::lock_guard<std::mutex> lock(registry.mutex);
+            for (const auto& entry : registry.connections) {
+                if (entry.second->eos) connections.push_back(entry.second);
+            }
+        }
+        for (const auto& connection : connections) {
+            std::lock_guard<std::mutex> lock(connection->mutex);
+            if (connection->state != k_ESteamNetworkingConnectionState_Connected) continue;
+            for (const Message& message : connection->inbound_messages) {
+                if (requested_channel != nullptr && message.channel != *requested_channel) continue;
+                packet_size = static_cast<uint32_t>(message.data.size());
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool EosReadPacket(const uint8_t* requested_channel, uint32_t max_data_size, eos::EosSocketId& out_socket,
+                       std::string& out_remote_user_id, uint8_t& out_channel, void* out_data, uint32_t& out_written) {
+        std::vector<std::shared_ptr<Connection>> connections;
+        {
+            std::lock_guard<std::mutex> lock(registry.mutex);
+            for (const auto& entry : registry.connections) {
+                if (entry.second->eos) connections.push_back(entry.second);
+            }
+        }
+        for (const auto& connection : connections) {
+            std::lock_guard<std::mutex> lock(connection->mutex);
+            if (connection->state != k_ESteamNetworkingConnectionState_Connected) continue;
+            for (auto it = connection->inbound_messages.begin(); it != connection->inbound_messages.end(); ++it) {
+                if (requested_channel != nullptr && it->channel != *requested_channel) continue;
+                const uint32_t size = static_cast<uint32_t>(it->data.size());
+                out_written = std::min(size, max_data_size);
+                if (out_written > 0 && out_data != nullptr) std::memcpy(out_data, it->data.data(), out_written);
+                out_socket = connection->eos_socket;
+                out_remote_user_id = connection->eos_remote_user_id;
+                out_channel = static_cast<uint8_t>(it->channel);
+                connection->inbound_messages.erase(it);
+                return true;
+            }
+        }
+        return false;
+    }
+
     bool StartServer(uint16_t& port, std::string& error) {
         sockaddr_in address{};
         address.sin_family = AF_INET;
@@ -1313,6 +1666,283 @@ struct SteamSnsAdapter::Impl {
     // ------------------------------------------------------------------
     // Hooked ISteamNetworkingSockets methods.
     // ------------------------------------------------------------------
+    static int32_t __fastcall HookEosSendPacket(void* handle, const eos::EosSendPacketOptions* options) {
+        if (current == nullptr || options == nullptr) return eos::kInvalidParameters;
+        const auto forward = [&]() {
+            return current->eos_send_original != nullptr
+                ? current->eos_send_original(handle, options)
+                : eos::kNoConnection;
+        };
+        if ((options->DataLengthBytes > 0 && options->Data == nullptr)) return eos::kInvalidParameters;
+        const std::string local_user_id = current->EosUserIdToString(options->LocalUserId);
+        const std::string remote_user_id = current->EosUserIdToString(options->RemoteUserId);
+        if (local_user_id.empty() || remote_user_id.empty()) return forward();
+        eos::EosSocketId socket{};
+        if (options->SocketId != nullptr) socket = *options->SocketId;
+        else socket.ApiVersion = eos::kSocketIdApiVersion;
+
+        std::shared_ptr<Connection> connection;
+        while (true) {
+            std::shared_ptr<Connection> candidate = current->FindEosConnection(remote_user_id, socket);
+            if (!candidate) break;
+            bool active = false;
+            {
+                std::lock_guard<std::mutex> lock(candidate->mutex);
+                active = candidate->state == k_ESteamNetworkingConnectionState_Connected ||
+                         candidate->state == k_ESteamNetworkingConnectionState_Connecting;
+            }
+            if (active) {
+                connection = candidate;
+                break;
+            }
+            std::lock_guard<std::mutex> lock(current->registry.mutex);
+            current->registry.connections.erase(candidate->handle);
+        }
+        if (!connection) {
+            if (current->options.host) return forward();
+            connection = std::make_shared<Connection>();
+            connection->handle = current->next_connection.fetch_add(1);
+            connection->eos = true;
+            connection->inbound = false;
+            connection->eos_local_user_id = local_user_id;
+            connection->eos_remote_user_id = remote_user_id;
+            connection->eos_socket = socket;
+            connection->virtual_port = 0;
+            {
+                std::lock_guard<std::mutex> lock(current->registry.mutex);
+                current->registry.connections.emplace(connection->handle, connection);
+            }
+            SLB_LOG_INFO("EOS P2P outbound connection %u to %s socket %s", connection->handle,
+                         remote_user_id.c_str(), socket.SocketName);
+            current->SetState(connection, k_ESteamNetworkingConnectionState_Connecting);
+            current->SpawnWorker(std::thread([impl = current, connection] { impl->OutboundWorker(connection); }));
+        }
+        return current->SendEosPacket(connection, options->Data, options->DataLengthBytes, options->Channel)
+            ? eos::kSuccess
+            : eos::kNoConnection;
+    }
+
+    static int32_t __fastcall HookEosGetNextReceivedPacketSize(
+        void* handle, const eos::EosGetNextReceivedPacketSizeOptions* options, uint32_t* out_packet_size) {
+        if (current != nullptr && out_packet_size != nullptr) {
+            uint32_t size = 0;
+            if (current->EosPeekPacketSize(options != nullptr ? options->RequestedChannel : nullptr, size)) {
+                *out_packet_size = size;
+                return eos::kSuccess;
+            }
+        }
+        auto original = current != nullptr ? current->eos_get_size_original : nullptr;
+        return original != nullptr ? original(handle, options, out_packet_size) : eos::kNotFound;
+    }
+
+    static int32_t __fastcall HookEosReceivePacket(
+        void* handle, const eos::EosReceivePacketOptions* options, void** out_peer_id,
+        eos::EosSocketId* out_socket_id, uint8_t* out_channel, void* out_data, uint32_t* out_bytes_written) {
+        if (current != nullptr && options != nullptr && out_peer_id != nullptr && out_socket_id != nullptr &&
+            out_channel != nullptr && out_bytes_written != nullptr) {
+            eos::EosSocketId socket{};
+            std::string remote_user_id;
+            uint8_t channel = 0;
+            uint32_t written = 0;
+            if (current->EosReadPacket(options->RequestedChannel, options->MaxDataSizeBytes, socket, remote_user_id,
+                                       channel, out_data, written)) {
+                *out_peer_id = current->EosUserIdFromString(remote_user_id);
+                *out_socket_id = socket;
+                *out_channel = channel;
+                *out_bytes_written = written;
+                return eos::kSuccess;
+            }
+        }
+        auto original = current != nullptr ? current->eos_receive_original : nullptr;
+        return original != nullptr
+            ? original(handle, options, out_peer_id, out_socket_id, out_channel, out_data, out_bytes_written)
+            : eos::kNotFound;
+    }
+
+    static int32_t __fastcall HookEosAcceptConnection(
+        void* handle, const eos::EosAcceptConnectionOptions* options) {
+        if (current == nullptr || options == nullptr) return eos::kInvalidParameters;
+        const std::string local_user_id = current->EosUserIdToString(options->LocalUserId);
+        const std::string remote_user_id = current->EosUserIdToString(options->RemoteUserId);
+        eos::EosSocketId socket{};
+        if (options->SocketId != nullptr) socket = *options->SocketId;
+        std::shared_ptr<Connection> connection = current->FindEosConnection(remote_user_id, socket);
+        if (!connection && options->SocketId == nullptr) {
+            std::lock_guard<std::mutex> lock(current->registry.mutex);
+            for (const auto& entry : current->registry.connections) {
+                if (entry.second->eos && entry.second->inbound &&
+                    entry.second->eos_remote_user_id == remote_user_id) {
+                    connection = entry.second;
+                    break;
+                }
+            }
+        }
+        if (!connection) {
+            auto original = current->eos_accept_original;
+            return original != nullptr ? original(handle, options) : eos::kNoConnection;
+        }
+        {
+            std::lock_guard<std::mutex> lock(connection->mutex);
+            if (!connection->inbound) return eos::kSuccess;
+            if (connection->state == k_ESteamNetworkingConnectionState_Connected) return eos::kSuccess;
+            if (connection->state != k_ESteamNetworkingConnectionState_Connecting) return eos::kInvalidState;
+            connection->eos_local_user_id = local_user_id;
+        }
+        if (!current->SendFrame(*connection, kFrameAccept, nullptr, 0)) {
+            current->SetState(connection, k_ESteamNetworkingConnectionState_ProblemDetectedLocally);
+            return eos::kNoConnection;
+        }
+        current->SetState(connection, k_ESteamNetworkingConnectionState_Connected);
+        current->FlushPending(connection);
+        return eos::kSuccess;
+    }
+
+    static int32_t __fastcall HookEosCloseConnection(void* handle, const eos::EosCloseConnectionOptions* options) {
+        if (current == nullptr || options == nullptr) return eos::kInvalidParameters;
+        const std::string remote_user_id = current->EosUserIdToString(options->RemoteUserId);
+        std::shared_ptr<Connection> connection;
+        {
+            std::lock_guard<std::mutex> lock(current->registry.mutex);
+            for (const auto& entry : current->registry.connections) {
+                if (!entry.second->eos || entry.second->eos_remote_user_id != remote_user_id) continue;
+                if (options->SocketId != nullptr && !EosSocketEquals(entry.second->eos_socket, *options->SocketId)) continue;
+                connection = entry.second;
+                break;
+            }
+            if (connection) current->registry.connections.erase(connection->handle);
+        }
+        if (!connection) {
+            auto original = current->eos_close_original;
+            return original != nullptr ? original(handle, options) : eos::kNoConnection;
+        }
+        {
+            std::lock_guard<std::mutex> lock(connection->mutex);
+            connection->local_closed = true;
+            connection->state = k_ESteamNetworkingConnectionState_ClosedByPeer;
+        }
+        current->SendFrame(*connection, kFrameClose, nullptr, 0);
+        current->CloseConnectionSocket(*connection);
+        return eos::kSuccess;
+    }
+
+    static int32_t __fastcall HookEosCloseConnections(
+        void* handle, const eos::EosCloseConnectionsOptions* options) {
+        if (current == nullptr || options == nullptr) return eos::kInvalidParameters;
+        const std::string local_user_id = current->EosUserIdToString(options->LocalUserId);
+        std::vector<std::shared_ptr<Connection>> to_close;
+        {
+            std::lock_guard<std::mutex> lock(current->registry.mutex);
+            for (auto it = current->registry.connections.begin(); it != current->registry.connections.end();) {
+                const std::shared_ptr<Connection>& entry = it->second;
+                const bool matches_socket = options->SocketId == nullptr ||
+                    EosSocketEquals(entry->eos_socket, *options->SocketId);
+                const bool matches_user = local_user_id.empty() || entry->eos_local_user_id.empty() ||
+                    entry->eos_local_user_id == local_user_id;
+                if (entry->eos && matches_socket && matches_user) {
+                    to_close.push_back(entry);
+                    it = current->registry.connections.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
+        if (to_close.empty()) {
+            auto original = current->eos_close_all_original;
+            return original != nullptr ? original(handle, options) : eos::kNoConnection;
+        }
+        for (const auto& connection : to_close) {
+            {
+                std::lock_guard<std::mutex> lock(connection->mutex);
+                connection->local_closed = true;
+                connection->state = k_ESteamNetworkingConnectionState_ClosedByPeer;
+            }
+            current->SendFrame(*connection, kFrameClose, nullptr, 0);
+            current->CloseConnectionSocket(*connection);
+        }
+        return eos::kSuccess;
+    }
+
+    static void __fastcall HookEosPlatformTick(void* handle) {
+        if (current != nullptr) current->DispatchCallbacks();
+        if (current != nullptr && current->eos_tick_original != nullptr) current->eos_tick_original(handle);
+    }
+
+    static uint64_t __fastcall HookEosAddNotifyRequest(
+        void* handle, const eos::EosAddNotifyPeerConnectionRequestOptions* options, void* client_data,
+        void* callback) {
+        if (current == nullptr) return 0;
+        uint64_t notification_id = 0;
+        if (current->eos_add_request_original != nullptr) {
+            notification_id = current->eos_add_request_original(handle, options, client_data, callback);
+        }
+        if (options != nullptr && callback != nullptr) {
+            EosRequestRegistration registration;
+            registration.notification_id = notification_id;
+            registration.local_user_id = current->EosUserIdToString(options->LocalUserId);
+            if (options->SocketId != nullptr) {
+                registration.socket_filter = *options->SocketId;
+                registration.has_socket_filter = true;
+            }
+            registration.client_data = client_data;
+            registration.callback = callback;
+            std::lock_guard<std::mutex> lock(current->events_mutex);
+            current->eos_request_registrations.push_back(std::move(registration));
+        }
+        return notification_id;
+    }
+
+    static void __fastcall HookEosRemoveNotifyRequest(void* handle, uint64_t notification_id) {
+        if (current == nullptr) return;
+        if (current->eos_remove_request_original != nullptr) {
+            current->eos_remove_request_original(handle, notification_id);
+        }
+        std::lock_guard<std::mutex> lock(current->events_mutex);
+        current->eos_request_registrations.erase(
+            std::remove_if(current->eos_request_registrations.begin(), current->eos_request_registrations.end(),
+                           [notification_id](const EosRequestRegistration& registration) {
+                               return registration.notification_id == notification_id;
+                           }),
+            current->eos_request_registrations.end());
+    }
+
+    static uint64_t __fastcall HookEosAddNotifyEstablished(
+        void* handle, const eos::EosAddNotifyPeerConnectionEstablishedOptions* options, void* client_data,
+        void* callback) {
+        if (current == nullptr) return 0;
+        uint64_t notification_id = 0;
+        if (current->eos_add_established_original != nullptr) {
+            notification_id = current->eos_add_established_original(handle, options, client_data, callback);
+        }
+        if (options != nullptr && callback != nullptr) {
+            EosEstablishedRegistration registration;
+            registration.notification_id = notification_id;
+            registration.local_user_id = current->EosUserIdToString(options->LocalUserId);
+            if (options->SocketId != nullptr) {
+                registration.socket_filter = *options->SocketId;
+                registration.has_socket_filter = true;
+            }
+            registration.client_data = client_data;
+            registration.callback = callback;
+            std::lock_guard<std::mutex> lock(current->events_mutex);
+            current->eos_established_registrations.push_back(std::move(registration));
+        }
+        return notification_id;
+    }
+
+    static void __fastcall HookEosRemoveNotifyEstablished(void* handle, uint64_t notification_id) {
+        if (current == nullptr) return;
+        if (current->eos_remove_established_original != nullptr) {
+            current->eos_remove_established_original(handle, notification_id);
+        }
+        std::lock_guard<std::mutex> lock(current->events_mutex);
+        current->eos_established_registrations.erase(
+            std::remove_if(current->eos_established_registrations.begin(), current->eos_established_registrations.end(),
+                           [notification_id](const EosEstablishedRegistration& registration) {
+                               return registration.notification_id == notification_id;
+                           }),
+            current->eos_established_registrations.end());
+    }
+
     static bool __fastcall HookLegacySendP2PPacket(void* self, uint64_t steam_id, const void* data, uint32_t size,
                                                     int send_type, int channel) {
         (void)send_type;
