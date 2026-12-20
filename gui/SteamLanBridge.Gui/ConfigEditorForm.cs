@@ -11,14 +11,14 @@ internal sealed class ConfigEditorForm : Form
     private readonly TextBox _tcpListenHost;
     private readonly NumericUpDown _tcpListenPort;
     private readonly TextBox _tcpTargetHost;
-    private readonly NumericUpDown _tcpTargetPort;
+    private readonly OptionalPortBox _tcpTargetPort;
     private readonly NumericUpDown _tcpConnectTimeout;
 
     private readonly CheckBox _udpEnabled;
     private readonly TextBox _udpListenHost;
     private readonly NumericUpDown _udpListenPort;
     private readonly TextBox _udpTargetHost;
-    private readonly NumericUpDown _udpTargetPort;
+    private readonly OptionalPortBox _udpTargetPort;
     private readonly NumericUpDown _udpIdleTimeout;
     private readonly CheckBox _steamEnabled;
     private readonly CheckBox _steamPrompt;
@@ -58,13 +58,13 @@ internal sealed class ConfigEditorForm : Form
         _tcpListenHost = CreateTextBox();
         _tcpListenPort = CreateNumber(30001);
         _tcpTargetHost = CreateTextBox();
-        _tcpTargetPort = CreateNumber(27015);
+        _tcpTargetPort = CreateOptionalPort();
         _tcpConnectTimeout = CreateNumber(3000, 100, 60000);
         _udpEnabled = CreateCheckBox("启用 UDP");
         _udpListenHost = CreateTextBox();
         _udpListenPort = CreateNumber(30002);
         _udpTargetHost = CreateTextBox();
-        _udpTargetPort = CreateNumber(27015);
+        _udpTargetPort = CreateOptionalPort();
         _udpIdleTimeout = CreateNumber(120, 1, 86400);
         _steamEnabled = CreateCheckBox("接管 Steam P2P（保留 Steam 登录与大厅，x64）");
         _steamEnabled.AccessibleDescription = "仅支持 x64 Steamworks 游戏；需要启用 TCP。";
@@ -95,18 +95,22 @@ internal sealed class ConfigEditorForm : Form
         CancelButton = (Button)root.GetControlFromPosition(0, 5)!.Controls[0];
 
         _roleCombo.SelectedIndex = _settings.Role == "join" ? 1 : 0;
-        _roleCombo.SelectedIndexChanged += (_, _) => UpdateRoleHint();
+        _roleCombo.SelectedIndexChanged += (_, _) =>
+        {
+            UpdateRoleHint();
+            ApplyRoleDefaults();
+        };
         _tcpEnabled.Checked = _settings.Tcp.Enabled;
         _tcpListenHost.Text = _settings.Tcp.ListenHost;
         _tcpListenPort.Value = Math.Clamp(_settings.Tcp.ListenPort, 1, 65535);
         _tcpTargetHost.Text = _settings.Tcp.TargetHost;
-        _tcpTargetPort.Value = Math.Clamp(_settings.Tcp.TargetPort, 1, 65535);
+        _tcpTargetPort.Value = Math.Clamp(_settings.Tcp.TargetPort, 0, 65535);
         _tcpConnectTimeout.Value = Math.Clamp(_settings.Tcp.ConnectTimeoutMs, 100, 60000);
         _udpEnabled.Checked = _settings.Udp.Enabled;
         _udpListenHost.Text = _settings.Udp.ListenHost;
         _udpListenPort.Value = Math.Clamp(_settings.Udp.ListenPort, 1, 65535);
         _udpTargetHost.Text = _settings.Udp.TargetHost;
-        _udpTargetPort.Value = Math.Clamp(_settings.Udp.TargetPort, 1, 65535);
+        _udpTargetPort.Value = Math.Clamp(_settings.Udp.TargetPort, 0, 65535);
         _udpIdleTimeout.Value = Math.Clamp(_settings.Udp.IdleTimeoutSec, 1, 86400);
         _steamEnabled.Checked = _settings.SteamEnabled;
         _steamPrompt.Checked = _settings.SteamPromptOnJoin;
@@ -225,6 +229,26 @@ internal sealed class ConfigEditorForm : Form
             : "主机端：监听端口供朋友连接，再转发到本机游戏监听的端口。目标地址通常为 127.0.0.1。";
     }
 
+    private void ApplyRoleDefaults()
+    {
+        if (_roleCombo.SelectedIndex == 1)
+        {
+            _tcpEnabled.Checked = false;
+            _udpEnabled.Checked = false;
+            _tcpTargetHost.Text = string.Empty;
+            _udpTargetHost.Text = string.Empty;
+            _tcpTargetPort.Value = 0;
+            _udpTargetPort.Value = 0;
+            return;
+        }
+        _tcpEnabled.Checked = true;
+        _udpEnabled.Checked = true;
+        if (string.IsNullOrWhiteSpace(_tcpTargetHost.Text)) _tcpTargetHost.Text = "127.0.0.1";
+        if (string.IsNullOrWhiteSpace(_udpTargetHost.Text)) _udpTargetHost.Text = "127.0.0.1";
+        if (_tcpTargetPort.Value == 0) _tcpTargetPort.Value = 27015;
+        if (_udpTargetPort.Value == 0) _udpTargetPort.Value = 27015;
+    }
+
     private void SaveAndClose()
     {
         string role = _roleCombo.SelectedIndex == 1 ? "join" : "host";
@@ -294,6 +318,16 @@ internal sealed class ConfigEditorForm : Form
         Margin = new Padding(0, 2, 0, 4),
     };
 
+    private static OptionalPortBox CreateOptionalPort() => new()
+    {
+        Width = 110,
+        Minimum = 0,
+        Maximum = 65535,
+        ThousandsSeparator = false,
+        Margin = new Padding(0, 2, 0, 4),
+        AccessibleName = "目标端口",
+    };
+
     private static NumericUpDown CreateNumber(int value, int minimum = 1, int maximum = 65535) => new()
     {
         Minimum = minimum,
@@ -324,5 +358,18 @@ internal sealed class ConfigEditorForm : Form
         button.FlatAppearance.MouseOverBackColor = primary ? Theme.AccentHover : Theme.Hover;
         button.FlatAppearance.MouseDownBackColor = primary ? Theme.AccentPressed : Color.FromArgb(225, 229, 235);
         return button;
+    }
+
+    private sealed class OptionalPortBox : NumericUpDown
+    {
+        protected override void UpdateEditText()
+        {
+            if (Value == 0)
+            {
+                Text = string.Empty;
+                return;
+            }
+            base.UpdateEditText();
+        }
     }
 }

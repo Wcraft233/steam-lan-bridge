@@ -125,13 +125,17 @@ public static class BridgeConfigFile
     {
         string defaultListenHost = role == "host" ? "0.0.0.0" : "127.0.0.1";
         string defaultTargetHost = role == "host" ? "127.0.0.1" : string.Empty;
+        string targetPortText = Get(values, prefix + ".target_port", "27015");
+        int targetPort = string.IsNullOrWhiteSpace(targetPortText)
+            ? 0
+            : ParseInt(targetPortText, 27015, 0, 65535);
         return new EndpointSettings
         {
             Enabled = ParseBool(Get(values, prefix + ".enabled", "false"), false),
             ListenHost = Get(values, prefix + ".listen_host", defaultListenHost),
             ListenPort = ParseInt(Get(values, prefix + ".listen_port", defaultListenPort.ToString(CultureInfo.InvariantCulture)), defaultListenPort, 1, 65535),
             TargetHost = Get(values, prefix + ".target_host", defaultTargetHost),
-            TargetPort = ParseInt(Get(values, prefix + ".target_port", "27015"), 27015, 1, 65535),
+            TargetPort = targetPort,
             ConnectTimeoutMs = ParseInt(Get(values, prefix + ".connect_timeout_ms", "3000"), 3000, 100, 60000),
             IdleTimeoutSec = ParseInt(Get(values, prefix + ".idle_timeout_sec", "120"), 120, 1, 86400),
         };
@@ -158,7 +162,7 @@ public static class BridgeConfigFile
         text.AppendLine("listen_host=" + endpoint.ListenHost.Trim());
         text.AppendLine("listen_port=" + endpoint.ListenPort.ToString(CultureInfo.InvariantCulture));
         text.AppendLine("target_host=" + endpoint.TargetHost.Trim());
-        text.AppendLine("target_port=" + endpoint.TargetPort.ToString(CultureInfo.InvariantCulture));
+        text.AppendLine("target_port=" + (endpoint.TargetPort > 0 ? endpoint.TargetPort.ToString(CultureInfo.InvariantCulture) : string.Empty));
         text.AppendLine("connect_timeout_ms=" + endpoint.ConnectTimeoutMs.ToString(CultureInfo.InvariantCulture));
         if (includeIdle) text.AppendLine("idle_timeout_sec=" + endpoint.IdleTimeoutSec.ToString(CultureInfo.InvariantCulture));
     }

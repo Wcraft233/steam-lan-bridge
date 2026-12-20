@@ -276,6 +276,20 @@ internal static class Program
             Check(reloaded.SteamEnabled, "Steam adapter flag did not persist");
             Check(reloaded.SteamPromptOnJoin, "Steam join prompt flag did not persist");
 
+            BridgeSettings promptJoin = BridgeSettings.CreateDefault();
+            promptJoin.Role = "join";
+            promptJoin.Tcp.Enabled = false;
+            promptJoin.Udp.Enabled = false;
+            promptJoin.Tcp.TargetHost = string.Empty;
+            promptJoin.Udp.TargetHost = string.Empty;
+            promptJoin.Tcp.TargetPort = 0;
+            promptJoin.Udp.TargetPort = 0;
+            Check(BridgeConfigFile.Validate(promptJoin).Count == 0, "prompt-only join config should be valid");
+            BridgeConfigFile.Save(path, promptJoin);
+            BridgeSettings blankReloaded = BridgeConfigFile.Load(path);
+            Check(blankReloaded.Tcp.TargetHost == string.Empty && blankReloaded.Tcp.TargetPort == 0, "join target should stay empty");
+            Check(blankReloaded.Udp.TargetHost == string.Empty && blankReloaded.Udp.TargetPort == 0, "UDP join target should stay empty");
+
             BridgeSettings invalid = BridgeSettings.CreateDefault();
             invalid.Role = "join";
             invalid.Tcp.TargetHost = "";
