@@ -49,8 +49,8 @@
 
 | 键 | 默认 | 说明 |
 |---|---|---|
-| `enabled` | `true` | 启用实验性的 Steam P2P 接管（x64，涵盖 `ISteamNetworkingSockets` v011–v013 和旧版 `ISteamNetworking` v006）。主机端要求 `[tcp] enabled=true`；加入端启用 `prompt_on_join` 时可以不启用 TCP/UDP |
-| `prompt_on_join` | `true` | 加入端在游戏发起 Steam P2P 连接时弹窗输入主机的直连 IP 或域名和端口；主机端可忽略 |
+| `enabled` | `true` | 启用实验性的 Steam / EOS P2P 接管（x64，涵盖 `ISteamNetworkingSockets` v011–v013、旧版 `ISteamNetworking` v006 和 EOS P2P）。主机端要求 `[tcp] enabled=true`；加入端启用 `prompt_on_join` 时可以不启用 TCP/UDP |
+| `prompt_on_join` | `true` | 加入端在游戏发起 Steam / EOS P2P 连接时弹窗输入主机的直连 IP 或域名和端口；主机端可忽略 |
 
 主机端启用后，运行时会先启动一个仅监听本机回环地址的临时隧道端口，并把 TCP 桥的目标改到该端口；普通直连由适配器回退到 `tcp.target_host` / `tcp.target_port`（通常为 `127.0.0.1` 和游戏原本的端口）。加入端启用弹窗后，适配器直接拨打弹窗里填写的 IP / 域名和端口，不需要本地 TCP 桥；不启用弹窗时仍通过本机的 `tcp.listen_port` 和 `target_host:target_port`。详见 [SNS_ADAPTER.md](SNS_ADAPTER.md)。
 

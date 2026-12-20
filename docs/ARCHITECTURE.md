@@ -1,6 +1,6 @@
 # Architecture
 
-## Scope of v0.4.0
+## Scope of v0.5.0
 
 SteamLanBridge is a **direct-IP transport bridge**. The host exposes a local
 game port, and the join side connects through a configured IP/domain and port.
@@ -139,6 +139,12 @@ The same adapter patches legacy `ISteamNetworking` v006 packet methods, queues
 channel-tagged frame. A join using the address prompt can run without a local
 TCP bridge. The host recognizer falls back to the original TCP target for
 ordinary non-tunnel connections.
+The adapter also hooks the EOS P2P C exports (`EOS_P2P_SendPacket`, receive,
+accept, close, connection request/established notifications and
+`EOS_Platform_Tick`) once `EOSSDK-Win64-Shipping.dll` is loaded. EOS
+ProductUserId strings and SocketId/channel metadata travel with the tunnel;
+the host supplies synthetic connection request and established callbacks so
+the game can accept the peer through its normal EOS code.
 The design covers the host-server / join-client topology on x64 only. See
 `SNS_ADAPTER.md` for the limitations and validation status.
 

@@ -66,8 +66,8 @@ internal sealed class ConfigEditorForm : Form
         _udpTargetHost = CreateTextBox();
         _udpTargetPort = CreateOptionalPort();
         _udpIdleTimeout = CreateNumber(120, 1, 86400);
-        _steamEnabled = CreateCheckBox("接管 Steam P2P（保留 Steam 登录与大厅，x64）");
-        _steamEnabled.AccessibleDescription = "仅支持 x64 Steamworks 游戏；需要启用 TCP。";
+        _steamEnabled = CreateCheckBox("接管 Steam / EOS P2P（保留登录和大厅，x64）");
+        _steamEnabled.AccessibleDescription = "仅支持 x64 Steamworks 或 EOS P2P 游戏；主机端需要启用 TCP。";
         _steamPrompt = CreateCheckBox("加入游戏时询问直连 IP / 域名和端口");
         _steamPrompt.AccessibleDescription = "游戏收到 Steam 加入请求并建立 P2P 连接时，弹出窗口输入主机的直连地址和端口，支持域名。";
 

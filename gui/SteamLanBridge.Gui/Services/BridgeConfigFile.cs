@@ -89,7 +89,7 @@ public static class BridgeConfigFile
         if (settings.SteamEnabled && !settings.Tcp.Enabled &&
             !(settings.Role == "join" && settings.SteamPromptOnJoin))
         {
-            errors.Add("接管 Steam P2P 需要启用 TCP，加入端也可启用弹窗输入地址。");
+            errors.Add("接管 Steam / EOS P2P 需要启用 TCP，加入端也可启用弹窗输入地址。");
         }
         return errors;
     }

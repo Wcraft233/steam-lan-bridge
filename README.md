@@ -10,7 +10,7 @@
 - **TCP / UDP 独立配置**：两种协议分别启用、分别设置端口和地址。
 - **自动检测**：查看游戏进程使用的 TCP 监听端口、UDP 绑定端口和实际转发情况。
 - **桌面 GUI**：扫描 Steam 游戏库或手动添加 exe，识别 x64 或 Win32，基础识别 Unity、Unreal Engine、Godot，安装对应的模组，支持启动游戏、编辑配置和卸载模组。
-- **Steam P2P 接管**：保留真实 Steam 登录、好友和大厅；在游戏建立 Steam P2P 联机时，把数据连接改走已经配好的直连桥，也可以在加入时弹窗输入主机的直连 IP / 域名和端口。适用于只提供 Steam 大厅入口的游戏（x64，实验性）。
+- **Steam / EOS P2P 接管**：保留真实平台登录、好友和大厅；在游戏建立 Steam 或 EOS P2P 联机时，把数据连接改走已经配好的直连桥，也可以在加入时弹窗输入主机的直连 IP / 域名和端口。适用于只提供平台大厅入口的 x64 游戏（实验性）。
 - **多种加载方式**：`slb_launch.exe` 启动器；BepInEx 5、MelonLoader 0.7.3、UE4SS 加载外壳。
 
 ## 下载
@@ -103,9 +103,9 @@ target_port=30002           ; 对方 UDP 直连端口
 - FRP 等映射工具的示例在 [examples/optional-frp](examples/optional-frp)。
 - 也可以使用 nginx stream、云服务器端口转发、WireGuard 或 ZeroTier 虚拟局域网。
 
-## Steam P2P 接管怎么配
+## Steam / EOS P2P 接管怎么配
 
-接管支持现代 `ISteamNetworkingSockets`（v011–v013）和旧版 `ISteamNetworking` v006（PlateUp 等使用 `SendP2PPacket` 的游戏）。角色仍按 `[bridge] role` 手动选择。`[steam]` 的两个开关默认启用：
+接管支持现代 `ISteamNetworkingSockets`（v011–v013）、旧版 `ISteamNetworking` v006（PlateUp 等使用 `SendP2PPacket` 的游戏）和 EOS P2P（跨平台联机游戏）。角色仍按 `[bridge] role` 手动选择。`[steam]` 的两个开关默认启用，EOS 共用同一个开关，不需要单独配置：
 
 ```ini
 [steam]
@@ -113,7 +113,7 @@ enabled=true
 prompt_on_join=true
 ```
 
-需要关闭时把对应项设为 `false`。在 GUI 的“编辑配置”里，“接管 Steam P2P（保留 Steam 登录与大厅，x64）”和“加入游戏时询问直连 IP / 域名和端口”默认勾选。
+需要关闭时把对应项设为 `false`。在 GUI 的“编辑配置”里，“接管 Steam / EOS P2P（保留登录和大厅，x64）”和“加入游戏时询问直连 IP / 域名和端口”默认勾选。
 
 ### 主机端
 
@@ -153,6 +153,10 @@ prompt_on_join=true
 
 主机端不需要 `prompt_on_join`。使用 FRP 等端口映射时，加入端填映射后的公网域名或 IP 和端口。详细说明见 [docs/SNS_ADAPTER.md](docs/SNS_ADAPTER.md)。
 
+### EOS 跨平台游戏
+
+EOS 适配会自动识别游戏加载的 `EOSSDK-Win64-Shipping.dll`，拦截 `EOS_P2P_SendPacket`、`EOS_P2P_GetNextReceivedPacketSize`、`EOS_P2P_ReceivePacket`、`EOS_P2P_AcceptConnection` 和连接请求/建立通知。EOS 登录、会话和大厅保持原样；只有游戏实际使用 EOS P2P 发包时才会被接管。配置方式与上面的主机端/加入端相同，FRP 仍只需要主机端运行。详见 [docs/EOS_ADAPTER.md](docs/EOS_ADAPTER.md)。
+
 ## 配置项
 
 | 配置段 | 键 | 说明 |
@@ -169,8 +173,8 @@ prompt_on_join=true
 | `[detect]` | `enabled` / `interval_ms` | 是否检测及检测间隔 |
 | `[detect]` | `min_port` / `max_port` | 检测的端口范围 |
 | `[detect]` | `exclude_ports` | 不显示的端口，例如 `27036,27060` |
-| `[steam]` | `enabled` | 是否启用 Steam P2P 接管，默认 `true`（TCP 未启用且未显式设置时自动关闭） |
-| `[steam]` | `prompt_on_join` | 加入端在游戏发起 Steam P2P 连接时弹窗输入直连 IP / 域名和端口，默认 `true` |
+| `[steam]` | `enabled` | 是否启用 Steam / EOS P2P 接管，默认 `true`（TCP 未启用且未显式设置时自动关闭） |
+| `[steam]` | `prompt_on_join` | 加入端在游戏发起 Steam / EOS P2P 连接时弹窗输入直连 IP / 域名和端口，默认 `true` |
 
 ## 配置放在哪里
 
