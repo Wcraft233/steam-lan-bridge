@@ -1467,11 +1467,33 @@ struct SteamSnsAdapter::Impl {
     }
 
     void HookLoop() {
+        bool logged_steam_ready = false;
+        const auto steam_api_initialized = [](HMODULE steam_module) {
+            using FnGetHandle = int(__cdecl*)();
+            bool saw_check = false;
+            const char* checks[] = {"SteamAPI_GetHSteamUser", "SteamAPI_GetHSteamPipe"};
+            for (const char* check : checks) {
+                FARPROC proc = GetProcAddress(steam_module, check);
+                if (proc == nullptr) continue;
+                saw_check = true;
+                if (reinterpret_cast<FnGetHandle>(proc)() == 0) return false;
+            }
+            return saw_check;
+        };
         while (!stop.load()) {
             HMODULE steam_module = GetModuleHandleW(L"steam_api64.dll");
             if (steam_module != nullptr) {
                 if (!callback_hooks_installed) InstallCallbackHooks(steam_module);
-                if (!vtable_patched) {
+                // Interface accessors such as SteamAPI_SteamNetworking_v006 cache
+                // the interface pointer on first use. Calling them before the
+                // game finishes SteamAPI_Init can poison that cache with null
+                // and later crash the game when it opens online multiplayer.
+                const bool steam_ready = steam_api_initialized(steam_module);
+                if (steam_ready && !logged_steam_ready) {
+                    logged_steam_ready = true;
+                    SLB_LOG_INFO("Steam API initialized; resolving networking interfaces");
+                }
+                if (steam_ready && !vtable_patched) {
                     void* interface_pointer = ResolveSnsInterface(steam_module);
                     if (interface_pointer != nullptr) {
                         real_interface = interface_pointer;
@@ -1479,7 +1501,7 @@ struct SteamSnsAdapter::Impl {
                         PatchVtable(*this, interface_pointer);
                     }
                 }
-                if (!legacy_vtable_patched) {
+                if (steam_ready && !legacy_vtable_patched) {
                     void* interface_pointer = ResolveLegacyInterface(steam_module);
                     if (interface_pointer != nullptr) {
                         legacy_interface = interface_pointer;

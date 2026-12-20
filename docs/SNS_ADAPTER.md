@@ -64,6 +64,8 @@ prompt_on_join=true
 
 PlateUp 等旧式 Steamworks 游戏使用 `ISteamNetworking::SendP2PPacket` / `ReadP2PPacket`，没有 `ConnectP2P`。适配器会在同一个 x64 进程中替换旧接口的这些方法：
 
+适配器会等 `SteamAPI_GetHSteamUser` / `SteamAPI_GetHSteamPipe` 变为非零后再调用 `SteamAPI_SteamNetworking_v006` 等接口 accessor；Steam 接口 accessor 会缓存第一次取得的指针，初始化前提前调用可能把缓存写成空指针，导致游戏点击联机时在 `steam_api64.dll` 内崩溃。
+
 - `SendP2PPacket`：首次向某个 SteamID 发包时创建虚拟会话，在后台弹窗输入主机的直连 IP / 域名和端口，先缓存数据；
 - `IsP2PPacketAvailable` / `ReadP2PPacket`：从对应通道的虚拟会话队列读取，返回对方 SteamID；
 - `AcceptP2PSessionWithUser`：主机接受连接并回 `ACCEPT`；
