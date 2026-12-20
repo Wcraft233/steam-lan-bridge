@@ -1,6 +1,6 @@
 # 图形界面
 
-`SteamLanBridge.Gui.exe` 是 Windows 10/11 x64 的桌面管理器。它负责找到游戏、识别游戏文件、安装和卸载直连桥模组；联机参数保存在每个游戏的 `slb_config.ini` 中。
+`SteamLanBridge.Gui.exe` 是 Windows 10/11 x64 的桌面管理器。它负责找到游戏、识别游戏文件、安装和卸载直连桥模组；联机参数在启动游戏时填写，并保存为程序管理的内部临时配置。
 
 GUI 从发布包 `SteamLanBridge-Gui-win-x64.zip` 运行，自包含 .NET 运行环境。包内的 `payload/x64` 和 `payload/x86` 分别用于 x64、Win32 游戏。
 
@@ -13,23 +13,21 @@ GUI 从发布包 `SteamLanBridge-Gui-win-x64.zip` 运行，自包含 .NET 运行
 
 中间列表每行显示游戏名、版本（x64 / Win32）、引擎、安装状态和可执行文件路径。底部显示最近一次操作结果及游戏库数量。右侧显示所选游戏的 x64 / Win32 版本、引擎、路径和可用操作。
 
-## 编辑配置
+## 启动设置与临时配置
 
-已安装的游戏可点击“编辑配置”，在窗口里修改以下内容并保存到该游戏的 `slb_config.ini`：
+已安装的游戏点击“启动游戏”时会先打开“启动设置”窗口。不再提供单独的“编辑配置”按钮，也不再支持用户本地配置文件。窗口中可设置：
 
 - 本机角色：主机端或加入端；
 - TCP / UDP 是否启用，各自的监听地址、监听端口、目标地址、目标端口；
-- TCP 连接超时和 UDP 空闲回收时间；
-- “接管 Steam / EOS P2P（保留登录和大厅，x64）”开关，默认勾选。
-- “加入游戏时询问直连 IP / 域名和端口”开关，默认勾选；关闭“接管 Steam / EOS P2P”时不可用。
+- TCP 连接超时和 UDP 空闲回收时间。
 
-角色切换会更新目标地址：选择“主机端”时目标地址默认填 `127.0.0.1`；选择“加入端”时清空 TCP/UDP 的目标地址和端口，并关闭 TCP/UDP（加入端改用弹窗时的地址输入）。协议未启用时目标端口输入框可以留空。
+Steam / EOS P2P 接管和加入时弹窗始终启用，没有关闭开关。角色切换会更新目标地址：选择“主机端”时目标地址默认填 `127.0.0.1`；选择“加入端”时清空 TCP/UDP 的目标地址和端口，并关闭 TCP/UDP。协议未启用时目标端口输入框可以留空。
 
-保存前会校验端口、地址、超时范围和“主机端启用 Steam P2P 时需启用 TCP”；加入端启用“加入游戏时询问…”时可以不启用 TCP/UDP。窗口保存后使用规范的 INI 格式，原文件中的自定义注释会被移除。修改在下次启动游戏时生效。启用“加入游戏时询问…”后，游戏发起 Steam P2P 加入时会弹出地址输入窗口，支持域名。
+保存前会校验端口、地址、超时范围和“主机端需要启用 TCP”。保存后程序生成该游戏专用的内部临时配置并立即启动游戏，下次启动同一游戏时会读取这次设置。临时配置放在 SteamLanBridge 数据根目录的 `installs/runtime` 下，由程序管理，不需要手动编辑；日志和状态文件仍写在安装目录。
 
 ## 联机提示
 
-GUI 每 700 毫秒读取已安装游戏的 `slb_status.txt`。当某游戏出现活动的 TCP 连接或 UDP 会话，并且该状态对应的进程仍在运行时，屏幕右上角会显示一个置顶、无边框的临时提示：
+GUI 每 700 毫秒读取已安装游戏的 `slb_status.txt`。启动游戏后，如果状态文件显示新进程已经写入 SteamLanBridge 版本，屏幕右上角显示“模组加载成功”。当某游戏出现活动的 TCP 连接或 UDP 会话，并且该状态对应的进程仍在运行时，再显示“已接管联机转发”：
 
 > **已接管联机转发**  
 > `<游戏名>` 正在通过直连桥传输（TCP 1 个连接）。
@@ -77,25 +75,26 @@ GUI 每 700 毫秒读取已安装游戏的 `slb_status.txt`。当某游戏出现
 %LOCALAPPDATA%\SteamLanBridge\
 ├── state.json
 └── installs\
+    ├── runtime\
+    │   └── steam_<AppID>.ini
     ├── steam_<AppID>\
     │   ├── SteamLanBridge.dll
-    │   ├── slb_launch.exe
-    │   └── slb_config.ini
+    │   └── slb_launch.exe
     └── manual_<hash>\
         └── ...
 ```
 
 - `state.json` 保存游戏库和安装状态。
-- 安装时按游戏版本复制 `payload/x64` 或 `payload/x86`（Win32）中的 DLL 和启动器，并生成默认的主机端配置。配置中的 `target_port=27015`、`listen_port=30001/30002` 是示例值，启动前使用“编辑配置”改成游戏实际端口。
-- 安装完成后，“启动游戏”调用安装目录中的 `slb_launch.exe`，把游戏路径和 `slb_config.ini` 传入。日志 `slb.log` 与状态 `slb_status.txt` 写在同目录。
-- “打开安装目录”用于查看日志、状态和配置文件。
-- “卸载模组”只会删除 `%LOCALAPPDATA%\SteamLanBridge\installs\` 下由本程序管理的安装目录，并清除安装记录。游戏本体目录和存档不受影响。若游戏正在使用 DLL，请先退出游戏再卸载。
+- 安装时按游戏版本复制 `payload/x64` 或 `payload/x86`（Win32）中的 DLL 和启动器，不再写入 `slb_config.ini`。
+- 点击“启动游戏”时先打开启动设置，保存后生成 `installs\runtime\<游戏ID>.ini`，再把游戏路径和这个临时配置传给 `slb_launch.exe`。日志 `slb.log` 与状态 `slb_status.txt` 仍写在安装目录。
+- “打开安装目录”用于查看日志和状态文件。
+- “卸载模组”只会删除 `%LOCALAPPDATA%\SteamLanBridge\installs\` 下由本程序管理的安装目录，并清除安装记录；临时配置保留，重新安装同一游戏后会读取上次设置。游戏本体目录和存档不受影响。若游戏正在使用 DLL，请先退出游戏再卸载。
 - 设置环境变量 `SLB_DATA_DIR` 可以把 `state.json` 和 `installs` 放到其他目录；默认值为 `%LOCALAPPDATA%\SteamLanBridge`。
 
 ## 已知范围
 
 - 界面为中文，支持 Windows 10/11 x64；可管理 Win32 和 x64 游戏。
-- 安装的模组默认是 IP:端口级直连桥；在“编辑配置”里勾选 Steam P2P 接管后启用实验性 SNS 适配器（x64，见 [SNS_ADAPTER.md](SNS_ADAPTER.md)）。
+- Steam / EOS P2P 接管在 x64 游戏中始终启用，没有关闭开关；旧版 Steam / EOS 接口见 [SNS_ADAPTER.md](SNS_ADAPTER.md) 和 [EOS_ADAPTER.md](EOS_ADAPTER.md)。
 - GUI 管理直连桥、配置、日志和 Steam 扫描；BepInEx 5 / UE4SS 外壳见 [INTEGRATIONS.md](INTEGRATIONS.md)。
 - 扫描和安装依赖本机 Steam 文件与本地磁盘，不联网下载游戏或模组。
 
