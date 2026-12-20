@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(SteamLanBridge VERSION 0.8.0 LANGUAGES CXX)
+project(SteamLanBridge VERSION 0.9.0 LANGUAGES CXX)
 
 if(NOT WIN32)
     message(FATAL_ERROR "SteamLanBridge targets Windows only.")
@@ -35,6 +35,7 @@ add_library(slb_core STATIC
     src/detector.cpp
     src/log.cpp
     src/net.cpp
+    src/notify.cpp
     src/runtime.cpp
     src/steam_sns_adapter.cpp
     src/tcp_bridge.cpp

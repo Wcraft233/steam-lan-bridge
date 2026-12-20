@@ -2,6 +2,7 @@
 
 #include "log.h"
 #include "net.h"
+#include "notify.h"
 #include "steam_sns_adapter.h"
 #include "tcp_bridge.h"
 #include "udp_bridge.h"
@@ -235,6 +236,7 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
     }
 
     SLB_LOG_INFO("started; status file: %s", config_.status_file.c_str());
+    ShowModuleLoadedToast(SLB_VERSION);
     return true;
 }
 

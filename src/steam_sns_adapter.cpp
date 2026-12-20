@@ -1265,19 +1265,19 @@ struct SteamSnsAdapter::Impl {
         auto* descriptor = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(base + directory.VirtualAddress);
         int patched = 0;
         for (; descriptor->Name != 0; ++descriptor) {
-            auto* thunk = reinterpret_cast<IMAGE_THUNK_DATA64*>(
-                base + (descriptor->FirstThunk != 0 ? descriptor->FirstThunk : descriptor->OriginalFirstThunk));
-            if (thunk == nullptr) continue;
-            for (; thunk->u1.Function != 0; ++thunk) {
-                if (IMAGE_SNAP_BY_ORDINAL64(thunk->u1.Ordinal)) continue;
+            if (descriptor->OriginalFirstThunk == 0 || descriptor->FirstThunk == 0) continue;
+            auto* name_thunk = reinterpret_cast<IMAGE_THUNK_DATA64*>(base + descriptor->OriginalFirstThunk);
+            auto* iat_thunk = reinterpret_cast<IMAGE_THUNK_DATA64*>(base + descriptor->FirstThunk);
+            for (; name_thunk->u1.AddressOfData != 0; ++name_thunk, ++iat_thunk) {
+                if (IMAGE_SNAP_BY_ORDINAL64(name_thunk->u1.Ordinal)) continue;
                 auto* by_name = reinterpret_cast<IMAGE_IMPORT_BY_NAME*>(
-                    base + static_cast<DWORD>(thunk->u1.AddressOfData));
+                    base + static_cast<DWORD>(name_thunk->u1.AddressOfData));
                 if (by_name->Name == nullptr || std::strcmp(reinterpret_cast<const char*>(by_name->Name), import_name) != 0) continue;
-                if (reinterpret_cast<void*>(thunk->u1.Function) != expected_original) continue;
+                if (reinterpret_cast<void*>(iat_thunk->u1.Function) != expected_original) continue;
                 DWORD old_protect = 0;
-                if (VirtualProtect(&thunk->u1.Function, sizeof(void*), PAGE_READWRITE, &old_protect)) {
-                    thunk->u1.Function = reinterpret_cast<ULONG_PTR>(replacement);
-                    VirtualProtect(&thunk->u1.Function, sizeof(void*), old_protect, &old_protect);
+                if (VirtualProtect(&iat_thunk->u1.Function, sizeof(void*), PAGE_READWRITE, &old_protect)) {
+                    iat_thunk->u1.Function = reinterpret_cast<ULONG_PTR>(replacement);
+                    VirtualProtect(&iat_thunk->u1.Function, sizeof(void*), old_protect, &old_protect);
                     ++patched;
                 }
             }

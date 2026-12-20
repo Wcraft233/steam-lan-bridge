@@ -17,8 +17,6 @@ public sealed class MainForm : Form
     private readonly ToastForm _toast = new();
     private readonly System.Windows.Forms.Timer _activityTimer;
     private readonly Dictionary<string, bool> _activeStates = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, DateTime> _launchTimesUtc = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _loadNotified = new(StringComparer.Ordinal);
     private GuiState _state = new();
     private bool _scanning;
 
@@ -434,13 +432,6 @@ public sealed class MainForm : Form
                     processRunning = false;
                 }
             }
-            if (processRunning && !string.IsNullOrWhiteSpace(activity.Version) && !_loadNotified.Contains(game.Id) &&
-                _launchTimesUtc.TryGetValue(game.Id, out DateTime launchedAtUtc) &&
-                File.GetLastWriteTimeUtc(statusPath) >= launchedAtUtc.AddSeconds(-2))
-            {
-                _loadNotified.Add(game.Id);
-                _toast.ShowMessage(this, "模组加载成功", $"{game.Name}：SteamLanBridge {activity.Version} 已启动。");
-            }
             bool wasActive = _activeStates.TryGetValue(game.Id, out bool previous) && previous;
             bool active = activity.IsActive && processRunning;
             _activeStates[game.Id] = active;
@@ -484,8 +475,6 @@ public sealed class MainForm : Form
         {
             ModInstaller.PrepareRuntimeConfig(game);
             ModInstaller.Launch(game);
-            _launchTimesUtc[game.Id] = DateTime.UtcNow;
-            _loadNotified.Remove(game.Id);
             _activeStates.Remove(game.Id);
             _statusLabel.Text = $"已通过模组启动 {game.Name}，等待模组加载。";
         }
@@ -526,8 +515,6 @@ public sealed class MainForm : Form
         {
             ModInstaller.Uninstall(game, AppPaths.InstallsRoot);
             _activeStates.Remove(game.Id);
-            _launchTimesUtc.Remove(game.Id);
-            _loadNotified.Remove(game.Id);
             SaveState();
             RefreshList(game);
             _statusLabel.Text = $"已卸载 {game.Name} 的模组。游戏文件未改动。";
