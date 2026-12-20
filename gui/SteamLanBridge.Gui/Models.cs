@@ -54,7 +54,9 @@ public sealed class GameEntry
     public string EngineLabel => string.IsNullOrWhiteSpace(EngineName) ? "未识别" : EngineName;
 
     [JsonIgnore]
-    public string ConfigPath => IsInstalled ? Path.Combine(InstallDir!, ModInstaller.ConfigFileName) : string.Empty;
+    public string ConfigPath => IsInstalled
+        ? Path.Combine(Path.GetDirectoryName(InstallDir!) ?? string.Empty, "runtime", ModInstaller.RuntimeConfigFileNameFor(Id))
+        : string.Empty;
 
     [JsonIgnore]
     public string LauncherPath => IsInstalled ? Path.Combine(InstallDir!, ModInstaller.LauncherFileName) : string.Empty;

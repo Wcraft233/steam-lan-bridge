@@ -118,7 +118,6 @@ jobs:
           New-Item -ItemType Directory -Force -Path $installedDir | Out-Null
           Copy-Item "dist/gui-release/payload/x64/SteamLanBridge.dll" $installedDir
           Copy-Item "dist/gui-release/payload/x64/slb_launch.exe" $installedDir
-          Copy-Item "examples/slb_config.host.ini" (Join-Path $installedDir "slb_config.ini")
           $installedExe = (Resolve-Path "dist/gui-release/payload/x64/slb_launch.exe").Path
           $manualExe = (Resolve-Path "dist/gui-release/payload/x86/slb_launch.exe").Path
           $state = @{

@@ -12,13 +12,11 @@ internal sealed class DetailsView : UserControl
     private readonly TextBox _installText;
     private readonly Panel _rule;
     private readonly Button _primaryButton;
-    private readonly Button _editConfigButton;
     private readonly Button _openFolderButton;
     private readonly Button _uninstallButton;
     private GameEntry? _game;
 
     public event EventHandler? PrimaryActionRequested;
-    public event EventHandler? EditConfigRequested;
     public event EventHandler? OpenFolderRequested;
     public event EventHandler? UninstallRequested;
 
@@ -66,7 +64,6 @@ internal sealed class DetailsView : UserControl
         _pathText = CreatePathBox("可执行文件路径");
         _installText = CreatePathBox("安装位置路径");
         _primaryButton = CreateButton("安装模组", primary: true);
-        _editConfigButton = CreateButton("编辑配置");
         _openFolderButton = CreateButton("打开安装目录");
         _uninstallButton = CreateButton("卸载模组");
         _uninstallButton.ForeColor = Theme.Danger;
@@ -75,14 +72,13 @@ internal sealed class DetailsView : UserControl
         _uninstallButton.BackColor = Theme.Surface;
 
         _primaryButton.Click += (_, _) => PrimaryActionRequested?.Invoke(this, EventArgs.Empty);
-        _editConfigButton.Click += (_, _) => EditConfigRequested?.Invoke(this, EventArgs.Empty);
         _openFolderButton.Click += (_, _) => OpenFolderRequested?.Invoke(this, EventArgs.Empty);
         _uninstallButton.Click += (_, _) => UninstallRequested?.Invoke(this, EventArgs.Empty);
 
         Controls.AddRange(new Control[]
         {
             _emptyLabel, _nameLabel, _sourceLabel, _metaLabel, _rule, _pathHeader, _installHeader,
-            _pathText, _installText, _primaryButton, _editConfigButton, _openFolderButton, _uninstallButton,
+            _pathText, _installText, _primaryButton, _openFolderButton, _uninstallButton,
         });
         ShowGame(null);
     }
@@ -116,15 +112,13 @@ internal sealed class DetailsView : UserControl
         _installHeader.Visible = game.IsInstalled;
         _installText.Visible = game.IsInstalled;
         _installText.Text = game.InstallDir ?? string.Empty;
-        _editConfigButton.Visible = game.IsInstalled;
         _openFolderButton.Visible = game.IsInstalled;
         _uninstallButton.Visible = game.IsInstalled;
 
         if (game.IsInstalled)
         {
             _primaryButton.Text = "启动游戏";
-            _primaryButton.Enabled = game.IsAvailable && File.Exists(game.LauncherPath) && File.Exists(game.ConfigPath);
-            _editConfigButton.Enabled = File.Exists(game.ConfigPath);
+            _primaryButton.Enabled = game.IsAvailable && File.Exists(game.LauncherPath);
             _openFolderButton.Enabled = Directory.Exists(game.InstallDir);
         }
         else
@@ -175,10 +169,7 @@ internal sealed class DetailsView : UserControl
         y += 50;
         if (_game.IsInstalled)
         {
-            int gap = 8;
-            int half = Math.Max(70, (width - gap) / 2);
-            _editConfigButton.SetBounds(x, y, half, 34);
-            _openFolderButton.SetBounds(x + half + gap, y, width - half - gap, 34);
+            _openFolderButton.SetBounds(x, y, width, 34);
             y += 42;
             _uninstallButton.SetBounds(x, y, width, 30);
         }

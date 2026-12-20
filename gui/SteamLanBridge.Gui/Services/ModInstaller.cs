@@ -7,39 +7,6 @@ public static class ModInstaller
 {
     public const string DllFileName = "SteamLanBridge.dll";
     public const string LauncherFileName = "slb_launch.exe";
-    public const string ConfigFileName = "slb_config.ini";
-
-    public const string DefaultConfig = """
-        # SteamLanBridge 主机端默认配置
-        # 按游戏实际端口修改 target_port 和 listen_port。
-        # 游戏只使用一种协议时，把另一段 enabled 改成 false。
-
-        [bridge]
-        role=host
-        log_level=info
-
-        [tcp]
-        enabled=true
-        listen_host=0.0.0.0
-        listen_port=30001
-        target_host=127.0.0.1
-        target_port=27015
-        connect_timeout_ms=3000
-
-        [udp]
-        enabled=true
-        listen_host=0.0.0.0
-        listen_port=30002
-        target_host=127.0.0.1
-        target_port=27015
-        idle_timeout_sec=120
-
-        [detect]
-        enabled=true
-        interval_ms=1000
-        min_port=1024
-        max_port=65535
-        """;
 
     public static string InstallDirectoryFor(string installsRoot, string gameId)
     {
@@ -54,6 +21,13 @@ public static class ModInstaller
         GameBitness.X86 => "x86",
         _ => string.Empty,
     };
+
+    public static string RuntimeConfigFileNameFor(string gameId)
+    {
+        string safe = new(gameId.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' ? c : '_').ToArray());
+        if (string.IsNullOrWhiteSpace(safe)) safe = "game";
+        return safe + ".ini";
+    }
 
     public static void Install(GameEntry game, string payloadRoot, string installsRoot)
     {
@@ -79,7 +53,6 @@ public static class ModInstaller
             Directory.CreateDirectory(staging);
             File.Copy(dllSource, Path.Combine(staging, DllFileName), true);
             File.Copy(launcherSource, Path.Combine(staging, LauncherFileName), true);
-            File.WriteAllText(Path.Combine(staging, ConfigFileName), DefaultConfig, new UTF8Encoding(false));
 
             if (Directory.Exists(installDirectory)) Directory.Delete(installDirectory, true);
             Directory.Move(staging, installDirectory);
@@ -145,12 +118,6 @@ public static class ModInstaller
         startInfo.ArgumentList.Add("--config");
         startInfo.ArgumentList.Add(game.ConfigPath);
         if (Process.Start(startInfo) is null) throw new InvalidOperationException("无法启动游戏。");
-    }
-
-    public static void OpenConfig(GameEntry game)
-    {
-        if (!game.IsInstalled || !File.Exists(game.ConfigPath)) throw new FileNotFoundException("找不到配置文件。");
-        Process.Start(new ProcessStartInfo(game.ConfigPath) { UseShellExecute = true });
     }
 
     public static void OpenInstallFolder(GameEntry game)

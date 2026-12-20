@@ -20,15 +20,18 @@ internal sealed class ConfigEditorForm : Form
     private readonly TextBox _udpTargetHost;
     private readonly OptionalPortBox _udpTargetPort;
     private readonly NumericUpDown _udpIdleTimeout;
-    private readonly CheckBox _steamEnabled;
-    private readonly CheckBox _steamPrompt;
 
-    public ConfigEditorForm(string configPath, string? gameName)
+    public ConfigEditorForm(string configPath, string? gameName, string? logDirectory = null)
     {
         _configPath = configPath;
         _settings = BridgeConfigFile.Load(configPath);
+        if (!string.IsNullOrWhiteSpace(logDirectory))
+        {
+            _settings.LogFile = Path.Combine(logDirectory, "slb.log");
+            _settings.StatusFile = Path.Combine(logDirectory, "slb_status.txt");
+        }
 
-        Text = string.IsNullOrWhiteSpace(gameName) ? "编辑配置" : "编辑配置 - " + gameName;
+        Text = string.IsNullOrWhiteSpace(gameName) ? "启动设置" : "启动设置 - " + gameName;
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -36,7 +39,7 @@ internal sealed class ConfigEditorForm : Form
         ShowInTaskbar = false;
         BackColor = Theme.Window;
         Font = Theme.Ui(9.25F);
-        ClientSize = new Size(640, 650);
+        ClientSize = new Size(640, 620);
         AutoScaleMode = AutoScaleMode.Dpi;
 
         _roleCombo = new ComboBox
@@ -66,33 +69,24 @@ internal sealed class ConfigEditorForm : Form
         _udpTargetHost = CreateTextBox();
         _udpTargetPort = CreateOptionalPort();
         _udpIdleTimeout = CreateNumber(120, 1, 86400);
-        _steamEnabled = CreateCheckBox("接管 Steam / EOS P2P（保留登录和大厅，x64）");
-        _steamEnabled.AccessibleDescription = "仅支持 x64 Steamworks 或 EOS P2P 游戏；主机端需要启用 TCP。";
-        _steamPrompt = CreateCheckBox("加入游戏时询问直连 IP / 域名和端口");
-        _steamPrompt.AccessibleDescription = "游戏收到 Steam 加入请求并建立 P2P 连接时，弹出窗口输入主机的直连地址和端口，支持域名。";
-
         TableLayoutPanel root = new()
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 6,
+            RowCount = 4,
             BackColor = Theme.Window,
             Padding = new Padding(22, 18, 22, 16),
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int i = 0; i < 6; i++) root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        for (int i = 0; i < 4; i++) root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.Controls.Add(BuildRoleSection(), 0, 0);
         root.Controls.Add(BuildProtocolSection("TCP", _tcpEnabled, _tcpListenHost, _tcpListenPort, _tcpTargetHost, _tcpTargetPort, _tcpConnectTimeout, "连接超时 (ms)"), 0, 1);
         root.Controls.Add(BuildProtocolSection("UDP", _udpEnabled, _udpListenHost, _udpListenPort, _udpTargetHost, _udpTargetPort, _udpIdleTimeout, "空闲回收 (秒)"), 0, 2);
-        _steamEnabled.Margin = new Padding(0, 0, 0, 2);
-        root.Controls.Add(_steamEnabled, 0, 3);
-        _steamPrompt.Margin = new Padding(20, 0, 0, 8);
-        root.Controls.Add(_steamPrompt, 0, 4);
-        root.Controls.Add(BuildButtons(), 0, 5);
+        root.Controls.Add(BuildButtons(), 0, 3);
         Controls.Add(root);
 
-        AcceptButton = (Button)root.GetControlFromPosition(0, 5)!.Controls[1];
-        CancelButton = (Button)root.GetControlFromPosition(0, 5)!.Controls[0];
+        AcceptButton = (Button)root.GetControlFromPosition(0, 3)!.Controls[1];
+        CancelButton = (Button)root.GetControlFromPosition(0, 3)!.Controls[0];
 
         _roleCombo.SelectedIndex = _settings.Role == "join" ? 1 : 0;
         _roleCombo.SelectedIndexChanged += (_, _) =>
@@ -112,14 +106,6 @@ internal sealed class ConfigEditorForm : Form
         _udpTargetHost.Text = _settings.Udp.TargetHost;
         _udpTargetPort.Value = Math.Clamp(_settings.Udp.TargetPort, 0, 65535);
         _udpIdleTimeout.Value = Math.Clamp(_settings.Udp.IdleTimeoutSec, 1, 86400);
-        _steamEnabled.Checked = _settings.SteamEnabled;
-        _steamPrompt.Checked = _settings.SteamPromptOnJoin;
-        _steamPrompt.Enabled = _steamEnabled.Checked;
-        _steamEnabled.CheckedChanged += (_, _) =>
-        {
-            if (_steamEnabled.Checked && !_steamPrompt.Checked) _steamPrompt.Checked = true;
-            _steamPrompt.Enabled = _steamEnabled.Checked;
-        };
         UpdateRoleHint();
     }
 
@@ -263,8 +249,8 @@ internal sealed class ConfigEditorForm : Form
             DetectMinPort = _settings.DetectMinPort,
             DetectMaxPort = _settings.DetectMaxPort,
             ExcludePorts = _settings.ExcludePorts,
-            SteamEnabled = _steamEnabled.Checked,
-            SteamPromptOnJoin = _steamEnabled.Checked && _steamPrompt.Checked,
+            SteamEnabled = true,
+            SteamPromptOnJoin = true,
             Tcp = new EndpointSettings
             {
                 Enabled = _tcpEnabled.Checked,

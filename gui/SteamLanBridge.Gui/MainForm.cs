@@ -17,6 +17,8 @@ public sealed class MainForm : Form
     private readonly ToastForm _toast = new();
     private readonly System.Windows.Forms.Timer _activityTimer;
     private readonly Dictionary<string, bool> _activeStates = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DateTime> _launchTimesUtc = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _loadNotified = new(StringComparer.Ordinal);
     private GuiState _state = new();
     private bool _scanning;
 
@@ -62,7 +64,6 @@ public sealed class MainForm : Form
 
         _details = new DetailsView { Dock = DockStyle.Fill };
         _details.PrimaryActionRequested += (_, _) => OnPrimaryAction();
-        _details.EditConfigRequested += (_, _) => OpenConfigForSelected();
         _details.OpenFolderRequested += (_, _) => OpenFolderForSelected();
         _details.UninstallRequested += (_, _) => UninstallSelected();
 
@@ -414,7 +415,8 @@ public sealed class MainForm : Form
         foreach (GameEntry game in _state.Games)
         {
             if (!game.IsInstalled || !Directory.Exists(game.InstallDir)) continue;
-            BridgeActivitySnapshot activity = BridgeStatusReader.Read(Path.Combine(game.InstallDir!, "slb_status.txt"));
+            string statusPath = Path.Combine(game.InstallDir!, "slb_status.txt");
+            BridgeActivitySnapshot activity = BridgeStatusReader.Read(statusPath);
             bool processRunning = false;
             if (activity.Pid > 0)
             {
@@ -431,6 +433,13 @@ public sealed class MainForm : Form
                 {
                     processRunning = false;
                 }
+            }
+            if (processRunning && !string.IsNullOrWhiteSpace(activity.Version) && !_loadNotified.Contains(game.Id) &&
+                _launchTimesUtc.TryGetValue(game.Id, out DateTime launchedAtUtc) &&
+                File.GetLastWriteTimeUtc(statusPath) >= launchedAtUtc.AddSeconds(-2))
+            {
+                _loadNotified.Add(game.Id);
+                _toast.ShowMessage(this, "模组加载成功", $"{game.Name}：SteamLanBridge {activity.Version} 已启动。");
             }
             bool wasActive = _activeStates.TryGetValue(game.Id, out bool previous) && previous;
             bool active = activity.IsActive && processRunning;
@@ -459,7 +468,7 @@ public sealed class MainForm : Form
             ModInstaller.Install(game, AppPaths.PayloadRoot, AppPaths.InstallsRoot);
             SaveState();
             RefreshList(game);
-            _statusLabel.Text = $"已安装 {game.Name} 的模组。启动前可在“编辑配置”中按游戏端口修改配置。";
+            _statusLabel.Text = $"已安装 {game.Name} 的模组。点击“启动游戏”时设置转发参数。";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
@@ -473,30 +482,17 @@ public sealed class MainForm : Form
         if (game is null) return;
         try
         {
+            using ConfigEditorForm editor = new(game.ConfigPath, game.Name, game.InstallDir);
+            if (editor.ShowDialog(this) != DialogResult.OK) return;
             ModInstaller.Launch(game);
-            _statusLabel.Text = $"已通过模组启动 {game.Name}。日志和状态文件位于安装目录。";
+            _launchTimesUtc[game.Id] = DateTime.UtcNow;
+            _loadNotified.Remove(game.Id);
+            _activeStates.Remove(game.Id);
+            _statusLabel.Text = $"已通过模组启动 {game.Name}，等待模组加载。";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
             ShowError("无法启动游戏", ex.Message);
-        }
-    }
-
-    private void OpenConfigForSelected()
-    {
-        GameEntry? game = SelectedGame;
-        if (game is null || !game.IsInstalled) return;
-        try
-        {
-            using ConfigEditorForm editor = new(game.ConfigPath, game.Name);
-            if (editor.ShowDialog(this) == DialogResult.OK)
-            {
-                _statusLabel.Text = $"已保存 {game.Name} 的配置；重启游戏后生效。";
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or FormatException)
-        {
-            ShowError("无法编辑配置", ex.Message);
         }
     }
 
@@ -531,6 +527,8 @@ public sealed class MainForm : Form
         {
             ModInstaller.Uninstall(game, AppPaths.InstallsRoot);
             _activeStates.Remove(game.Id);
+            _launchTimesUtc.Remove(game.Id);
+            _loadNotified.Remove(game.Id);
             SaveState();
             RefreshList(game);
             _statusLabel.Text = $"已卸载 {game.Name} 的模组。游戏文件未改动。";
