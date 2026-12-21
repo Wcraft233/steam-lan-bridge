@@ -1406,6 +1406,11 @@ struct SteamSnsAdapter::Impl {
         if (impl.vtable_patched) return;
         void** vtable = *reinterpret_cast<void***>(interface_pointer);
         for (int i = 0; i < kSlotCount; ++i) impl.original_vtable[i] = vtable[i];
+        DWORD old_protect = 0;
+        if (!VirtualProtect(vtable, kSlotCount * sizeof(void*), PAGE_READWRITE, &old_protect)) {
+            SLB_LOG_WARN("could not make Steam SNS vtable writable: %lu", GetLastError());
+            return;
+        }
         vtable[kSlotCreateListenSocketP2P] = reinterpret_cast<void*>(&Impl::HookCreateListenSocketP2P);
         vtable[kSlotConnectP2P] = reinterpret_cast<void*>(&Impl::HookConnectP2P);
         vtable[kSlotAcceptConnection] = reinterpret_cast<void*>(&Impl::HookAcceptConnection);
@@ -1428,6 +1433,8 @@ struct SteamSnsAdapter::Impl {
         vtable[kSlotSetConnectionPollGroup] = reinterpret_cast<void*>(&Impl::HookSetConnectionPollGroup);
         vtable[kSlotReceiveMessagesOnPollGroup] = reinterpret_cast<void*>(&Impl::HookReceiveMessagesOnPollGroup);
         vtable[kSlotRunCallbacks] = reinterpret_cast<void*>(&Impl::HookRunCallbacks);
+        DWORD ignored_protect = 0;
+        VirtualProtect(vtable, kSlotCount * sizeof(void*), old_protect, &ignored_protect);
         impl.vtable_patched = true;
         SLB_LOG_INFO("Steam SNS vtable patched (x64, interface at %p)", interface_pointer);
     }
@@ -1454,6 +1461,11 @@ struct SteamSnsAdapter::Impl {
         if (impl.legacy_vtable_patched) return;
         void** vtable = *reinterpret_cast<void***>(interface_pointer);
         for (int i = 0; i < kLegacySlotCount; ++i) impl.legacy_original_vtable[i] = vtable[i];
+        DWORD old_protect = 0;
+        if (!VirtualProtect(vtable, kLegacySlotCount * sizeof(void*), PAGE_READWRITE, &old_protect)) {
+            SLB_LOG_WARN("could not make Steam legacy networking vtable writable: %lu", GetLastError());
+            return;
+        }
         vtable[0] = reinterpret_cast<void*>(&Impl::HookLegacySendP2PPacket);
         vtable[1] = reinterpret_cast<void*>(&Impl::HookLegacyIsP2PPacketAvailable);
         vtable[2] = reinterpret_cast<void*>(&Impl::HookLegacyReadP2PPacket);
@@ -1462,6 +1474,8 @@ struct SteamSnsAdapter::Impl {
         vtable[5] = reinterpret_cast<void*>(&Impl::HookLegacyCloseP2PChannelWithUser);
         vtable[6] = reinterpret_cast<void*>(&Impl::HookLegacyGetP2PSessionState);
         vtable[7] = reinterpret_cast<void*>(&Impl::HookLegacyAllowP2PPacketRelay);
+        DWORD ignored_protect = 0;
+        VirtualProtect(vtable, kLegacySlotCount * sizeof(void*), old_protect, &ignored_protect);
         impl.legacy_vtable_patched = true;
         SLB_LOG_INFO("Steam legacy networking vtable patched (x64, interface at %p)", interface_pointer);
     }

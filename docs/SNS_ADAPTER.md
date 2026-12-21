@@ -66,6 +66,8 @@ PlateUp 等旧式 Steamworks 游戏使用 `ISteamNetworking::SendP2PPacket` / `R
 
 适配器会等 `SteamAPI_GetHSteamUser` / `SteamAPI_GetHSteamPipe` 变为非零后再调用 `SteamAPI_SteamNetworking_v006` 等接口 accessor；Steam 接口 accessor 会缓存第一次取得的指针，初始化前提前调用可能把缓存写成空指针，导致游戏点击联机时在 `steam_api64.dll` 内崩溃。
 
+替换 SNS / 旧版 `ISteamNetworking` 的 vtable 前，会先用 `VirtualProtect` 把对应页面改为可写，写完后恢复原保护；vtable 位于只读数据段，直接写入会导致启动崩溃。
+
 - `SendP2PPacket`：首次向某个 SteamID 发包时创建虚拟会话，在后台弹窗输入主机的直连 IP / 域名和端口，先缓存数据；
 - `IsP2PPacketAvailable` / `ReadP2PPacket`：从对应通道的虚拟会话队列读取，返回对方 SteamID；
 - `AcceptP2PSessionWithUser`：主机接受连接并回 `ACCEPT`；
