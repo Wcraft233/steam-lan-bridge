@@ -183,8 +183,11 @@ SLB_VERSION_FORWARD(GetFileVersionInfoA, BOOL,
                     (LPCSTR filename, DWORD handle, DWORD length, LPVOID data), (filename, handle, length, data))
 SLB_VERSION_FORWARD(GetFileVersionInfoW, BOOL,
                     (LPCWSTR filename, DWORD handle, DWORD length, LPVOID data), (filename, handle, length, data))
-SLB_VERSION_FORWARD(GetFileVersionInfoByHandle, BOOL,
-                    (DWORD flags, HANDLE file, DWORD length, LPVOID data), (flags, file, length, data))
+extern "C" BOOL WINAPI ProxyGetFileVersionInfoByHandle(DWORD flags, HANDLE file, DWORD length, LPVOID data) {
+    using Function = BOOL(WINAPI*)(DWORD, HANDLE, DWORD, LPVOID);
+    Function function = Resolve<Function>("GetFileVersionInfoByHandle");
+    return function != nullptr ? function(flags, file, length, data) : FALSE;
+}
 SLB_VERSION_FORWARD(GetFileVersionInfoExA, BOOL,
                     (DWORD flags, LPCSTR filename, DWORD handle, DWORD length, LPVOID data),
                     (flags, filename, handle, length, data))
