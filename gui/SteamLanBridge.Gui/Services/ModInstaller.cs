@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 
 namespace SteamLanBridge.Gui;
 
@@ -6,6 +7,9 @@ public static class ModInstaller
 {
     public const string DllFileName = "SteamLanBridge.dll";
     public const string LauncherFileName = "slb_launch.exe";
+    public const string ProxyFileName = "version.dll";
+    public const string AutoInjectPointerFileName = "slb_auto.txt";
+    private const string AutoInjectMarker = "SLB_AUTO_V1";
 
     public static string InstallDirectoryFor(string installsRoot, string gameId)
     {
@@ -27,6 +31,16 @@ public static class ModInstaller
         if (string.IsNullOrWhiteSpace(safe)) safe = "game";
         return safe + ".ini";
     }
+
+    public static string AutoInjectProxyPath(GameEntry game) =>
+        string.IsNullOrWhiteSpace(game.ExecutablePath)
+            ? string.Empty
+            : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(game.ExecutablePath))!, ProxyFileName);
+
+    public static string AutoInjectPointerPath(GameEntry game) =>
+        string.IsNullOrWhiteSpace(game.ExecutablePath)
+            ? string.Empty
+            : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(game.ExecutablePath))!, AutoInjectPointerFileName);
 
     public static void PrepareRuntimeConfig(GameEntry game)
     {
@@ -58,14 +72,23 @@ public static class ModInstaller
         string sourceDirectory = Path.Combine(payloadRoot, arch);
         string dllSource = Path.Combine(sourceDirectory, DllFileName);
         string launcherSource = Path.Combine(sourceDirectory, LauncherFileName);
-        if (!File.Exists(dllSource) || !File.Exists(launcherSource))
+        string proxySource = Path.Combine(sourceDirectory, ProxyFileName);
+        if (!File.Exists(dllSource) || !File.Exists(launcherSource) || !File.Exists(proxySource))
         {
             throw new FileNotFoundException($"安装包缺少 {arch} 模组文件。请使用完整的 SteamLanBridge GUI 发布包运行。");
+        }
+
+        string proxyPath = AutoInjectProxyPath(game);
+        string pointerPath = AutoInjectPointerPath(game);
+        if (File.Exists(proxyPath) && !IsOurAutoInjectPointer(pointerPath))
+        {
+            throw new InvalidOperationException("游戏目录已有 version.dll，无法安装自动注入。请先移除冲突的 version.dll，或使用 GUI 的“启动游戏”启动。");
         }
 
         string installsFull = Path.GetFullPath(installsRoot);
         string installDirectory = InstallDirectoryFor(installsRoot, game.Id);
         string staging = installDirectory + ".installing";
+        bool moved = false;
         try
         {
             Directory.CreateDirectory(installsFull);
@@ -76,22 +99,59 @@ public static class ModInstaller
 
             if (Directory.Exists(installDirectory)) Directory.Delete(installDirectory, true);
             Directory.Move(staging, installDirectory);
+            moved = true;
+
+            game.InstallDir = installDirectory;
+            game.InstalledAtUtc = DateTimeOffset.UtcNow;
+            game.InstallArch = arch;
+            PrepareRuntimeConfig(game);
+
+            bool hadProxy = File.Exists(proxyPath);
+            File.Copy(proxySource, proxyPath, true);
+            try
+            {
+                string pointer = AutoInjectMarker + "\n" +
+                                 "DLL=" + Path.Combine(installDirectory, DllFileName) + "\n" +
+                                 "CONFIG=" + game.ConfigPath + "\n";
+                File.WriteAllText(pointerPath, pointer, new UTF8Encoding(false));
+            }
+            catch
+            {
+                if (!hadProxy)
+                {
+                    try
+                    {
+                        File.Delete(proxyPath);
+                    }
+                    catch (Exception cleanupError) when (cleanupError is IOException or UnauthorizedAccessException)
+                    {
+                    }
+                }
+                throw;
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             try
             {
                 if (Directory.Exists(staging)) Directory.Delete(staging, true);
+                if (moved && Directory.Exists(installDirectory)) Directory.Delete(installDirectory, true);
             }
             catch (Exception cleanupError) when (cleanupError is IOException or UnauthorizedAccessException)
             {
             }
-            throw new IOException("无法写入安装目录。请检查空间和权限后重试。", ex);
+            try
+            {
+                RemoveAutoInject(game);
+            }
+            catch (Exception cleanupError) when (cleanupError is IOException or UnauthorizedAccessException)
+            {
+            }
+            game.InstallDir = null;
+            game.InstalledAtUtc = null;
+            game.InstallArch = null;
+            throw new IOException("无法写入安装目录或游戏目录。请检查写入权限，并先退出游戏后重试。", ex);
         }
-
-        game.InstallDir = installDirectory;
-        game.InstalledAtUtc = DateTimeOffset.UtcNow;
-        game.InstallArch = arch;
     }
 
     public static void Uninstall(GameEntry game, string installsRoot)
@@ -107,6 +167,7 @@ public static class ModInstaller
 
         try
         {
+            RemoveAutoInject(game);
             if (Directory.Exists(directory)) Directory.Delete(directory, true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -122,11 +183,26 @@ public static class ModInstaller
     public static void Launch(GameEntry game)
     {
         if (!game.IsInstalled) throw new InvalidOperationException("请先安装模组。");
-        if (!File.Exists(game.LauncherPath) || !File.Exists(game.ConfigPath))
+        if (!File.Exists(game.ConfigPath))
         {
-            throw new FileNotFoundException("安装目录缺少模组文件或配置，请卸载后重新安装。");
+            throw new FileNotFoundException("安装目录缺少模组配置，请卸载后重新安装。");
         }
         if (!File.Exists(game.ExecutablePath)) throw new FileNotFoundException("找不到游戏可执行文件。");
+
+        if (IsAutoInjectReady(game))
+        {
+            ProcessStartInfo directStart = new(game.ExecutablePath)
+            {
+                WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(game.ExecutablePath))!,
+                UseShellExecute = false,
+            };
+            if (Process.Start(directStart) is null) throw new InvalidOperationException("无法启动游戏。");
+            return;
+        }
+        if (!File.Exists(game.LauncherPath))
+        {
+            throw new FileNotFoundException("安装目录缺少启动器，请卸载后重新安装。");
+        }
 
         ProcessStartInfo startInfo = new(game.LauncherPath)
         {
@@ -138,6 +214,35 @@ public static class ModInstaller
         startInfo.ArgumentList.Add("--config");
         startInfo.ArgumentList.Add(game.ConfigPath);
         if (Process.Start(startInfo) is null) throw new InvalidOperationException("无法启动游戏。");
+    }
+
+    public static bool IsAutoInjectReady(GameEntry game) =>
+        !string.IsNullOrWhiteSpace(game.ExecutablePath) &&
+        IsOurAutoInjectPointer(AutoInjectPointerPath(game)) &&
+        File.Exists(AutoInjectProxyPath(game));
+
+    private static bool IsOurAutoInjectPointer(string path)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return false;
+            using StreamReader reader = new(path, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            return string.Equals(reader.ReadLine()?.Trim(), AutoInjectMarker, StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static void RemoveAutoInject(GameEntry game)
+    {
+        if (string.IsNullOrWhiteSpace(game.ExecutablePath)) return;
+        string pointerPath = AutoInjectPointerPath(game);
+        if (!IsOurAutoInjectPointer(pointerPath)) return;
+        string proxyPath = AutoInjectProxyPath(game);
+        if (File.Exists(proxyPath)) File.Delete(proxyPath);
+        File.Delete(pointerPath);
     }
 
     public static void OpenInstallFolder(GameEntry game)

@@ -485,7 +485,7 @@ public sealed class MainForm : Form
             ModInstaller.Install(game, AppPaths.PayloadRoot, AppPaths.InstallsRoot);
             SaveState();
             RefreshList(game);
-            _statusLabel.Text = $"已安装 {game.Name} 的模组。点击“启动游戏”时设置转发参数。";
+            _statusLabel.Text = $"已安装 {game.Name} 的模组，已启用自动注入；可直接从 Steam 或桌面启动。";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {

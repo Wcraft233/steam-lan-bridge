@@ -28,6 +28,16 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
 
+      - name: Verify version proxy
+        shell: pwsh
+        run: |
+          $proxy = "build/bin/Release/version.dll"
+          if (-not (Test-Path -LiteralPath $proxy)) { throw "version.dll proxy was not built" }
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($proxy))
+          foreach ($name in @("GetFileVersionInfoA", "GetFileVersionInfoW", "VerQueryValueA", "VerQueryValueW", "GetFileVersionInfoSizeA", "GetFileVersionInfoSizeW")) {
+            if (-not $text.Contains($name)) { throw "version proxy missing export: $name" }
+          }
+
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
 
@@ -44,6 +54,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "build/bin/Release/SteamLanBridge.dll" "$stage/"
           Copy-Item "build/bin/Release/slb_launch.exe" "$stage/"
+          Copy-Item "build/bin/Release/version.dll" "$stage/"
           Copy-Item "README.md", "LICENSE" "$stage/"
           New-Item -ItemType Directory -Force -Path "$stage/examples" | Out-Null
           Copy-Item "examples/*" "$stage/examples/" -Recurse -Force
@@ -95,6 +106,7 @@ jobs:
             $destination = if ($arch -eq "x64") { "x64" } else { "x86" }
             Copy-Item (Join-Path $source "SteamLanBridge.dll") "dist/gui-release/payload/$destination/SteamLanBridge.dll"
             Copy-Item (Join-Path $source "slb_launch.exe") "dist/gui-release/payload/$destination/slb_launch.exe"
+            Copy-Item (Join-Path $source "version.dll") "dist/gui-release/payload/$destination/version.dll"
           }
           Copy-Item "README.md", "LICENSE" "dist/gui-release/"
           Copy-Item "docs" "dist/gui-release/docs" -Recurse -ErrorAction SilentlyContinue

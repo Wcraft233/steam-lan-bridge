@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(SteamLanBridge VERSION 0.15.0 LANGUAGES C CXX)
+project(SteamLanBridge VERSION 0.16.0 LANGUAGES C CXX)
 
 if(NOT WIN32)
     message(FATAL_ERROR "SteamLanBridge targets Windows only.")
@@ -51,6 +51,15 @@ target_compile_definitions(slb_core PRIVATE SLB_VERSION="${PROJECT_VERSION}")
 target_include_directories(slb_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_include_directories(slb_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/minhook/include")
 target_link_libraries(slb_core PUBLIC ws2_32 iphlpapi)
+
+add_library(SlbVersionProxy SHARED proxy/version_proxy.cpp)
+slb_target_defaults(SlbVersionProxy)
+if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    target_sources(SlbVersionProxy PRIVATE proxy/version_proxy_x64.def)
+else()
+    target_sources(SlbVersionProxy PRIVATE proxy/version_proxy_x86.def)
+endif()
+set_target_properties(SlbVersionProxy PROPERTIES OUTPUT_NAME "version" PREFIX "")
 
 add_library(SteamLanBridge SHARED src/dllmain.cpp)
 slb_target_defaults(SteamLanBridge)

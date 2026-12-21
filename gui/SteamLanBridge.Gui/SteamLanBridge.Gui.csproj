@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>SteamLanBridge.Gui</AssemblyName>
     <RootNamespace>SteamLanBridge.Gui</RootNamespace>
-    <Version>0.15.0</Version>
+    <Version>0.16.0</Version>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationVisualStyles>true</ApplicationVisualStyles>
     <ApplicationUseCompatibleTextRendering>false</ApplicationUseCompatibleTextRendering>

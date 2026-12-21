@@ -194,6 +194,7 @@ internal static class Program
                 Directory.CreateDirectory(directory);
                 File.WriteAllText(Path.Combine(directory, ModInstaller.DllFileName), arch + " dll");
                 File.WriteAllText(Path.Combine(directory, ModInstaller.LauncherFileName), arch + " launcher");
+                File.WriteAllText(Path.Combine(directory, ModInstaller.ProxyFileName), arch + " proxy");
             }
             string installsRoot = Path.Combine(root, "installs");
             string exePath = Path.Combine(root, "Test Game.exe");
@@ -211,12 +212,18 @@ internal static class Program
             ModInstaller.Install(game, payloadRoot, installsRoot);
             Check(game.IsInstalled, "install did not update game state");
             Check(game.InstallArch == "x64", "install arch should be x64");
-            Check(!File.Exists(game.ConfigPath), "install should not write a local config");
+            Check(File.Exists(game.ConfigPath), "install did not generate the runtime config for auto injection");
             Check(!game.ConfigPath.StartsWith(Path.GetFullPath(installsRoot), StringComparison.OrdinalIgnoreCase) ||
                   game.ConfigPath.StartsWith(Path.Combine(Path.GetFullPath(installsRoot), "runtime"), StringComparison.OrdinalIgnoreCase),
                 "runtime config should live outside the install payload");
             Check(File.Exists(game.LauncherPath), "launcher was not installed");
             string installDir = game.InstallDir!;
+            Check(ModInstaller.IsAutoInjectReady(game), "auto injection was not installed");
+            string pointer = File.ReadAllText(ModInstaller.AutoInjectPointerPath(game));
+            Check(pointer.Contains("SLB_AUTO_V1", StringComparison.Ordinal) &&
+                  pointer.Contains(Path.Combine(installDir, ModInstaller.DllFileName), StringComparison.Ordinal) &&
+                  pointer.Contains(game.ConfigPath, StringComparison.Ordinal),
+                "auto injection pointer does not reference the installed module and config");
 
             ModInstaller.PrepareRuntimeConfig(game);
             Check(File.Exists(game.ConfigPath), "runtime config was not generated");
@@ -229,6 +236,8 @@ internal static class Program
             ModInstaller.Uninstall(game, installsRoot);
             Check(!game.IsInstalled, "uninstall did not clear state");
             Check(!Directory.Exists(installDir), "uninstall left install directory behind");
+            Check(!ModInstaller.IsAutoInjectReady(game), "uninstall left auto injection files behind");
+            Check(!File.Exists(Path.Combine(root, ModInstaller.ProxyFileName)), "uninstall left version.dll behind");
 
             game.InstallDir = root;
             bool refused = false;
@@ -348,10 +357,10 @@ internal static class Program
         try
         {
             string path = Path.Combine(root, "slb_status.txt");
-            File.WriteAllText(path, "SteamLanBridge 0.15.0\npid=1234\ntcp.active_connections=2\nudp.active_sessions=1\nsteam.adapter.connections=3\ntcp.bytes_forwarded=10\n");
+            File.WriteAllText(path, "SteamLanBridge 0.16.0\npid=1234\ntcp.active_connections=2\nudp.active_sessions=1\nsteam.adapter.connections=3\ntcp.bytes_forwarded=10\n");
             BridgeActivitySnapshot active = BridgeStatusReader.Read(path);
             Check(active.TcpConnections == 2 && active.UdpSessions == 1 && active.SteamAdapterConnections == 3 && active.Pid == 1234, "status fields were not parsed");
-            Check(active.Version == "0.15.0", "status version was not parsed");
+            Check(active.Version == "0.16.0", "status version was not parsed");
             Check(active.IsActive && active.Describe().Contains("TCP 2 个连接", StringComparison.Ordinal), "active status summary incorrect");
             Check(active.Describe().Contains("Steam 接管 3 个连接", StringComparison.Ordinal), "adapter connection summary incorrect");
             File.WriteAllText(path, "pid=1234\ntcp.active_connections=0\nudp.active_sessions=0\nsteam.adapter.connections=1\n");

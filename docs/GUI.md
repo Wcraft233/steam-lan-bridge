@@ -15,7 +15,7 @@ GUI 从发布包 `SteamLanBridge-Gui-win-x64.zip` 运行，自包含 .NET 运行
 
 ## 联机时设置与临时配置
 
-已安装的游戏点击“启动游戏”会直接启动游戏，不再先弹出设置窗口，也不再提供“编辑配置”按钮或用户本地配置文件。
+安装模组后会在游戏 exe 所在目录放置自动注入代理，直接从 Steam / 桌面启动即可加载；不再先弹出设置窗口，也不再提供“编辑配置”按钮或用户本地配置文件。
 
 程序会在启动前准备该游戏的内部临时配置：第一次使用默认值，之后读取上次保存的值。转发参数改为在抓取到联机行为时设置：
 
@@ -32,6 +32,8 @@ Steam / EOS P2P 接管与加入弹窗始终启用，没有关闭开关。P2P 接
 > `<游戏名>` 正在通过直连桥传输（TCP 1 个连接）。
 
 提示约 4.2 秒后自动消失，点击提示或右上角“×”可立即关闭。它不会抢占焦点。由于是独立顶层窗口，在窗口化或无边框全屏下可见；独占全屏可能遮住它。Host 通过 FRP 收到入站连接、Join 调用的适配器连入本机桥，或弹窗模式下 Join 的 Steam 接管连接建立时，都会触发该提示。
+
+主机 / 加入设置弹窗是置顶窗口并会调用 `SetForegroundWindow` 尝试切到前台。窗口化或无边框全屏下可正常显示；真正的独占全屏下是否能覆盖取决于游戏，通常会把游戏切出全屏后显示。模组加载提示不抢焦点，独占全屏下可能被遮住；排查加载问题时请使用窗口全屏或先按任意键/点击关闭提示。
 
 ## 扫描 Steam
 
@@ -78,16 +80,18 @@ Steam / EOS P2P 接管与加入弹窗始终启用，没有关闭开关。P2P 接
     │   └── steam_<AppID>.ini
     ├── steam_<AppID>\
     │   ├── SteamLanBridge.dll
-    │   └── slb_launch.exe
+    │   ├── slb_launch.exe
+    │   └── version.dll
     └── manual_<hash>\
         └── ...
 ```
 
 - `state.json` 保存游戏库和安装状态。
-- 安装时按游戏版本复制 `payload/x64` 或 `payload/x86`（Win32）中的 DLL 和启动器，不再写入 `slb_config.ini`。
-- 点击“启动游戏”会先准备 `installs\runtime\<游戏ID>.ini`（首次用默认值，之后读取上次设置），然后直接把游戏路径和这个临时配置传给 `slb_launch.exe`。之后抓取到建房/加入请求时弹窗修改参数并写回该文件。日志 `slb.log` 与状态 `slb_status.txt` 仍写在安装目录。
+- 安装时按游戏版本复制 `payload/x64` 或 `payload/x86`（Win32）中的 DLL、启动器和 `version.dll` 自动注入代理，不再写入 `slb_config.ini`。
+- 安装或点击“启动游戏”时会准备 `installs\runtime\<游戏ID>.ini`（首次用默认值，之后读取上次设置）。自动注入会把同名 `version.dll` 和 `slb_auto.txt` 放到游戏 exe 所在目录；游戏加载 `version.dll` 时由代理设置 `SLB_CONFIG` 并加载安装目录里的 `SteamLanBridge.dll`。
+- 安装已完成时可直接从 Steam / 桌面启动；GUI 的“启动游戏”也会直接启动 exe。只有自动注入不可用时才回退到 `slb_launch.exe` 注入。之后抓取到建房/加入请求时弹窗修改参数并写回临时配置。日志 `slb.log` 与状态 `slb_status.txt` 仍写在安装目录。
 - “打开安装目录”用于查看日志和状态文件。
-- “卸载模组”只会删除 `%LOCALAPPDATA%\SteamLanBridge\installs\` 下由本程序管理的安装目录，并清除安装记录；临时配置保留，重新安装同一游戏后会读取上次设置。游戏本体目录和存档不受影响。若游戏正在使用 DLL，请先退出游戏再卸载。
+- “卸载模组”会删除 `%LOCALAPPDATA%\SteamLanBridge\installs\` 下由本程序管理的安装目录，以及游戏 exe 目录里由本程序写入的 `version.dll` 和 `slb_auto.txt`，并清除安装记录；临时配置保留，重新安装同一游戏后会读取上次设置。游戏本体和存档不受影响。若游戏正在使用 DLL，请先退出游戏再卸载。
 - 设置环境变量 `SLB_DATA_DIR` 可以把 `state.json` 和 `installs` 放到其他目录；默认值为 `%LOCALAPPDATA%\SteamLanBridge`。
 
 ## 已知范围
