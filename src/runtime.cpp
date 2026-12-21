@@ -3,6 +3,7 @@
 #include "log.h"
 #include "net.h"
 #include "notify.h"
+#include "overlay_ui.h"
 #include "steam_sns_adapter.h"
 #include "tcp_bridge.h"
 #include "udp_bridge.h"
@@ -116,6 +117,16 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
     local_ipv4_ = DetectLocalIPv4();
     SLB_LOG_INFO("local IPv4 for direct display: %s", local_ipv4_.c_str());
 
+    bool overlay_enabled = false;
+    if (config_.ui_mode == "overlay") {
+        overlay_enabled = overlay::Initialize();
+        if (overlay_enabled) {
+            SLB_LOG_INFO("in-game overlay UI enabled");
+        } else {
+            SLB_LOG_INFO("in-game overlay UI unavailable; using external dialogs");
+        }
+    }
+
     const bool join_steam_prompt = config_.steam_enabled && config_.role == Role::Join && config_.steam_prompt_on_join;
     if (!config_.tcp.enabled && !config_.udp.enabled && !config_.detection.enabled && !join_steam_prompt) {
         error = "nothing to do: TCP, UDP and detection are all disabled";
@@ -149,6 +160,7 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
         sns_options.remember_join_target = [this](const std::string& host, uint16_t port) {
             RememberJoinTarget(host, port);
         };
+        sns_options.use_overlay_ui = overlay_enabled;
         if (sns_options.host) {
             sns_options.fallback_host = config_.tcp.target_host;
             sns_options.fallback_port = config_.tcp.target_port;
@@ -236,7 +248,11 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
     }
 
     SLB_LOG_INFO("started; status file: %s", config_.status_file.c_str());
-    ShowModuleLoadedToast(SLB_VERSION);
+    if (overlay_enabled) {
+        overlay::ShowLoadedToast(SLB_VERSION);
+    } else {
+        ShowModuleLoadedToast(SLB_VERSION);
+    }
     return true;
 }
 

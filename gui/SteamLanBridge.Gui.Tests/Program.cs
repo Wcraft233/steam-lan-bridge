@@ -232,6 +232,7 @@ internal static class Program
             Check(prepared.Tcp.Enabled && !prepared.Udp.Enabled, "P2P runtime config should use TCP only");
             Check(prepared.Tcp.TargetHost == "127.0.0.1" && prepared.Tcp.ListenPort == 30001, "runtime config defaults incorrect");
             Check(prepared.StatusFile == Path.Combine(installDir, "slb_status.txt"), "status path should stay in install directory");
+            Check(prepared.UiMode == "popup", "non-Unity/non-Unreal runtime config should use external popups");
 
             ModInstaller.Uninstall(game, installsRoot);
             Check(!game.IsInstalled, "uninstall did not clear state");
@@ -298,11 +299,13 @@ internal static class Program
             Check(initial.SteamEnabled && initial.SteamPromptOnJoin, "Steam takeover and join prompt should default on");
             initial.LastJoinHost = "last.example.com";
             initial.LastJoinPort = 30001;
+            initial.UiMode = "overlay";
             BridgeConfigFile.Save(path, initial);
             BridgeSettings loaded = BridgeConfigFile.Load(path);
             Check(loaded.Role == "host" && loaded.Tcp.Enabled && loaded.Udp.Enabled, "default config did not round-trip");
             Check(loaded.Tcp.ListenPort == 30001 && loaded.Tcp.TargetPort == 27015, "host ports changed in round-trip");
             Check(loaded.LastJoinHost == "last.example.com" && loaded.LastJoinPort == 30001, "last join target did not round-trip");
+            Check(loaded.UiMode == "overlay", "ui mode did not round-trip");
 
             loaded.Role = "join";
             loaded.Tcp.ListenHost = "127.0.0.1";
@@ -357,10 +360,10 @@ internal static class Program
         try
         {
             string path = Path.Combine(root, "slb_status.txt");
-            File.WriteAllText(path, "SteamLanBridge 0.16.0\npid=1234\ntcp.active_connections=2\nudp.active_sessions=1\nsteam.adapter.connections=3\ntcp.bytes_forwarded=10\n");
+            File.WriteAllText(path, "SteamLanBridge 0.17.0\npid=1234\ntcp.active_connections=2\nudp.active_sessions=1\nsteam.adapter.connections=3\ntcp.bytes_forwarded=10\n");
             BridgeActivitySnapshot active = BridgeStatusReader.Read(path);
             Check(active.TcpConnections == 2 && active.UdpSessions == 1 && active.SteamAdapterConnections == 3 && active.Pid == 1234, "status fields were not parsed");
-            Check(active.Version == "0.16.0", "status version was not parsed");
+            Check(active.Version == "0.17.0", "status version was not parsed");
             Check(active.IsActive && active.Describe().Contains("TCP 2 个连接", StringComparison.Ordinal), "active status summary incorrect");
             Check(active.Describe().Contains("Steam 接管 3 个连接", StringComparison.Ordinal), "adapter connection summary incorrect");
             File.WriteAllText(path, "pid=1234\ntcp.active_connections=0\nudp.active_sessions=0\nsteam.adapter.connections=1\n");

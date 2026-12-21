@@ -329,6 +329,11 @@ bool LoadConfigFile(const std::wstring& path, BridgeConfig& out, std::string& er
         error = "steam.last_join_port must be an integer in 1..65535";
         return false;
     }
+    out.ui_mode = Lower(get("ui.mode", "popup"));
+    if (out.ui_mode != "overlay" && out.ui_mode != "popup") {
+        error = "ui.mode must be overlay or popup";
+        return false;
+    }
     if (out.steam_enabled && !out.tcp.enabled) {
         const bool join_with_address_prompt = out.role == Role::Join && out.steam_prompt_on_join;
         if (!join_with_address_prompt) {
@@ -375,6 +380,8 @@ bool SaveConfigFile(const std::string& path, const BridgeConfig& config, std::st
     output << "prompt_on_join=" << bool_text(config.steam_prompt_on_join) << "\n";
     output << "last_join_host=" << config.steam_last_join_host << "\n";
     output << "last_join_port=" << (config.steam_last_join_port != 0 ? std::to_string(config.steam_last_join_port) : "") << "\n";
+    output << "[ui]\n";
+    output << "mode=" << config.ui_mode << "\n";
     output << "[detect]\n";
     output << "enabled=" << bool_text(config.detection.enabled) << "\n";
     output << "interval_ms=" << config.detection.interval_ms << "\n";

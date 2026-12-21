@@ -31,6 +31,7 @@ public sealed class BridgeSettings
     public bool SteamPromptOnJoin { get; set; } = true;
     public string LastJoinHost { get; set; } = string.Empty;
     public int LastJoinPort { get; set; }
+    public string UiMode { get; set; } = "popup";
 
     public static BridgeSettings CreateDefault() => new()
     {
@@ -65,6 +66,9 @@ public static class BridgeConfigFile
         settings.SteamPromptOnJoin = ParseBool(Get(values, "steam.prompt_on_join", "true"), true);
         settings.LastJoinHost = Get(values, "steam.last_join_host", string.Empty);
         settings.LastJoinPort = ParseInt(Get(values, "steam.last_join_port", "0"), 0, 0, 65535);
+        settings.UiMode = string.Equals(Get(values, "ui.mode", "popup"), "overlay", StringComparison.OrdinalIgnoreCase)
+            ? "overlay"
+            : "popup";
         if (!values.ContainsKey("steam.enabled") && !settings.Tcp.Enabled &&
             !(settings.Role == "join" && settings.SteamPromptOnJoin))
         {
@@ -117,6 +121,8 @@ public static class BridgeConfigFile
         text.AppendLine("prompt_on_join=" + (settings.SteamPromptOnJoin ? "true" : "false"));
         text.AppendLine("last_join_host=" + settings.LastJoinHost);
         text.AppendLine("last_join_port=" + (settings.LastJoinPort > 0 ? settings.LastJoinPort.ToString(CultureInfo.InvariantCulture) : string.Empty));
+        text.AppendLine("[ui]");
+        text.AppendLine("mode=" + (string.Equals(settings.UiMode, "overlay", StringComparison.OrdinalIgnoreCase) ? "overlay" : "popup"));
         text.AppendLine("[detect]");
         text.AppendLine("enabled=" + (settings.DetectEnabled ? "true" : "false"));
         text.AppendLine("interval_ms=" + settings.DetectIntervalMs.ToString(CultureInfo.InvariantCulture));

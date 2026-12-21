@@ -1,0 +1,586 @@
+#include "overlay_ui.h"
+
+#include "config.h"
+#include "log.h"
+
+#include <windows.h>
+#include <d3d11.h>
+#include <dxgi.h>
+#include <MinHook.h>
+#include <imgui.h>
+#include <imgui_impl_dx11.h>
+#include <imgui_impl_win32.h>
+
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <string>
+
+namespace slb::overlay {
+namespace {
+
+std::atomic<bool> g_enabled{false};
+std::atomic<bool> g_overlay_ready{false};
+std::atomic<bool> g_prompt_active{false};
+std::atomic<bool> g_toast_active{false};
+std::atomic<bool> g_toast_close_requested{false};
+
+std::mutex g_state_mutex;
+std::condition_variable g_state_cv;
+PromptRequest g_request;
+PromptResult g_result;
+uint64_t g_request_generation = 0;
+bool g_prompt_pending = false;
+bool g_prompt_done = false;
+bool g_toast_pending = false;
+std::string g_toast_version;
+
+std::mutex g_render_mutex;
+ID3D11Device* g_device = nullptr;
+ID3D11DeviceContext* g_context = nullptr;
+ID3D11RenderTargetView* g_render_target = nullptr;
+IDXGISwapChain* g_swapchain = nullptr;
+HWND g_window = nullptr;
+WNDPROC g_old_window_proc = nullptr;
+bool g_imgui_initialized = false;
+bool g_use_chinese = false;
+bool g_ui_state_initialized = false;
+uint64_t g_ui_generation = 0;
+bool g_ui_host_role = false;
+bool g_ui_focus_first = false;
+char g_ui_join_host[512]{};
+char g_ui_join_port[16]{};
+char g_ui_host_port[16]{};
+std::string g_ui_error;
+bool g_cursor_activated = false;
+std::atomic<bool> g_unsupported_logged{false};
+
+using FnPresent = HRESULT(WINAPI*)(IDXGISwapChain*, UINT, UINT);
+using FnResizeBuffers = HRESULT(WINAPI*)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
+FnPresent g_present_original = nullptr;
+FnResizeBuffers g_resize_buffers_original = nullptr;
+
+const char* T(const char* chinese, const char* english) {
+    return g_use_chinese ? chinese : english;
+}
+
+bool ParsePort(const char* text, uint16_t& port) {
+    if (text == nullptr || *text == '\0') return false;
+    char* end = nullptr;
+    const unsigned long value = std::strtoul(text, &end, 10);
+    if (end == text || end == nullptr) return false;
+    while (*end != '\0') {
+        if (*end != ' ' && *end != '\t' && *end != '\r' && *end != '\n') return false;
+        ++end;
+    }
+    if (value == 0 || value > 65535) return false;
+    port = static_cast<uint16_t>(value);
+    return true;
+}
+
+void CopyText(char* destination, size_t capacity, const std::string& text) {
+    if (destination == nullptr || capacity == 0) return;
+    const size_t length = std::min(text.size(), capacity - 1);
+    std::memcpy(destination, text.data(), length);
+    destination[length] = '\0';
+}
+
+void ReleaseRenderTarget() {
+    if (g_render_target != nullptr) {
+        g_render_target->Release();
+        g_render_target = nullptr;
+    }
+}
+
+bool EnsureRenderTarget(IDXGISwapChain* swapchain) {
+    if (g_device == nullptr || g_context == nullptr || swapchain == nullptr) return false;
+    if (g_render_target != nullptr) return true;
+
+    ID3D11Texture2D* backbuffer = nullptr;
+    if (FAILED(swapchain->GetBuffer(0, IID_PPV_ARGS(&backbuffer))) || backbuffer == nullptr) return false;
+    const HRESULT result = g_device->CreateRenderTargetView(backbuffer, nullptr, &g_render_target);
+    backbuffer->Release();
+    return SUCCEEDED(result) && g_render_target != nullptr;
+}
+
+LRESULT CALLBACK OverlayWindowProc(HWND window, UINT message, WPARAM w_param, LPARAM l_param) {
+    const bool prompt_active = g_prompt_active.load();
+    const bool toast_active = g_toast_active.load();
+    if (prompt_active || toast_active) {
+        if (ImGui::GetCurrentContext() != nullptr) {
+            ImGui_ImplWin32_WndProcHandler(window, message, w_param, l_param);
+        }
+        if (toast_active && (message == WM_KEYDOWN || message == WM_SYSKEYDOWN || message == WM_CHAR ||
+                             message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN ||
+                             message == WM_MBUTTONDOWN || message == WM_XBUTTONDOWN)) {
+            g_toast_close_requested.store(true);
+        }
+        switch (message) {
+            case WM_KEYDOWN:
+            case WM_KEYUP:
+            case WM_CHAR:
+            case WM_SYSKEYDOWN:
+            case WM_SYSKEYUP:
+            case WM_SYSCHAR:
+            case WM_MOUSEMOVE:
+            case WM_LBUTTONDOWN:
+            case WM_LBUTTONUP:
+            case WM_LBUTTONDBLCLK:
+            case WM_RBUTTONDOWN:
+            case WM_RBUTTONUP:
+            case WM_RBUTTONDBLCLK:
+            case WM_MBUTTONDOWN:
+            case WM_MBUTTONUP:
+            case WM_MBUTTONDBLCLK:
+            case WM_XBUTTONDOWN:
+            case WM_XBUTTONUP:
+            case WM_XBUTTONDBLCLK:
+            case WM_MOUSEWHEEL:
+            case WM_MOUSEHWHEEL:
+            case WM_INPUT:
+                return 0;
+            default:
+                break;
+        }
+    }
+    return g_old_window_proc != nullptr
+        ? CallWindowProcW(g_old_window_proc, window, message, w_param, l_param)
+        : DefWindowProcW(window, message, w_param, l_param);
+}
+
+void InitializeUiState(const PromptRequest& request) {
+    g_ui_generation = g_request_generation;
+    g_ui_state_initialized = true;
+    g_ui_host_role = request.kind == PromptKind::Host;
+    g_ui_error.clear();
+    CopyText(g_ui_join_host, sizeof(g_ui_join_host), request.join_host);
+    const std::string join_port = request.join_port != 0 ? std::to_string(request.join_port) : std::string();
+    CopyText(g_ui_join_port, sizeof(g_ui_join_port), join_port);
+    const std::string host_port = request.host_port != 0 ? std::to_string(request.host_port) : "30001";
+    CopyText(g_ui_host_port, sizeof(g_ui_host_port), host_port);
+}
+
+void DrawPrompt(PromptResult& result, bool& submitted) {
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const ImVec2 center(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
+                        viewport->WorkPos.y + viewport->WorkSize.y * 0.5f);
+    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowFocus();
+    ImGui::SetNextWindowBgAlpha(0.97f);
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize |
+                                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove;
+    bool open = true;
+    if (!ImGui::Begin(T("SteamLanBridge 联机设置", "SteamLanBridge Connection Settings"), &open, flags)) {
+        ImGui::End();
+        if (!open) {
+            result = PromptResult{};
+            submitted = true;
+        }
+        return;
+    }
+
+    ImGui::TextUnformatted(T("此设置直接作用于本次联机；保存后在下次启动继续使用。",
+                             "These settings apply to this session and are remembered for the next launch."));
+    ImGui::Spacing();
+
+    const char* roles[] = {T("主机端", "Host"), T("加入端", "Join")};
+    int role_index = g_ui_host_role ? 0 : 1;
+    ImGui::SetNextItemWidth(260.0f);
+    if (ImGui::Combo(T("角色", "Role"), &role_index, roles, 2)) {
+        g_ui_host_role = role_index == 0;
+        g_ui_error.clear();
+    }
+
+    if (g_ui_focus_first) {
+        ImGui::SetKeyboardFocusHere();
+        g_ui_focus_first = false;
+    }
+    if (g_ui_host_role) {
+        ImGui::TextUnformatted(T("主机监听端口（TCP）", "Host listen port (TCP)"));
+        ImGui::SetNextItemWidth(180.0f);
+        ImGui::InputText("##slb_host_port", g_ui_host_port, sizeof(g_ui_host_port),
+                         ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_AutoSelectAll);
+        ImGui::TextWrapped(T("填主机对外监听端口，范围 1–65535；朋友或 FRP 连接到这个端口。",
+                             "The host's public TCP port (1-65535). Friends or FRP connect to this port."));
+    } else {
+        ImGui::TextUnformatted(T("对方直连地址（IP 或域名）", "Peer address (IP or domain)"));
+        ImGui::SetNextItemWidth(420.0f);
+        ImGui::InputText("##slb_join_host", g_ui_join_host, sizeof(g_ui_join_host),
+                         ImGuiInputTextFlags_AutoSelectAll);
+        ImGui::TextUnformatted(T("端口", "Port"));
+        ImGui::SetNextItemWidth(180.0f);
+        ImGui::InputText("##slb_join_port", g_ui_join_port, sizeof(g_ui_join_port),
+                         ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_AutoSelectAll);
+        ImGui::TextWrapped(T("跨公网时填 FRP 等端口映射后的主机域名或 IP 和端口。",
+                             "For internet play, enter the host IP/domain and the mapped FRP port."));
+    }
+
+    if (!g_ui_error.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.40f, 1.0f));
+        ImGui::TextWrapped("%s", g_ui_error.c_str());
+        ImGui::PopStyleColor();
+    }
+    ImGui::Spacing();
+
+    bool submit = ImGui::Button(T("确定", "OK"), ImVec2(110.0f, 0.0f));
+    ImGui::SameLine();
+    bool cancel = ImGui::Button(T("取消", "Cancel"), ImVec2(110.0f, 0.0f));
+    if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) submit = true;
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) cancel = true;
+
+    if (submit) {
+        uint16_t port = 0;
+        if (g_ui_host_role) {
+            if (!ParsePort(g_ui_host_port, port)) {
+                g_ui_error = T("请填主机监听端口，范围 1–65535。", "Enter a host listen port in 1-65535.");
+            } else {
+                result.accepted = true;
+                result.host_role = true;
+                result.port = port;
+                submitted = true;
+            }
+        } else {
+            std::string host(g_ui_join_host);
+            host.erase(0, host.find_first_not_of(" \t\r\n"));
+            if (host.empty()) {
+                g_ui_error = T("请填对方直连 IP 或域名。", "Enter the peer IP or domain.");
+            } else if (!ParsePort(g_ui_join_port, port)) {
+                g_ui_error = T("请填端口，范围 1–65535。", "Enter a port in 1-65535.");
+            } else {
+                result.accepted = true;
+                result.host_role = false;
+                result.host = host;
+                result.port = port;
+                submitted = true;
+            }
+        }
+    } else if (cancel || !open) {
+        result = PromptResult{};
+        submitted = true;
+    }
+    ImGui::End();
+}
+
+void DrawToast(bool& closed) {
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - 24.0f, viewport->WorkPos.y + 24.0f),
+                            ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.94f);
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav;
+    if (ImGui::Begin("##slb_loaded_toast", nullptr, flags)) {
+        ImGui::Text(T("SteamLanBridge %s 已加载（按任意键或点击关闭）", "SteamLanBridge %s loaded (press any key or close)"),
+                    g_toast_version.c_str());
+        ImGui::SameLine();
+        if (ImGui::Button(T("关闭", "Close"))) closed = true;
+    }
+    ImGui::End();
+}
+
+bool EnsureImGui(IDXGISwapChain* swapchain) {
+    std::lock_guard<std::mutex> lock(g_render_mutex);
+    if (g_imgui_initialized) {
+        if (g_device == nullptr || g_context == nullptr) return false;
+        return EnsureRenderTarget(swapchain);
+    }
+    if (swapchain == nullptr) return false;
+
+    ID3D11Device* device = nullptr;
+    if (FAILED(swapchain->GetDevice(IID_PPV_ARGS(&device))) || device == nullptr) {
+        if (!g_unsupported_logged.exchange(true)) {
+            SLB_LOG_INFO("overlay: swap chain is not D3D11; keeping external UI");
+        }
+        return false;
+    }
+    ID3D11DeviceContext* context = nullptr;
+    device->GetImmediateContext(&context);
+    if (context == nullptr) {
+        device->Release();
+        return false;
+    }
+    DXGI_SWAP_CHAIN_DESC description{};
+    if (FAILED(swapchain->GetDesc(&description)) || description.OutputWindow == nullptr) {
+        context->Release();
+        device->Release();
+        return false;
+    }
+    g_device = device;
+    g_context = context;
+    g_swapchain = swapchain;
+    g_window = description.OutputWindow;
+    if (!EnsureRenderTarget(swapchain)) {
+        context->Release();
+        device->Release();
+        g_device = nullptr;
+        g_context = nullptr;
+        g_swapchain = nullptr;
+        return false;
+    }
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.LogFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    ImGui::StyleColorsDark();
+    ImGui::GetStyle().WindowRounding = 8.0f;
+    ImGui::GetStyle().FrameRounding = 4.0f;
+
+    wchar_t windows_directory[MAX_PATH]{};
+    if (GetWindowsDirectoryW(windows_directory, MAX_PATH) != 0) {
+        std::wstring font_path = std::wstring(windows_directory) + L"\\Fonts\\msyh.ttc";
+        ImFontConfig font_config{};
+        font_config.FontNo = 0;
+        font_config.OversampleH = 2;
+        font_config.OversampleV = 2;
+        ImFont* font = io.Fonts->AddFontFromFileTTF(WideToUtf8(font_path).c_str(), 18.0f, &font_config,
+                                                    io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+        if (font != nullptr) {
+            io.FontDefault = font;
+            g_use_chinese = true;
+        }
+    }
+    if (io.Fonts->Fonts.empty()) io.Fonts->AddFontDefault();
+
+    ImGui_ImplWin32_Init(g_window);
+    ImGui_ImplDX11_Init(g_device, g_context);
+    g_old_window_proc = reinterpret_cast<WNDPROC>(GetWindowLongPtrW(g_window, GWLP_WNDPROC));
+    SetWindowLongPtrW(g_window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&OverlayWindowProc));
+    g_imgui_initialized = true;
+    SLB_LOG_INFO("overlay: D3D11 ImGui initialized");
+    return true;
+}
+
+HRESULT WINAPI HookPresent(IDXGISwapChain* swapchain, UINT sync_interval, UINT flags) {
+    if (!g_enabled.load()) {
+        return g_present_original != nullptr ? g_present_original(swapchain, sync_interval, flags) : E_FAIL;
+    }
+
+    bool prompt_active = false;
+    bool toast_active = false;
+    bool toast_close = g_toast_close_requested.exchange(false);
+    {
+        std::lock_guard<std::mutex> lock(g_state_mutex);
+        prompt_active = g_prompt_pending && !g_prompt_done;
+        toast_active = g_toast_pending;
+        if (toast_close && toast_active) {
+            g_toast_pending = false;
+            toast_active = false;
+        }
+        if (!prompt_active && !toast_active) {
+            g_prompt_active.store(false);
+            g_toast_active.store(false);
+            toast_active = false;
+        }
+    }
+
+    if (!prompt_active && !toast_active) {
+        if (g_cursor_activated) {
+            g_cursor_activated = false;
+            ShowCursor(FALSE);
+        }
+        return g_present_original != nullptr ? g_present_original(swapchain, sync_interval, flags) : E_FAIL;
+    }
+
+    g_prompt_active.store(prompt_active);
+    g_toast_active.store(toast_active);
+    if (!g_cursor_activated) {
+        g_cursor_activated = true;
+        ShowCursor(TRUE);
+        ClipCursor(nullptr);
+    }
+
+    bool submitted = false;
+    PromptResult submitted_result{};
+    bool toast_closed = false;
+    if (EnsureImGui(swapchain)) {
+        {
+            std::lock_guard<std::mutex> lock(g_state_mutex);
+            if (prompt_active && (!g_ui_state_initialized || g_ui_generation != g_request_generation)) {
+                InitializeUiState(g_request);
+                g_ui_focus_first = true;
+            }
+        }
+        ImGui_ImplWin32_NewFrame();
+        ImGui_ImplDX11_NewFrame();
+        ImGui::NewFrame();
+        if (prompt_active) DrawPrompt(submitted_result, submitted);
+        if (toast_active) DrawToast(toast_closed);
+        ImGui::Render();
+        g_context->OMSetRenderTargets(1, &g_render_target, nullptr);
+        ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        g_overlay_ready.store(true);
+    }
+
+    if (submitted) {
+        std::lock_guard<std::mutex> lock(g_state_mutex);
+        if (g_prompt_pending && g_request_generation == g_ui_generation) {
+            g_result = submitted_result;
+            g_prompt_done = true;
+            g_prompt_pending = false;
+        }
+        g_prompt_active.store(false);
+        g_state_cv.notify_all();
+    }
+    if (toast_closed || toast_close) {
+        std::lock_guard<std::mutex> lock(g_state_mutex);
+        g_toast_pending = false;
+        g_toast_active.store(false);
+    }
+    if (!prompt_active) g_prompt_active.store(false);
+    if (!toast_active || toast_closed) g_toast_active.store(false);
+
+    return g_present_original != nullptr ? g_present_original(swapchain, sync_interval, flags) : E_FAIL;
+}
+
+HRESULT WINAPI HookResizeBuffers(IDXGISwapChain* swapchain, UINT buffer_count, UINT width, UINT height,
+                                  DXGI_FORMAT format, UINT flags) {
+    ReleaseRenderTarget();
+    if (g_imgui_initialized) ImGui_ImplDX11_InvalidateDeviceObjects();
+    return g_resize_buffers_original != nullptr
+        ? g_resize_buffers_original(swapchain, buffer_count, width, height, format, flags)
+        : E_FAIL;
+}
+
+}  // namespace
+
+bool Initialize() {
+    if (g_enabled.load()) return true;
+    HINSTANCE instance = GetModuleHandleW(nullptr);
+    const wchar_t* class_name = L"SteamLanBridgeOverlayDummy";
+    WNDCLASSEXW window_class{};
+    window_class.cbSize = sizeof(window_class);
+    window_class.lpfnWndProc = DefWindowProcW;
+    window_class.hInstance = instance;
+    window_class.lpszClassName = class_name;
+    RegisterClassExW(&window_class);
+    HWND dummy_window = CreateWindowExW(0, class_name, L"", WS_OVERLAPPEDWINDOW, 0, 0, 64, 64,
+                                        nullptr, nullptr, instance, nullptr);
+    if (dummy_window == nullptr) return false;
+
+    DXGI_SWAP_CHAIN_DESC description{};
+    description.BufferCount = 1;
+    description.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    description.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    description.OutputWindow = dummy_window;
+    description.SampleDesc.Count = 1;
+    description.Windowed = TRUE;
+    description.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+
+    IDXGISwapChain* dummy_swapchain = nullptr;
+    ID3D11Device* dummy_device = nullptr;
+    ID3D11DeviceContext* dummy_context = nullptr;
+    D3D_FEATURE_LEVEL feature_level{};
+    HRESULT result = D3D11CreateDeviceAndSwapChain(
+        nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &description,
+        &dummy_swapchain, &dummy_device, &feature_level, &dummy_context);
+    if (FAILED(result)) {
+        result = D3D11CreateDeviceAndSwapChain(
+            nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &description,
+            &dummy_swapchain, &dummy_device, &feature_level, &dummy_context);
+    }
+    if (FAILED(result) || dummy_swapchain == nullptr) {
+        DestroyWindow(dummy_window);
+        return false;
+    }
+
+    void** vtable = *reinterpret_cast<void***>(dummy_swapchain);
+    void* present = vtable[8];
+    void* resize_buffers = vtable[13];
+    const MH_STATUS init_status = MH_Initialize();
+    if (init_status != MH_OK && init_status != MH_ERROR_ALREADY_INITIALIZED) {
+        SLB_LOG_WARN("overlay: MinHook initialize failed: %s", MH_StatusToString(init_status));
+        dummy_context->Release();
+        dummy_device->Release();
+        dummy_swapchain->Release();
+        DestroyWindow(dummy_window);
+        return false;
+    }
+    LPVOID original_present = nullptr;
+    LPVOID original_resize = nullptr;
+    const MH_STATUS present_status = MH_CreateHook(present, reinterpret_cast<LPVOID>(&HookPresent), &original_present);
+    const MH_STATUS resize_status = MH_CreateHook(resize_buffers, reinterpret_cast<LPVOID>(&HookResizeBuffers), &original_resize);
+    if (present_status == MH_OK) {
+        g_present_original = reinterpret_cast<FnPresent>(original_present);
+        MH_EnableHook(present);
+    } else {
+        SLB_LOG_WARN("overlay: could not hook Present: %s", MH_StatusToString(present_status));
+    }
+    if (resize_status == MH_OK) {
+        g_resize_buffers_original = reinterpret_cast<FnResizeBuffers>(original_resize);
+        MH_EnableHook(resize_buffers);
+    }
+    dummy_context->Release();
+    dummy_device->Release();
+    dummy_swapchain->Release();
+    DestroyWindow(dummy_window);
+    if (present_status != MH_OK) return false;
+    g_enabled.store(true);
+    SLB_LOG_INFO("overlay: D3D11 Present hook installed");
+    return true;
+}
+
+bool Enabled() {
+    return g_enabled.load();
+}
+
+PromptStatus ShowPrompt(const PromptRequest& request, PromptResult& result, const std::atomic<bool>& stop) {
+    if (!g_enabled.load()) return PromptStatus::Unavailable;
+    {
+        std::lock_guard<std::mutex> lock(g_state_mutex);
+        if (g_prompt_pending) return PromptStatus::Unavailable;
+        g_request = request;
+        g_prompt_pending = true;
+        g_prompt_done = false;
+        g_ui_state_initialized = false;
+        ++g_request_generation;
+        g_prompt_active.store(true);
+        g_state_cv.notify_all();
+    }
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    std::unique_lock<std::mutex> lock(g_state_mutex);
+    while (!g_prompt_done && !g_overlay_ready.load()) {
+        if (stop.load() || !g_enabled.load()) {
+            g_prompt_pending = false;
+            g_prompt_active.store(false);
+            return PromptStatus::Unavailable;
+        }
+        if (g_state_cv.wait_until(lock, deadline) == std::cv_status::timeout && !g_overlay_ready.load()) {
+            g_prompt_pending = false;
+            g_prompt_active.store(false);
+            return PromptStatus::Unavailable;
+        }
+    }
+    while (!g_prompt_done) {
+        if (stop.load() || !g_enabled.load()) {
+            g_prompt_pending = false;
+            g_prompt_active.store(false);
+            return PromptStatus::Cancelled;
+        }
+        g_state_cv.wait_for(lock, std::chrono::milliseconds(100));
+    }
+    result = g_result;
+    g_prompt_done = false;
+    g_prompt_pending = false;
+    g_prompt_active.store(false);
+    return result.accepted ? PromptStatus::Accepted : PromptStatus::Cancelled;
+}
+
+void ShowLoadedToast(const std::string& version) {
+    if (!g_enabled.load()) return;
+    {
+        std::lock_guard<std::mutex> lock(g_state_mutex);
+        g_toast_version = version;
+        g_toast_pending = true;
+        g_toast_close_requested.store(false);
+        g_toast_active.store(true);
+    }
+}
+
+}  // namespace slb::overlay

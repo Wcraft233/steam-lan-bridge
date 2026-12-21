@@ -4,6 +4,7 @@
 #include "eos_p2p_compat.h"
 #include "log.h"
 #include "net.h"
+#include "overlay_ui.h"
 #include "steam_sns_compat.h"
 
 #include <winsock2.h>
@@ -806,6 +807,38 @@ struct SteamSnsAdapter::Impl {
         const std::string initial_host = last_prompt_host.empty() ? options.suggested_host : last_prompt_host;
         const uint16_t initial_port = last_prompt_port != 0 ? last_prompt_port : options.suggested_port;
 
+        if (options.use_overlay_ui) {
+            overlay::PromptRequest request;
+            request.kind = overlay::PromptKind::Join;
+            request.join_host = initial_host;
+            request.join_port = initial_port;
+            request.host_port = options.host_listen_port != 0 ? options.host_listen_port : 30001;
+            overlay::PromptResult result;
+            const overlay::PromptStatus status = overlay::ShowPrompt(request, result, stop);
+            if (status == overlay::PromptStatus::Accepted) {
+                if (result.host_role) {
+                    if (options.request_host_listen_port && result.port != 0) {
+                        options.request_host_listen_port(result.port);
+                    }
+                    SLB_LOG_INFO("user selected host role in overlay join prompt; listen port %u",
+                                 static_cast<unsigned>(result.port));
+                    return false;
+                }
+                host = result.host;
+                port = result.port;
+                last_prompt_host = host;
+                last_prompt_port = port;
+                if (options.remember_join_target) options.remember_join_target(host, port);
+                SLB_LOG_INFO("Steam SNS join address entered via overlay: %s:%u", host.c_str(),
+                             static_cast<unsigned>(port));
+                return true;
+            }
+            if (status == overlay::PromptStatus::Cancelled) {
+                SLB_LOG_INFO("Steam SNS join cancelled in overlay prompt");
+                return false;
+            }
+        }
+
         JoinPromptState state;
         state.host = Utf8ToWide(initial_host);
         state.port = initial_port != 0 ? std::to_wstring(initial_port) : std::wstring();
@@ -878,6 +911,35 @@ struct SteamSnsAdapter::Impl {
         state.host_port_default = std::to_wstring(options.host_listen_port != 0 ? options.host_listen_port : 30001);
         state.host = state.host_port_default;
         state.stop_flag = &stop;
+
+        if (options.use_overlay_ui) {
+            overlay::PromptRequest request;
+            request.kind = overlay::PromptKind::Host;
+            request.join_host = WideToUtf8(state.join_host_default);
+            request.join_port = last_prompt_port != 0 ? last_prompt_port : options.suggested_port;
+            request.host_port = options.host_listen_port != 0 ? options.host_listen_port : 30001;
+            overlay::PromptResult result;
+            const overlay::PromptStatus status = overlay::ShowPrompt(request, result, stop);
+            if (status == overlay::PromptStatus::Accepted) {
+                if (result.host_role) {
+                    port = result.port;
+                    SLB_LOG_INFO("Steam P2P host listen port entered via overlay: %u",
+                                 static_cast<unsigned>(port));
+                    return true;
+                }
+                if (!result.host.empty() && result.port != 0) {
+                    last_prompt_host = result.host;
+                    last_prompt_port = result.port;
+                    if (options.remember_join_target) options.remember_join_target(result.host, result.port);
+                }
+                SLB_LOG_INFO("user selected join role in overlay host prompt; target saved");
+                return false;
+            }
+            if (status == overlay::PromptStatus::Cancelled) {
+                SLB_LOG_INFO("Steam P2P host settings cancelled in overlay prompt; keeping current listen port");
+                return false;
+            }
+        }
 
         HINSTANCE instance = GetModuleHandleW(nullptr);
         WNDCLASSW window_class{};

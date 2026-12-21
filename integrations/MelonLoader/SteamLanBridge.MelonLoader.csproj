@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>SteamLanBridge.MelonLoader</AssemblyName>
     <RootNamespace>SteamLanBridge.MelonLoader</RootNamespace>
-    <Version>0.16.0</Version>
+    <Version>0.17.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="LavaGang.MelonLoader" Version="0.7.3" PrivateAssets="all" ExcludeAssets="runtime" />

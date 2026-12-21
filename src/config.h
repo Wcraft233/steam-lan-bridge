@@ -36,6 +36,7 @@ struct BridgeConfig {
     DetectionConfig detection;
     bool steam_enabled = true;
     bool steam_prompt_on_join = true;
+    std::string ui_mode = "popup";
     std::string steam_last_join_host;
     uint16_t steam_last_join_port = 0;
 

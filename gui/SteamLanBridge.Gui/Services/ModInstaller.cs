@@ -58,6 +58,10 @@ public static class ModInstaller
         if (settings.Tcp.ListenPort < 1) settings.Tcp.ListenPort = 30001;
         if (string.IsNullOrWhiteSpace(settings.Tcp.TargetHost)) settings.Tcp.TargetHost = "127.0.0.1";
         if (settings.Tcp.TargetPort < 1) settings.Tcp.TargetPort = 27015;
+        settings.UiMode = game.EngineName.StartsWith("Unity", StringComparison.OrdinalIgnoreCase) ||
+                          string.Equals(game.EngineName, "Unreal Engine", StringComparison.OrdinalIgnoreCase)
+            ? "overlay"
+            : "popup";
         settings.LogFile = Path.Combine(game.InstallDir, "slb.log");
         settings.StatusFile = Path.Combine(game.InstallDir, "slb_status.txt");
         BridgeConfigFile.Save(game.ConfigPath, settings);

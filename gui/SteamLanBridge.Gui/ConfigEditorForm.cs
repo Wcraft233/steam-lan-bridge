@@ -253,6 +253,7 @@ internal sealed class ConfigEditorForm : Form
             SteamPromptOnJoin = true,
             LastJoinHost = _settings.LastJoinHost,
             LastJoinPort = _settings.LastJoinPort,
+            UiMode = _settings.UiMode,
             Tcp = new EndpointSettings
             {
                 Enabled = _tcpEnabled.Checked,
