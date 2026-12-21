@@ -14,7 +14,7 @@ enabled=true
 prompt_on_join=true
 ```
 
-主机端保持 `[tcp] enabled=true`。GUI 不再提供 P2P 接管或弹窗开关；抓取到 `CreateListenSocketP2P` 时会弹主机 TCP 监听端口设置，抓取到加入尝试时弹地址输入框且初始为空。主机目标地址默认 `127.0.0.1`。x86 构建会跳过 P2P 适配器并继续使用普通直连桥。
+主机端保持 `[tcp] enabled=true`。GUI 不再提供 P2P 接管或弹窗开关；抓取到 `CreateListenSocketP2P` 或 Steam 大厅 `CreateLobby` 建房时会弹主机 TCP 监听端口设置，抓取到加入尝试时弹地址输入框并带入上次保存的地址。主机目标地址默认 `127.0.0.1`。x86 构建会跳过 P2P 适配器并继续使用普通直连桥。
 
 主机端：
 
@@ -73,6 +73,8 @@ PlateUp 等旧式 Steamworks 游戏使用 `ISteamNetworking::SendP2PPacket` / `R
 - `AcceptP2PSessionWithUser`：主机接受连接并回 `ACCEPT`；
 - `CloseP2PSessionWithUser`、`CloseP2PChannelWithUser`、`GetP2PSessionState`；
 - `AllowP2PPacketRelay` 保持原样。
+
+旧版游戏经常用 Steam 大厅建房而不是 `CreateListenSocketP2P`。适配器额外用 MinHook 在 `SteamAPI_ISteamMatchmaking_CreateLobby` 的导出入口安装 Hook（`SteamAPI_ISteamMatchmaking_CreateLobby` 对原生调用和托管 P/Invoke 都生效）；抓取到建房后弹出主机 TCP 监听端口设置，然后继续调用原函数。
 
 主机收到加入端的虚拟会话时，会向游戏注册的 `P2PSessionRequest_t` 回调投递加入端的 SteamID（通过 `SteamAPI_ISteamUser_GetSteamID` 读取），游戏调用 `AcceptP2PSessionWithUser` 后再开始收发数据。加入端如果在弹窗中取消，旧接口没有对应的连接状态回调，游戏会按自己的超时流程处理。
 

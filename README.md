@@ -30,7 +30,7 @@
 
 ### 主机端
 
-当游戏调用 `CreateListenSocketP2P` 开始创建 P2P 房间时，弹出“SteamLanBridge 主机设置”窗口：
+当游戏开始建房时（调用 `CreateListenSocketP2P` 或 Steam 大厅接口 `CreateLobby`），弹出“SteamLanBridge 主机设置”窗口：
 
 - 填写主机对外监听端口（TCP），默认 `30001`，范围 `1–65535`。
 - 角色下拉框默认选“主机端”；可以手动改为“加入端”。

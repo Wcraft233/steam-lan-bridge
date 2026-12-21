@@ -151,6 +151,7 @@ struct SteamSnsAdapter::Impl {
     using FnRegisterCallback = void(__fastcall*)(void*, int);
     using FnUnregisterCallback = void(__fastcall*)(void*);
     using FnSteamApiRunCallbacks = void(__fastcall*)();
+    using FnSteamCreateLobby = uint64_t(__fastcall*)(void*, int, int);
 
     using FnLegacySendP2PPacket = bool(__fastcall*)(void*, uint64_t, const void*, uint32_t, int, int);
     using FnLegacyIsP2PPacketAvailable = bool(__fastcall*)(void*, uint32_t*, int);
@@ -219,6 +220,9 @@ struct SteamSnsAdapter::Impl {
     FnRegisterCallback register_callback_original = nullptr;
     FnUnregisterCallback unregister_callback_original = nullptr;
     FnSteamApiRunCallbacks steamapi_run_callbacks_original = nullptr;
+    bool steam_lobby_hook_installed = false;
+    FnSteamCreateLobby steam_create_lobby_original = nullptr;
+    std::atomic<bool> legacy_poll_logged{false};
 
     std::mutex game_callbacks_mutex;
     std::vector<void*> game_callbacks;
@@ -1328,6 +1332,34 @@ struct SteamSnsAdapter::Impl {
         SLB_LOG_INFO("Steam SNS callback hook installed: %d IAT entries patched", patched);
     }
 
+    void InstallSteamLobbyHook(HMODULE module) {
+        if (steam_lobby_hook_installed) return;
+        FARPROC proc = GetProcAddress(module, "SteamAPI_ISteamMatchmaking_CreateLobby");
+        if (proc == nullptr) {
+            steam_lobby_hook_installed = true;
+            SLB_LOG_INFO("Steam Matchmaking CreateLobby export not present; lobby hook skipped");
+            return;
+        }
+        const MH_STATUS init_status = MH_Initialize();
+        if (init_status != MH_OK && init_status != MH_ERROR_ALREADY_INITIALIZED) {
+            SLB_LOG_WARN("MinHook initialize failed for lobby hook: %s", MH_StatusToString(init_status));
+            return;
+        }
+        LPVOID original = nullptr;
+        const MH_STATUS status = MH_CreateHook(reinterpret_cast<LPVOID>(proc),
+                                               reinterpret_cast<LPVOID>(&HookSteamCreateLobby), &original);
+        if (status != MH_OK) {
+            SLB_LOG_WARN("Steam CreateLobby hook failed: %s", MH_StatusToString(status));
+            steam_lobby_hook_installed = true;
+            return;
+        }
+        steam_create_lobby_original = reinterpret_cast<FnSteamCreateLobby>(original);
+        const MH_STATUS enable_status = MH_EnableHook(reinterpret_cast<LPVOID>(proc));
+        steam_lobby_hook_installed = true;
+        SLB_LOG_INFO("Steam Matchmaking CreateLobby hook installed via MinHook: %s",
+                     MH_StatusToString(enable_status));
+    }
+
     void InstallEosHooks(HMODULE module) {
         if (eos_hooks_installed || module == nullptr) return;
         eos_module = module;
@@ -1498,6 +1530,7 @@ struct SteamSnsAdapter::Impl {
             HMODULE steam_module = GetModuleHandleW(L"steam_api64.dll");
             if (steam_module != nullptr) {
                 if (!callback_hooks_installed) InstallCallbackHooks(steam_module);
+                if (!steam_lobby_hook_installed) InstallSteamLobbyHook(steam_module);
                 // Interface accessors such as SteamAPI_SteamNetworking_v006 cache
                 // the interface pointer on first use. Calling them before the
                 // game finishes SteamAPI_Init can poison that cache with null
@@ -2151,6 +2184,9 @@ struct SteamSnsAdapter::Impl {
     }
 
     static bool __fastcall HookLegacyIsP2PPacketAvailable(void* self, uint32_t* size, int channel) {
+        if (current != nullptr && !current->legacy_poll_logged.exchange(true)) {
+            SLB_LOG_INFO("Steam legacy P2P polling intercepted");
+        }
         if (current != nullptr && current->LegacyIsAvailable(size, channel)) return true;
         auto original = reinterpret_cast<FnLegacyIsP2PPacketAvailable>(current != nullptr
             ? current->legacy_original_vtable[1] : nullptr);
@@ -2258,6 +2294,17 @@ struct SteamSnsAdapter::Impl {
         auto original = reinterpret_cast<FnLegacyAllowP2PPacketRelay>(current != nullptr
             ? current->legacy_original_vtable[7] : nullptr);
         return original != nullptr ? original(self, allow) : allow;
+    }
+
+    static uint64_t __fastcall HookSteamCreateLobby(void* self, int lobby_type, int max_members) {
+        if (current == nullptr) return 0;
+        if (!current->host_prompt_started.exchange(true)) {
+            SLB_LOG_INFO("Steam Matchmaking CreateLobby intercepted; showing host settings");
+            current->SpawnWorker(std::thread([impl = current] { impl->HostPromptWorker(); }));
+        }
+        return current->steam_create_lobby_original != nullptr
+            ? current->steam_create_lobby_original(self, lobby_type, max_members)
+            : 0;
     }
 
     static uint32_t __fastcall HookCreateListenSocketP2P(void*, int virtual_port, int, const void*) {
@@ -2628,7 +2675,7 @@ bool SteamSnsAdapter::Start(const Options& options, uint16_t& host_tunnel_port, 
 void SteamSnsAdapter::Stop() {
     if (impl_ == nullptr || !impl_->running.exchange(false)) return;
     impl_->stop.store(true);
-    if (impl_->eos_hooks_installed) {
+    if (impl_->eos_hooks_installed || impl_->steam_lobby_hook_installed) {
         MH_DisableHook(MH_ALL_HOOKS);
     }
     if (impl_->listen_socket != INVALID_SOCKET) {
