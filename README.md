@@ -62,7 +62,7 @@ Steam / EOS P2P 接管始终启用：支持 `ISteamNetworkingSockets` v011–v01
 
 ## 注意
 
-- 无加载器时自动注入会在游戏 exe 所在目录放置 `version.dll` 和 `slb_auto.txt`（指向本程序的 DLL 和内部临时配置）。游戏更新或 Steam 校验可能删除它们，重新点“安装模组”即可恢复；如果目录里已有别的 `version.dll`，安装会提示冲突。
+- 无加载器时自动注入会在游戏 exe 所在目录放置 `version.dll` 和 `slb_auto.txt`（指向本程序的 DLL、内部临时配置和游戏 exe 文件名）。代理只会在 `EXE=` 指定的游戏进程里加载模组，避免 Unity 的 `UnityCrashHandler*.exe` 等项目辅助进程重复启动网络服务。游戏更新或 Steam 校验可能删除这些文件，重新点“安装模组”即可恢复；如果目录里已有别的 `version.dll`，安装会提示冲突。
 - 检测到 BepInEx 5、MelonLoader 或 UE4SS 时，会改用对应加载器的插件目录安装（例如 `BepInEx/plugins/SteamLanBridge`、`Mods/SteamLanBridge`、`ue4ss/Mods/SteamLanBridge`），不写 `version.dll`。卸载只删除本程序的插件目录；不会安装或删除加载器本身。
 - Unity / Unreal 游戏在 D3D11 / D3D12 / OpenGL / Vulkan 下使用游戏内 ImGui 覆盖层绘制主机/加入弹窗和加载提示，真正的独占全屏也能显示（内嵌弹窗不依赖加载器）。其他引擎或初始化失败时回退到外部置顶弹窗；外部加载提示在独占全屏下可能被遮住，排查时请改用无边框或窗口全屏。
 - 主机端口用于公网时，请用防火墙或云安全组限制来源；外部端口映射请开启认证和 TLS。公开链路建议叠加 VPN 或可信隧道。

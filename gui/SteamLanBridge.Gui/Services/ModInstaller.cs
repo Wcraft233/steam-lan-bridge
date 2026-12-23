@@ -255,7 +255,8 @@ public static class ModInstaller
     {
         string pointer = AutoInjectMarker + "\n" +
                          "DLL=" + Path.Combine(game.InstallDir!, DllFileName) + "\n" +
-                         "CONFIG=" + game.ConfigPath + "\n";
+                         "CONFIG=" + game.ConfigPath + "\n" +
+                         "EXE=" + Path.GetFileName(game.ExecutablePath) + "\n";
         File.WriteAllText(pointerPath, pointer, new UTF8Encoding(false));
     }
 

@@ -88,7 +88,7 @@ Unity / Unreal 游戏（`ui.mode=overlay`）在 D3D11 / D3D12 Present、OpenGL `
 
 - `state.json` 保存游戏库和安装状态。
 - 安装时按游戏版本复制 `payload/x64` 或 `payload/x86`（Win32）中的 DLL 和启动器，不再写入 `slb_config.ini`。检测到加载器时从 `payload/<arch>/loaders` 安装对应插件，并把原生 DLL 和 `slb_auto.txt` 放入插件目录；没有加载器时复制 `version.dll` 自动注入代理。
-- 安装或点击“启动游戏”时会准备 `installs\runtime\<游戏ID>.ini`（首次用默认值，之后读取上次设置）。无加载器时自动注入会把同名 `version.dll` 和 `slb_auto.txt` 放到游戏 exe 所在目录；代理设置 `SLB_CONFIG` 并加载安装目录里的 `SteamLanBridge.dll`。加载器模式下，原生 DLL 的 `DllMain` 会从同目录的 `slb_auto.txt` 读取配置路径。
+- 安装或点击“启动游戏”时会准备 `installs\runtime\<游戏ID>.ini`（首次用默认值，之后读取上次设置）。无加载器时自动注入会把同名 `version.dll` 和 `slb_auto.txt` 放到游戏 exe 所在目录；`slb_auto.txt` 记录 `EXE=` 游戏可执行文件名，代理只在该进程里设置 `SLB_CONFIG` 并加载安装目录里的 `SteamLanBridge.dll`，忽略 `UnityCrashHandler*.exe` 等辅助进程。加载器模式下，原生 DLL 的 `DllMain` 会从同目录的 `slb_auto.txt` 读取配置路径。
 - 安装已完成时可直接从 Steam / 桌面启动；GUI 的“启动游戏”也会直接启动 exe。只有加载器模式和自动注入都不可用时才回退到 `slb_launch.exe` 注入。之后抓取到建房/加入请求时弹窗修改参数并写回临时配置。日志 `slb.log` 与状态 `slb_status.txt` 仍写在安装目录。
 - “打开安装目录”用于查看日志和状态文件。
 - “卸载模组”会删除 `%LOCALAPPDATA%\SteamLanBridge\installs\` 下由本程序管理的安装目录，以及游戏目录里由本程序写入的 `version.dll`、`slb_auto.txt` 或加载器插件目录，并清除安装记录；不会删除加载器本身。临时配置保留，重新安装同一游戏后会读取上次设置。游戏本体和存档不受影响。若游戏正在使用 DLL，请先退出游戏再卸载。

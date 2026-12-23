@@ -2,6 +2,7 @@
 #include <winver.h>
 
 #include <cstring>
+#include <cwctype>
 #include <filesystem>
 #include <iterator>
 #include <string>
@@ -71,7 +72,24 @@ void AppendAutoLog(const std::wstring& directory, const std::string& message) {
     CloseHandle(file);
 }
 
-bool ReadAutoInjectPointer(const std::wstring& path, std::wstring& dll_path, std::wstring& config_path) {
+std::wstring CurrentProcessFileName() {
+    std::wstring path(32768, L'\0');
+    const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+    if (length == 0 || length >= path.size()) return {};
+    path.resize(length);
+    return std::filesystem::path(path).filename().wstring();
+}
+
+bool EqualsIgnoreCase(const std::wstring& left, const std::wstring& right) {
+    if (left.size() != right.size()) return false;
+    for (size_t i = 0; i < left.size(); ++i) {
+        if (towlower(left[i]) != towlower(right[i])) return false;
+    }
+    return true;
+}
+
+bool ReadAutoInjectPointer(const std::wstring& path, std::wstring& dll_path, std::wstring& config_path,
+                           std::wstring& exe_name) {
     const std::string data = ReadAllBytes(path);
     if (data.empty()) return false;
     bool marker = false;
@@ -87,6 +105,8 @@ bool ReadAutoInjectPointer(const std::wstring& path, std::wstring& dll_path, std
             dll_path = Utf8ToWide(line.substr(4));
         } else if (line.rfind("CONFIG=", 0) == 0) {
             config_path = Utf8ToWide(line.substr(7));
+        } else if (line.rfind("EXE=", 0) == 0) {
+            exe_name = Utf8ToWide(line.substr(4));
         }
         if (end == data.size()) break;
         start = end + 1;
@@ -99,9 +119,22 @@ DWORD WINAPI AutoInjectThread(LPVOID) {
     if (directory.empty()) return 1;
     std::wstring dll_path;
     std::wstring config_path;
-    if (!ReadAutoInjectPointer(directory + L"\\slb_auto.txt", dll_path, config_path)) {
+    std::wstring exe_name;
+    if (!ReadAutoInjectPointer(directory + L"\\slb_auto.txt", dll_path, config_path, exe_name)) {
         AppendAutoLog(directory, "slb_auto.txt missing or invalid");
         return 1;
+    }
+    const std::wstring current_exe = CurrentProcessFileName();
+    if (!exe_name.empty()) {
+        if (!EqualsIgnoreCase(exe_name, current_exe)) {
+            AppendAutoLog(directory, "skipped helper process: " + WideToUtf8(current_exe));
+            return 0;
+        }
+    } else if (current_exe.rfind(L"UnityCrashHandler", 0) == 0) {
+        // Older pointer files do not carry EXE=; never let Unity's crash
+        // reporter start a second SteamLanBridge runtime.
+        AppendAutoLog(directory, "skipped Unity crash handler: " + WideToUtf8(current_exe));
+        return 0;
     }
     SetEnvironmentVariableW(L"SLB_CONFIG", config_path.c_str());
     HMODULE module = LoadLibraryW(dll_path.c_str());
