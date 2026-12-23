@@ -8,6 +8,7 @@
 #include <d3d12.h>
 #include <dxgi.h>
 #include <dxgi1_2.h>
+#include <dxgi1_3.h>
 #include <MinHook.h>
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
