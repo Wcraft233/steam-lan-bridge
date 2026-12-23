@@ -264,6 +264,24 @@ struct SteamSnsAdapter::Impl {
     std::string last_prompt_host;
     uint16_t last_prompt_port = 0;
     std::atomic<bool> host_prompt_started{false};
+    std::atomic<bool> host_forward_logged{false};
+    std::mutex join_target_mutex;
+    std::string joined_peer_key;
+    std::string joined_target_host;
+    uint16_t joined_target_port = 0;
+
+    static std::string ConnectionPeerKey(const Connection& connection) {
+        if (connection.legacy) {
+            return connection.steam_id_remote != 0
+                ? "legacy:" + std::to_string(connection.steam_id_remote)
+                : std::string{};
+        }
+        if (connection.eos) return connection.eos_remote_user_id.empty() ? std::string{} : "eos:" + connection.eos_remote_user_id;
+        if (connection.remote_identity.m_eType == 1 && connection.remote_identity.m_steamID64 != 0) {
+            return "steam:" + std::to_string(connection.remote_identity.m_steamID64);
+        }
+        return {};
+    }
 
     static std::string Printable(const std::string& value) {
         std::string out = value;
@@ -817,6 +835,7 @@ struct SteamSnsAdapter::Impl {
             const overlay::PromptStatus status = overlay::ShowPrompt(request, result, stop);
             if (status == overlay::PromptStatus::Accepted) {
                 if (result.host_role) {
+                    host_prompt_started.store(true);
                     if (options.request_host_listen_port && result.port != 0) {
                         options.request_host_listen_port(result.port);
                     }
@@ -885,6 +904,7 @@ struct SteamSnsAdapter::Impl {
         }
         if (!state.accepted) return false;
         if (state.host_mode) {
+            host_prompt_started.store(true);
             const uint16_t host_port = static_cast<uint16_t>(wcstoul(state.host.c_str(), nullptr, 10));
             if (options.request_host_listen_port && host_port != 0) options.request_host_listen_port(host_port);
             SLB_LOG_INFO("user selected host role in join prompt; listen port %u", static_cast<unsigned>(host_port));
@@ -932,6 +952,7 @@ struct SteamSnsAdapter::Impl {
                     last_prompt_port = result.port;
                     if (options.remember_join_target) options.remember_join_target(result.host, result.port);
                 }
+                host_prompt_started.store(false);
                 SLB_LOG_INFO("user selected join role in overlay host prompt; target saved");
                 return false;
             }
@@ -986,6 +1007,7 @@ struct SteamSnsAdapter::Impl {
                 last_prompt_port = join_port;
                 if (options.remember_join_target) options.remember_join_target(join_host, join_port);
             }
+            host_prompt_started.store(false);
             SLB_LOG_INFO("user selected join role in host prompt; target saved");
             return false;
         }
@@ -1009,10 +1031,27 @@ struct SteamSnsAdapter::Impl {
         std::string target_host = "127.0.0.1";
         uint16_t target_port = options.join_listen_port;
         if (options.prompt_on_join) {
-            if (!PromptForJoin(target_host, target_port)) {
-                SLB_LOG_INFO("Steam SNS join cancelled in address prompt");
-                SetState(connection, k_ESteamNetworkingConnectionState_ProblemDetectedLocally);
-                return;
+            const std::string peer_key = ConnectionPeerKey(*connection);
+            std::lock_guard<std::mutex> join_lock(join_target_mutex);
+            bool reused_target = false;
+            if (!peer_key.empty() && peer_key == joined_peer_key && joined_target_port != 0) {
+                target_host = joined_target_host;
+                target_port = joined_target_port;
+                reused_target = true;
+                SLB_LOG_INFO("Steam SNS outbound connection %u reusing join target %s:%u", connection->handle,
+                             target_host.c_str(), static_cast<unsigned>(target_port));
+            }
+            if (!reused_target) {
+                if (!PromptForJoin(target_host, target_port)) {
+                    SLB_LOG_INFO("Steam SNS join cancelled in address prompt");
+                    SetState(connection, k_ESteamNetworkingConnectionState_ProblemDetectedLocally);
+                    return;
+                }
+                if (!peer_key.empty()) {
+                    joined_peer_key = peer_key;
+                    joined_target_host = target_host;
+                    joined_target_port = target_port;
+                }
             }
         }
         sockaddr_in target{};
@@ -1959,7 +1998,14 @@ struct SteamSnsAdapter::Impl {
             current->registry.connections.erase(candidate->handle);
         }
         if (!connection) {
-            if (current->options.host && !current->options.prompt_on_join) return forward();
+            // Once this process has started hosting, outbound invite/handshake P2P
+            // traffic must stay on real Steam instead of opening a join prompt.
+            if (current->options.host && (current->host_prompt_started.load() || !current->options.prompt_on_join)) {
+                if (!current->host_forward_logged.exchange(true)) {
+                    SLB_LOG_INFO("hosting: forwarding outbound P2P invite traffic to Steam");
+                }
+                return forward();
+            }
             connection = std::make_shared<Connection>();
             connection->handle = current->next_connection.fetch_add(1);
             connection->eos = true;
@@ -2205,8 +2251,6 @@ struct SteamSnsAdapter::Impl {
 
     static bool __fastcall HookLegacySendP2PPacket(void* self, uint64_t steam_id, const void* data, uint32_t size,
                                                     int send_type, int channel) {
-        (void)send_type;
-        (void)self;
         if (current == nullptr || steam_id == 0) return false;
         std::shared_ptr<Connection> connection;
         while (true) {
@@ -2226,7 +2270,15 @@ struct SteamSnsAdapter::Impl {
             current->registry.connections.erase(candidate->handle);
         }
         if (!connection) {
-            if (current->options.host && !current->options.prompt_on_join) return false;
+            if (current->options.host && (current->host_prompt_started.load() || !current->options.prompt_on_join)) {
+                if (!current->host_forward_logged.exchange(true)) {
+                    SLB_LOG_INFO("hosting: forwarding outbound P2P invite traffic to Steam");
+                }
+                auto original = reinterpret_cast<FnLegacySendP2PPacket>(current->legacy_original_vtable[0]);
+                return original != nullptr
+                    ? original(self, steam_id, data, size, send_type, channel)
+                    : false;
+            }
             connection = std::make_shared<Connection>();
             connection->handle = current->next_connection.fetch_add(1);
             connection->legacy = true;
@@ -2385,10 +2437,19 @@ struct SteamSnsAdapter::Impl {
         return listen.handle;
     }
 
-    static uint32_t __fastcall HookConnectP2P(void*, const SteamNetworkingIdentity* identity, int virtual_port,
-                                              int, const void*) {
-        if (current == nullptr ||
-            (current->options.join_listen_port == 0 && !current->options.prompt_on_join)) {
+    static uint32_t __fastcall HookConnectP2P(void* self, const SteamNetworkingIdentity* identity, int virtual_port,
+                                              int options, const void* config) {
+        if (current == nullptr) return k_HSteamNetConnection_Invalid;
+        if (current->options.host && (current->host_prompt_started.load() || !current->options.prompt_on_join)) {
+            if (!current->host_forward_logged.exchange(true)) {
+                SLB_LOG_INFO("hosting: forwarding outbound P2P invite traffic to Steam");
+            }
+            auto original = reinterpret_cast<FnConnectP2P>(current->original_vtable[kSlotConnectP2P]);
+            return original != nullptr
+                ? original(self, identity, virtual_port, options, config)
+                : k_HSteamNetConnection_Invalid;
+        }
+        if (current->options.join_listen_port == 0 && !current->options.prompt_on_join) {
             return k_HSteamNetConnection_Invalid;
         }
         auto connection = std::make_shared<Connection>();
