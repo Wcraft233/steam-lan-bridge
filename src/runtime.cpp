@@ -384,6 +384,7 @@ void BridgeRuntime::WriteStatusFile(const DetectionSnapshot& snapshot) {
 
 void BridgeRuntime::StatusLoop() {
     while (!status_stop_.load()) {
+        overlay::PollBackends();
         if (pending_join_set_.exchange(false)) {
             std::string join_host;
             uint16_t join_port = 0;

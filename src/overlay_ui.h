@@ -35,6 +35,9 @@ enum class PromptStatus {
 // when the current graphics backend is not supported.
 bool Initialize();
 bool Enabled();
+// Installs backend hooks that must wait for the game to load their graphics
+// library (OpenGL / Vulkan). Safe to call periodically from a background loop.
+void PollBackends();
 
 // Shows the host/join settings inside the game. When no overlay frame becomes
 // available (for example an unsupported renderer), returns Unavailable so the

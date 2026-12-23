@@ -14,6 +14,7 @@
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
 #include <imgui_impl_dx12.h>
+#include <imgui_impl_opengl3.h>
 #include <imgui_impl_win32.h>
 
 #include <algorithm>
@@ -70,6 +71,7 @@ enum class RendererKind {
     None,
     D3D11,
     D3D12,
+    OpenGL,
 };
 
 RendererKind g_renderer = RendererKind::None;
@@ -93,6 +95,9 @@ using FnResizeBuffers = HRESULT(WINAPI*)(IDXGISwapChain*, UINT, UINT, UINT, DXGI
 FnPresent g_present_original = nullptr;
 FnPresent1 g_present1_original = nullptr;
 FnResizeBuffers g_resize_buffers_original = nullptr;
+std::atomic<bool> g_opengl_hook_attempted{false};
+using FnWglSwapBuffers = BOOL(WINAPI*)(HDC);
+FnWglSwapBuffers g_wgl_swap_original = nullptr;
 
 const char* T(const char* chinese, const char* english) {
     return g_use_chinese ? chinese : english;
@@ -546,6 +551,38 @@ bool RenderD3D12(IDXGISwapChain* swapchain) {
     return true;
 }
 
+struct OverlaySurface {
+    IDXGISwapChain* swapchain = nullptr;
+    HDC hdc = nullptr;
+};
+
+bool EnsureImGui(IDXGISwapChain* swapchain);
+
+bool EnsureOpenGL(HDC hdc) {
+    std::lock_guard<std::mutex> lock(g_render_mutex);
+    if (g_imgui_initialized) return g_renderer == RendererKind::OpenGL;
+    if (hdc == nullptr || wglGetCurrentContext() == nullptr) return false;
+    HWND window = WindowFromDC(hdc);
+    if (window == nullptr) window = GetForegroundWindow();
+    if (window == nullptr) return false;
+    g_window = window;
+    g_swapchain = nullptr;
+    InitializeImGuiCommon();
+    if (!ImGui_ImplOpenGL3_Init(nullptr)) {
+        SLB_LOG_WARN("overlay: ImGui OpenGL3 initialization failed");
+        return false;
+    }
+    g_imgui_initialized = true;
+    g_renderer = RendererKind::OpenGL;
+    SLB_LOG_INFO("overlay: OpenGL ImGui initialized");
+    return true;
+}
+
+bool EnsureImGuiForSurface(const OverlaySurface& surface) {
+    if (surface.swapchain != nullptr) return EnsureImGui(surface.swapchain);
+    return EnsureOpenGL(surface.hdc);
+}
+
 bool EnsureImGui(IDXGISwapChain* swapchain) {
     std::lock_guard<std::mutex> lock(g_render_mutex);
     if (g_imgui_initialized) {
@@ -598,7 +635,7 @@ bool EnsureImGui(IDXGISwapChain* swapchain) {
     return true;
 }
 
-void RenderOverlayFrame(IDXGISwapChain* swapchain) {
+void RenderOverlayFrame(const OverlaySurface& surface) {
     bool prompt_active = false;
     bool toast_active = false;
     bool toast_close = g_toast_close_requested.exchange(false);
@@ -636,7 +673,7 @@ void RenderOverlayFrame(IDXGISwapChain* swapchain) {
     bool submitted = false;
     PromptResult submitted_result{};
     bool toast_closed = false;
-    if (EnsureImGui(swapchain)) {
+    if (EnsureImGuiForSurface(surface)) {
         {
             std::lock_guard<std::mutex> lock(g_state_mutex);
             if (prompt_active && (!g_ui_state_initialized || g_ui_generation != g_request_generation)) {
@@ -647,6 +684,8 @@ void RenderOverlayFrame(IDXGISwapChain* swapchain) {
         ImGui_ImplWin32_NewFrame();
         if (g_renderer == RendererKind::D3D12) {
             ImGui_ImplDX12_NewFrame();
+        } else if (g_renderer == RendererKind::OpenGL) {
+            ImGui_ImplOpenGL3_NewFrame();
         } else {
             ImGui_ImplDX11_NewFrame();
         }
@@ -655,7 +694,9 @@ void RenderOverlayFrame(IDXGISwapChain* swapchain) {
         if (toast_active) DrawToast(toast_closed);
         ImGui::Render();
         if (g_renderer == RendererKind::D3D12) {
-            RenderD3D12(swapchain);
+            RenderD3D12(surface.swapchain);
+        } else if (g_renderer == RendererKind::OpenGL) {
+            ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
         } else {
             g_context->OMSetRenderTargets(1, &g_render_target, nullptr);
             ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
@@ -683,13 +724,15 @@ void RenderOverlayFrame(IDXGISwapChain* swapchain) {
 }
 
 HRESULT WINAPI HookPresent(IDXGISwapChain* swapchain, UINT sync_interval, UINT flags) {
-    if (g_enabled.load()) RenderOverlayFrame(swapchain);
+    if (g_enabled.load()) RenderOverlayFrame(OverlaySurface{swapchain, nullptr});
     return g_present_original != nullptr ? g_present_original(swapchain, sync_interval, flags) : E_FAIL;
 }
 
 HRESULT WINAPI HookPresent1(IDXGISwapChain1* swapchain, UINT sync_interval, UINT flags,
                             const DXGI_PRESENT_PARAMETERS* parameters) {
-    if (g_enabled.load()) RenderOverlayFrame(reinterpret_cast<IDXGISwapChain*>(swapchain));
+    if (g_enabled.load()) {
+        RenderOverlayFrame(OverlaySurface{reinterpret_cast<IDXGISwapChain*>(swapchain), nullptr});
+    }
     return g_present1_original != nullptr
         ? g_present1_original(swapchain, sync_interval, flags, parameters)
         : E_FAIL;
@@ -707,6 +750,11 @@ HRESULT WINAPI HookResizeBuffers(IDXGISwapChain* swapchain, UINT buffer_count, U
     return g_resize_buffers_original != nullptr
         ? g_resize_buffers_original(swapchain, buffer_count, width, height, format, flags)
         : E_FAIL;
+}
+
+BOOL WINAPI HookWglSwapBuffers(HDC hdc) {
+    if (g_enabled.load()) RenderOverlayFrame(OverlaySurface{nullptr, hdc});
+    return g_wgl_swap_original != nullptr ? g_wgl_swap_original(hdc) : FALSE;
 }
 
 }  // namespace
@@ -861,6 +909,35 @@ void ShowLoadedToast(const std::string& version) {
         g_toast_close_requested.store(false);
         g_toast_active.store(true);
     }
+}
+
+void PollBackends() {
+    if (!g_enabled.load()) return;
+    if (g_opengl_hook_attempted.load()) return;
+    HMODULE opengl_module = GetModuleHandleW(L"opengl32.dll");
+    if (opengl_module == nullptr) return;
+    if (g_opengl_hook_attempted.exchange(true)) return;
+
+    FARPROC proc = GetProcAddress(opengl_module, "wglSwapBuffers");
+    if (proc == nullptr) {
+        SLB_LOG_WARN("overlay: opengl32.dll has no wglSwapBuffers export");
+        return;
+    }
+    const MH_STATUS init_status = MH_Initialize();
+    if (init_status != MH_OK && init_status != MH_ERROR_ALREADY_INITIALIZED) {
+        SLB_LOG_WARN("overlay: MinHook initialize failed for OpenGL: %s", MH_StatusToString(init_status));
+        return;
+    }
+    LPVOID original = nullptr;
+    const MH_STATUS status = MH_CreateHook(reinterpret_cast<LPVOID>(proc),
+                                           reinterpret_cast<LPVOID>(&HookWglSwapBuffers), &original);
+    if (status != MH_OK) {
+        SLB_LOG_WARN("overlay: could not hook wglSwapBuffers: %s", MH_StatusToString(status));
+        return;
+    }
+    g_wgl_swap_original = reinterpret_cast<FnWglSwapBuffers>(original);
+    const MH_STATUS enable_status = MH_EnableHook(reinterpret_cast<LPVOID>(proc));
+    SLB_LOG_INFO("overlay: OpenGL wglSwapBuffers hook installed (%s)", MH_StatusToString(enable_status));
 }
 
 }  // namespace slb::overlay
