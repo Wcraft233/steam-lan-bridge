@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(SteamLanBridge VERSION 0.18.0 LANGUAGES C CXX)
+project(SteamLanBridge VERSION 0.19.0 LANGUAGES C CXX)
 
 if(NOT WIN32)
     message(FATAL_ERROR "SteamLanBridge targets Windows only.")
@@ -51,6 +51,7 @@ add_library(slb_core STATIC
     third_party/imgui/imgui_tables.cpp
     third_party/imgui/imgui_widgets.cpp
     third_party/imgui/backends/imgui_impl_dx11.cpp
+    third_party/imgui/backends/imgui_impl_dx12.cpp
     third_party/imgui/backends/imgui_impl_win32.cpp
 )
 slb_target_defaults(slb_core)
@@ -59,7 +60,7 @@ target_include_directories(slb_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_include_directories(slb_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/minhook/include")
 target_include_directories(slb_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui/backends")
-target_link_libraries(slb_core PUBLIC ws2_32 iphlpapi d3d11 dxgi d3dcompiler dwmapi)
+target_link_libraries(slb_core PUBLIC ws2_32 iphlpapi d3d11 d3d12 dxgi d3dcompiler dwmapi)
 
 add_library(SlbVersionProxy SHARED proxy/version_proxy.cpp)
 slb_target_defaults(SlbVersionProxy)
