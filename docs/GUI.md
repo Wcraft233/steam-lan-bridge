@@ -33,7 +33,7 @@ Steam / EOS P2P 接管与加入弹窗始终启用，没有关闭开关。P2P 接
 
 提示约 4.2 秒后自动消失，点击提示或右上角“×”可立即关闭。它不会抢占焦点。由于是独立顶层窗口，在窗口化或无边框全屏下可见；独占全屏可能遮住它。Host 通过 FRP 收到入站连接、Join 调用的适配器连入本机桥，或弹窗模式下 Join 的 Steam 接管连接建立时，都会触发该提示。
 
-Unity / Unreal 游戏（`ui.mode=overlay`）在 D3D11 / D3D12 Present 或 OpenGL `wglSwapBuffers` 上绘制 ImGui 覆盖层：主机/加入设置弹窗和模组加载提示都画在游戏画面里，独占全屏下也可见；覆盖层接管鼠标键盘输入，弹出时游戏输入暂停。其他引擎（`ui.mode=popup`）或暂未覆盖的 Vulkan 交换链仍回退到外部置顶弹窗；这种情况下独占全屏可能遮住窗口。
+Unity / Unreal 游戏（`ui.mode=overlay`）在 D3D11 / D3D12 Present、OpenGL `wglSwapBuffers` 或 Vulkan `vkQueuePresentKHR` 上绘制 ImGui 覆盖层：主机/加入设置弹窗和模组加载提示都画在游戏画面里，独占全屏下也可见；覆盖层接管鼠标键盘输入，弹出时游戏输入暂停。其他引擎（`ui.mode=popup`）或初始化失败时回退到外部置顶弹窗；这种情况下独占全屏可能遮住窗口。
 
 ## 扫描 Steam
 
