@@ -152,6 +152,8 @@ struct SteamSnsAdapter::Impl {
     using FnRegisterCallback = void(__fastcall*)(void*, int);
     using FnUnregisterCallback = void(__fastcall*)(void*);
     using FnSteamApiRunCallbacks = void(__fastcall*)();
+    using FnSteamManualDispatchGetNextCallback = bool(__fastcall*)(int, void*);
+    using FnSteamManualDispatchFreeLastCallback = void(__fastcall*)(int);
     using FnSteamCreateLobby = uint64_t(__fastcall*)(void*, int, int);
 
     using FnLegacySendP2PPacket = bool(__fastcall*)(void*, uint64_t, const void*, uint32_t, int, int);
@@ -221,6 +223,10 @@ struct SteamSnsAdapter::Impl {
     FnRegisterCallback register_callback_original = nullptr;
     FnUnregisterCallback unregister_callback_original = nullptr;
     FnSteamApiRunCallbacks steamapi_run_callbacks_original = nullptr;
+    FnSteamManualDispatchGetNextCallback manual_get_next_original = nullptr;
+    FnSteamManualDispatchFreeLastCallback manual_free_last_original = nullptr;
+    std::atomic<bool> manual_synthetic_callback_active{false};
+    uint64_t manual_legacy_steam_id = 0;
     bool steam_lobby_hook_installed = false;
     FnSteamCreateLobby steam_create_lobby_original = nullptr;
     std::atomic<bool> legacy_poll_logged{false};
@@ -231,6 +237,7 @@ struct SteamSnsAdapter::Impl {
     std::mutex events_mutex;
     std::deque<SteamNetConnectionStatusChangedCallback_t> pending_events;
     std::deque<uint64_t> pending_legacy_requests;
+    std::deque<uint64_t> pending_manual_legacy_requests;
     struct EosRequestRegistration {
         uint64_t notification_id = 0;
         std::string local_user_id;
@@ -1281,6 +1288,55 @@ struct SteamSnsAdapter::Impl {
         }
     }
 
+    static bool __fastcall HookSteamManualDispatchGetNextCallback(int pipe, void* message_pointer) {
+        if (current == nullptr) return false;
+        if (message_pointer != nullptr) {
+            uint64_t steam_id = 0;
+            {
+                std::lock_guard<std::mutex> lock(current->events_mutex);
+                if (!current->pending_manual_legacy_requests.empty()) {
+                    steam_id = current->pending_manual_legacy_requests.front();
+                    current->pending_manual_legacy_requests.pop_front();
+                }
+            }
+            if (steam_id != 0) {
+                struct ManualDispatchCallbackMsg {
+                    int32_t steam_user;
+                    int32_t callback_id;
+                    uint8_t* parameter;
+                    int32_t parameter_size;
+                };
+                auto* message = reinterpret_cast<ManualDispatchCallbackMsg*>(message_pointer);
+                int32_t steam_user = 0;
+                HMODULE steam_module = GetModuleHandleW(L"steam_api64.dll");
+                if (steam_module != nullptr) {
+                    using FnGetHSteamUser = int(__cdecl*)();
+                    auto get_user = reinterpret_cast<FnGetHSteamUser>(
+                        GetProcAddress(steam_module, "SteamAPI_GetHSteamUser"));
+                    if (get_user != nullptr) steam_user = get_user();
+                }
+                current->manual_legacy_steam_id = steam_id;
+                message->steam_user = steam_user;
+                message->callback_id = kLegacySessionRequestCallback;
+                message->parameter = reinterpret_cast<uint8_t*>(&current->manual_legacy_steam_id);
+                message->parameter_size = static_cast<int32_t>(sizeof(uint64_t));
+                current->manual_synthetic_callback_active.store(true);
+                SLB_LOG_INFO("Steam manual dispatch: delivering P2PSessionRequest for %llu",
+                             static_cast<unsigned long long>(steam_id));
+                return true;
+            }
+        }
+        return current->manual_get_next_original != nullptr
+            ? current->manual_get_next_original(pipe, message_pointer)
+            : false;
+    }
+
+    static void __fastcall HookSteamManualDispatchFreeLastCallback(int pipe) {
+        if (current == nullptr) return;
+        if (current->manual_synthetic_callback_active.exchange(false)) return;
+        if (current->manual_free_last_original != nullptr) current->manual_free_last_original(pipe);
+    }
+
     void DispatchCallbacks() {
         std::deque<SteamNetConnectionStatusChangedCallback_t> events;
         std::deque<uint64_t> legacy_events;
@@ -1413,6 +1469,8 @@ struct SteamSnsAdapter::Impl {
         FARPROC register_proc = GetProcAddress(steam_module, "SteamAPI_RegisterCallback");
         FARPROC unregister_proc = GetProcAddress(steam_module, "SteamAPI_UnregisterCallback");
         FARPROC run_callbacks_proc = GetProcAddress(steam_module, "SteamAPI_RunCallbacks");
+        FARPROC manual_get_next_proc = GetProcAddress(steam_module, "SteamAPI_ManualDispatch_GetNextCallback");
+        FARPROC manual_free_last_proc = GetProcAddress(steam_module, "SteamAPI_ManualDispatch_FreeLastCallback");
         register_callback_original = reinterpret_cast<FnRegisterCallback>(register_proc);
         unregister_callback_original = reinterpret_cast<FnUnregisterCallback>(unregister_proc);
         steamapi_run_callbacks_original = reinterpret_cast<FnSteamApiRunCallbacks>(run_callbacks_proc);
@@ -1457,6 +1515,20 @@ struct SteamSnsAdapter::Impl {
                               reinterpret_cast<LPVOID>(&HookSteamApiRunCallbacks), &original) == MH_OK) {
                 steamapi_run_callbacks_original = reinterpret_cast<FnSteamApiRunCallbacks>(original);
                 MH_EnableHook(reinterpret_cast<LPVOID>(run_callbacks_proc));
+                ++hooked;
+            }
+            if (manual_get_next_proc != nullptr &&
+                MH_CreateHook(reinterpret_cast<LPVOID>(manual_get_next_proc),
+                              reinterpret_cast<LPVOID>(&HookSteamManualDispatchGetNextCallback), &original) == MH_OK) {
+                manual_get_next_original = reinterpret_cast<FnSteamManualDispatchGetNextCallback>(original);
+                MH_EnableHook(reinterpret_cast<LPVOID>(manual_get_next_proc));
+                ++hooked;
+            }
+            if (manual_free_last_proc != nullptr &&
+                MH_CreateHook(reinterpret_cast<LPVOID>(manual_free_last_proc),
+                              reinterpret_cast<LPVOID>(&HookSteamManualDispatchFreeLastCallback), &original) == MH_OK) {
+                manual_free_last_original = reinterpret_cast<FnSteamManualDispatchFreeLastCallback>(original);
+                MH_EnableHook(reinterpret_cast<LPVOID>(manual_free_last_proc));
                 ++hooked;
             }
         }
@@ -1750,6 +1822,8 @@ struct SteamSnsAdapter::Impl {
         std::lock_guard<std::mutex> lock(events_mutex);
         if (pending_legacy_requests.size() >= 1024) pending_legacy_requests.pop_front();
         pending_legacy_requests.push_back(steam_id);
+        if (pending_manual_legacy_requests.size() >= 1024) pending_manual_legacy_requests.pop_front();
+        pending_manual_legacy_requests.push_back(steam_id);
     }
 
     bool SendLegacyPacket(const std::shared_ptr<Connection>& connection, const void* data, uint32_t length, int channel) {
