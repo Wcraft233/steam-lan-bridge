@@ -15,7 +15,9 @@
 #include <imgui_impl_dx11.h>
 #include <imgui_impl_dx12.h>
 #include <imgui_impl_opengl3.h>
+#include <imgui_impl_vulkan.h>
 #include <imgui_impl_win32.h>
+#include <vulkan/vulkan.h>
 
 #include <algorithm>
 #include <chrono>
@@ -25,6 +27,9 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <thread>
+#include <unordered_map>
+#include <vector>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -72,6 +77,7 @@ enum class RendererKind {
     D3D11,
     D3D12,
     OpenGL,
+    Vulkan,
 };
 
 RendererKind g_renderer = RendererKind::None;
@@ -98,6 +104,77 @@ FnResizeBuffers g_resize_buffers_original = nullptr;
 std::atomic<bool> g_opengl_hook_attempted{false};
 using FnWglSwapBuffers = BOOL(WINAPI*)(HDC);
 FnWglSwapBuffers g_wgl_swap_original = nullptr;
+
+std::atomic<bool> g_vulkan_hook_attempted{false};
+HMODULE g_vulkan_module = nullptr;
+bool g_vulkan_backend_initialized = false;
+VkInstance g_vulkan_instance = VK_NULL_HANDLE;
+VkPhysicalDevice g_vulkan_physical_device = VK_NULL_HANDLE;
+VkDevice g_vulkan_device = VK_NULL_HANDLE;
+uint32_t g_vulkan_queue_family = UINT32_MAX;
+uint32_t g_vulkan_fallback_queue_family = UINT32_MAX;
+std::mutex g_vulkan_queue_mutex;
+std::unordered_map<uintptr_t, uint32_t> g_vulkan_queue_families;
+VkFormat g_vulkan_format = VK_FORMAT_UNDEFINED;
+VkExtent2D g_vulkan_extent{};
+VkSwapchainKHR g_vulkan_captured_swapchain = VK_NULL_HANDLE;
+VkSwapchainKHR g_vulkan_ready_swapchain = VK_NULL_HANDLE;
+VkRenderPass g_vulkan_render_pass = VK_NULL_HANDLE;
+std::vector<VkImage> g_vulkan_images;
+std::vector<VkImageView> g_vulkan_image_views;
+std::vector<VkFramebuffer> g_vulkan_framebuffers;
+VkCommandPool g_vulkan_command_pool = VK_NULL_HANDLE;
+VkCommandBuffer g_vulkan_command_buffer = VK_NULL_HANDLE;
+VkFence g_vulkan_fence = VK_NULL_HANDLE;
+
+PFN_vkCreateInstance g_vk_create_instance_original = nullptr;
+PFN_vkCreateDevice g_vk_create_device_original = nullptr;
+PFN_vkGetInstanceProcAddr g_vk_get_instance_proc_addr_original = nullptr;
+PFN_vkGetDeviceProcAddr g_vk_get_device_proc_addr_original = nullptr;
+PFN_vkCreateSwapchainKHR g_vk_create_swapchain_original = nullptr;
+PFN_vkQueuePresentKHR g_vk_queue_present_original = nullptr;
+PFN_vkGetDeviceQueue g_vk_get_device_queue_original = nullptr;
+PFN_vkGetDeviceQueue2 g_vk_get_device_queue2_original = nullptr;
+
+struct VulkanApi {
+    PFN_vkGetPhysicalDeviceQueueFamilyProperties get_queue_family_properties = nullptr;
+    PFN_vkGetSwapchainImagesKHR get_swapchain_images = nullptr;
+    PFN_vkCreateImageView create_image_view = nullptr;
+    PFN_vkDestroyImageView destroy_image_view = nullptr;
+    PFN_vkCreateRenderPass create_render_pass = nullptr;
+    PFN_vkDestroyRenderPass destroy_render_pass = nullptr;
+    PFN_vkCreateFramebuffer create_framebuffer = nullptr;
+    PFN_vkDestroyFramebuffer destroy_framebuffer = nullptr;
+    PFN_vkCreateCommandPool create_command_pool = nullptr;
+    PFN_vkDestroyCommandPool destroy_command_pool = nullptr;
+    PFN_vkAllocateCommandBuffers allocate_command_buffers = nullptr;
+    PFN_vkResetCommandBuffer reset_command_buffer = nullptr;
+    PFN_vkBeginCommandBuffer begin_command_buffer = nullptr;
+    PFN_vkEndCommandBuffer end_command_buffer = nullptr;
+    PFN_vkCmdBeginRenderPass cmd_begin_render_pass = nullptr;
+    PFN_vkCmdEndRenderPass cmd_end_render_pass = nullptr;
+    PFN_vkCmdSetViewport cmd_set_viewport = nullptr;
+    PFN_vkCmdSetScissor cmd_set_scissor = nullptr;
+    PFN_vkQueueSubmit queue_submit = nullptr;
+    PFN_vkCreateFence create_fence = nullptr;
+    PFN_vkDestroyFence destroy_fence = nullptr;
+    PFN_vkWaitForFences wait_for_fences = nullptr;
+    PFN_vkResetFences reset_fences = nullptr;
+    PFN_vkDeviceWaitIdle device_wait_idle = nullptr;
+};
+VulkanApi g_vulkan_api;
+
+VKAPI_ATTR VkResult VKAPI_CALL HookVkCreateInstance(const VkInstanceCreateInfo*, const VkAllocationCallbacks*,
+                                                    VkInstance*);
+VKAPI_ATTR VkResult VKAPI_CALL HookVkCreateDevice(VkPhysicalDevice, const VkDeviceCreateInfo*,
+                                                   const VkAllocationCallbacks*, VkDevice*);
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL HookVkGetInstanceProcAddr(VkInstance, const char*);
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL HookVkGetDeviceProcAddr(VkDevice, const char*);
+VKAPI_ATTR VkResult VKAPI_CALL HookVkCreateSwapchainKHR(VkDevice, const VkSwapchainCreateInfoKHR*,
+                                                         const VkAllocationCallbacks*, VkSwapchainKHR*);
+VKAPI_ATTR VkResult VKAPI_CALL HookVkQueuePresentKHR(VkQueue, const VkPresentInfoKHR*);
+VKAPI_ATTR void VKAPI_CALL HookVkGetDeviceQueue(VkDevice, uint32_t, uint32_t, VkQueue*);
+VKAPI_ATTR void VKAPI_CALL HookVkGetDeviceQueue2(VkDevice, const VkDeviceQueueInfo2*, VkQueue*);
 
 const char* T(const char* chinese, const char* english) {
     return g_use_chinese ? chinese : english;
@@ -551,12 +628,334 @@ bool RenderD3D12(IDXGISwapChain* swapchain) {
     return true;
 }
 
+PFN_vkVoidFunction LoadVulkanFunction(const char* name, void*) {
+    if (g_vulkan_module == nullptr || name == nullptr) return nullptr;
+    return reinterpret_cast<PFN_vkVoidFunction>(GetProcAddress(g_vulkan_module, name));
+}
+
+bool LoadVulkanApi() {
+    if (g_vulkan_module == nullptr) return false;
+    const auto load = [&](const char* name) -> PFN_vkVoidFunction {
+        return reinterpret_cast<PFN_vkVoidFunction>(GetProcAddress(g_vulkan_module, name));
+    };
+    g_vulkan_api.get_queue_family_properties = reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(
+        load("vkGetPhysicalDeviceQueueFamilyProperties"));
+    g_vulkan_api.get_swapchain_images = reinterpret_cast<PFN_vkGetSwapchainImagesKHR>(
+        load("vkGetSwapchainImagesKHR"));
+    g_vulkan_api.create_image_view = reinterpret_cast<PFN_vkCreateImageView>(load("vkCreateImageView"));
+    g_vulkan_api.destroy_image_view = reinterpret_cast<PFN_vkDestroyImageView>(load("vkDestroyImageView"));
+    g_vulkan_api.create_render_pass = reinterpret_cast<PFN_vkCreateRenderPass>(load("vkCreateRenderPass"));
+    g_vulkan_api.destroy_render_pass = reinterpret_cast<PFN_vkDestroyRenderPass>(load("vkDestroyRenderPass"));
+    g_vulkan_api.create_framebuffer = reinterpret_cast<PFN_vkCreateFramebuffer>(load("vkCreateFramebuffer"));
+    g_vulkan_api.destroy_framebuffer = reinterpret_cast<PFN_vkDestroyFramebuffer>(load("vkDestroyFramebuffer"));
+    g_vulkan_api.create_command_pool = reinterpret_cast<PFN_vkCreateCommandPool>(load("vkCreateCommandPool"));
+    g_vulkan_api.destroy_command_pool = reinterpret_cast<PFN_vkDestroyCommandPool>(load("vkDestroyCommandPool"));
+    g_vulkan_api.allocate_command_buffers = reinterpret_cast<PFN_vkAllocateCommandBuffers>(
+        load("vkAllocateCommandBuffers"));
+    g_vulkan_api.reset_command_buffer = reinterpret_cast<PFN_vkResetCommandBuffer>(load("vkResetCommandBuffer"));
+    g_vulkan_api.begin_command_buffer = reinterpret_cast<PFN_vkBeginCommandBuffer>(load("vkBeginCommandBuffer"));
+    g_vulkan_api.end_command_buffer = reinterpret_cast<PFN_vkEndCommandBuffer>(load("vkEndCommandBuffer"));
+    g_vulkan_api.cmd_begin_render_pass = reinterpret_cast<PFN_vkCmdBeginRenderPass>(load("vkCmdBeginRenderPass"));
+    g_vulkan_api.cmd_end_render_pass = reinterpret_cast<PFN_vkCmdEndRenderPass>(load("vkCmdEndRenderPass"));
+    g_vulkan_api.cmd_set_viewport = reinterpret_cast<PFN_vkCmdSetViewport>(load("vkCmdSetViewport"));
+    g_vulkan_api.cmd_set_scissor = reinterpret_cast<PFN_vkCmdSetScissor>(load("vkCmdSetScissor"));
+    g_vulkan_api.queue_submit = reinterpret_cast<PFN_vkQueueSubmit>(load("vkQueueSubmit"));
+    g_vulkan_api.create_fence = reinterpret_cast<PFN_vkCreateFence>(load("vkCreateFence"));
+    g_vulkan_api.destroy_fence = reinterpret_cast<PFN_vkDestroyFence>(load("vkDestroyFence"));
+    g_vulkan_api.wait_for_fences = reinterpret_cast<PFN_vkWaitForFences>(load("vkWaitForFences"));
+    g_vulkan_api.reset_fences = reinterpret_cast<PFN_vkResetFences>(load("vkResetFences"));
+    g_vulkan_api.device_wait_idle = reinterpret_cast<PFN_vkDeviceWaitIdle>(load("vkDeviceWaitIdle"));
+    return g_vulkan_api.get_queue_family_properties != nullptr &&
+           g_vulkan_api.get_swapchain_images != nullptr &&
+           g_vulkan_api.create_image_view != nullptr && g_vulkan_api.destroy_image_view != nullptr &&
+           g_vulkan_api.create_render_pass != nullptr && g_vulkan_api.destroy_render_pass != nullptr &&
+           g_vulkan_api.create_framebuffer != nullptr && g_vulkan_api.destroy_framebuffer != nullptr &&
+           g_vulkan_api.create_command_pool != nullptr && g_vulkan_api.destroy_command_pool != nullptr &&
+           g_vulkan_api.allocate_command_buffers != nullptr && g_vulkan_api.reset_command_buffer != nullptr &&
+           g_vulkan_api.begin_command_buffer != nullptr && g_vulkan_api.end_command_buffer != nullptr &&
+           g_vulkan_api.cmd_begin_render_pass != nullptr && g_vulkan_api.cmd_end_render_pass != nullptr &&
+           g_vulkan_api.cmd_set_viewport != nullptr && g_vulkan_api.cmd_set_scissor != nullptr &&
+           g_vulkan_api.queue_submit != nullptr && g_vulkan_api.create_fence != nullptr &&
+           g_vulkan_api.destroy_fence != nullptr && g_vulkan_api.wait_for_fences != nullptr &&
+           g_vulkan_api.reset_fences != nullptr && g_vulkan_api.device_wait_idle != nullptr;
+}
+
+BOOL CALLBACK FindGameWindowProc(HWND window, LPARAM parameter) {
+    DWORD process_id = 0;
+    GetWindowThreadProcessId(window, &process_id);
+    if (process_id == GetCurrentProcessId() && IsWindowVisible(window)) {
+        *reinterpret_cast<HWND*>(parameter) = window;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+HWND FindGameWindow() {
+    HWND window = nullptr;
+    EnumWindows(&FindGameWindowProc, reinterpret_cast<LPARAM>(&window));
+    return window != nullptr ? window : GetForegroundWindow();
+}
+
+void DestroyVulkanSwapchainResources() {
+    if (g_vulkan_device == VK_NULL_HANDLE) return;
+    if (g_vulkan_backend_initialized) {
+        ImGui_ImplVulkan_Shutdown();
+        g_vulkan_backend_initialized = false;
+    }
+    for (VkFramebuffer framebuffer : g_vulkan_framebuffers) {
+        if (framebuffer != VK_NULL_HANDLE && g_vulkan_api.destroy_framebuffer != nullptr) {
+            g_vulkan_api.destroy_framebuffer(g_vulkan_device, framebuffer, nullptr);
+        }
+    }
+    g_vulkan_framebuffers.clear();
+    for (VkImageView view : g_vulkan_image_views) {
+        if (view != VK_NULL_HANDLE && g_vulkan_api.destroy_image_view != nullptr) {
+            g_vulkan_api.destroy_image_view(g_vulkan_device, view, nullptr);
+        }
+    }
+    g_vulkan_image_views.clear();
+    g_vulkan_images.clear();
+    if (g_vulkan_render_pass != VK_NULL_HANDLE && g_vulkan_api.destroy_render_pass != nullptr) {
+        g_vulkan_api.destroy_render_pass(g_vulkan_device, g_vulkan_render_pass, nullptr);
+    }
+    g_vulkan_render_pass = VK_NULL_HANDLE;
+    g_vulkan_ready_swapchain = VK_NULL_HANDLE;
+}
+
+bool EnsureVulkanSwapchain() {
+    if (!LoadVulkanApi()) return false;
+    if (g_vulkan_device == VK_NULL_HANDLE || g_vulkan_captured_swapchain == VK_NULL_HANDLE ||
+        g_vulkan_format == VK_FORMAT_UNDEFINED || g_vulkan_extent.width == 0 || g_vulkan_extent.height == 0) {
+        return false;
+    }
+    if (g_vulkan_ready_swapchain == g_vulkan_captured_swapchain && g_vulkan_render_pass != VK_NULL_HANDLE) {
+        return true;
+    }
+    DestroyVulkanSwapchainResources();
+
+    uint32_t image_count = 0;
+    if (g_vulkan_api.get_swapchain_images(g_vulkan_device, g_vulkan_captured_swapchain, &image_count, nullptr) !=
+            VK_SUCCESS ||
+        image_count == 0) {
+        return false;
+    }
+    g_vulkan_images.resize(image_count);
+    if (g_vulkan_api.get_swapchain_images(g_vulkan_device, g_vulkan_captured_swapchain, &image_count,
+                                          g_vulkan_images.data()) != VK_SUCCESS) {
+        DestroyVulkanSwapchainResources();
+        return false;
+    }
+    image_count = static_cast<uint32_t>(g_vulkan_images.size());
+
+    VkAttachmentDescription attachment{};
+    attachment.format = g_vulkan_format;
+    attachment.samples = VK_SAMPLE_COUNT_1_BIT;
+    attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    attachment.initialLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    attachment.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    VkAttachmentReference color_reference{};
+    color_reference.attachment = 0;
+    color_reference.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    VkSubpassDescription subpass{};
+    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpass.colorAttachmentCount = 1;
+    subpass.pColorAttachments = &color_reference;
+    VkSubpassDependency dependency{};
+    dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
+    dependency.dstSubpass = 0;
+    dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    VkRenderPassCreateInfo render_pass_info{};
+    render_pass_info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+    render_pass_info.attachmentCount = 1;
+    render_pass_info.pAttachments = &attachment;
+    render_pass_info.subpassCount = 1;
+    render_pass_info.pSubpasses = &subpass;
+    render_pass_info.dependencyCount = 1;
+    render_pass_info.pDependencies = &dependency;
+    if (g_vulkan_api.create_render_pass(g_vulkan_device, &render_pass_info, nullptr, &g_vulkan_render_pass) !=
+        VK_SUCCESS) {
+        DestroyVulkanSwapchainResources();
+        return false;
+    }
+
+    g_vulkan_image_views.resize(image_count, VK_NULL_HANDLE);
+    for (uint32_t i = 0; i < image_count; ++i) {
+        VkImageViewCreateInfo view_info{};
+        view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        view_info.image = g_vulkan_images[i];
+        view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        view_info.format = g_vulkan_format;
+        view_info.components.r = VK_COMPONENT_SWIZZLE_IDENTITY;
+        view_info.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
+        view_info.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
+        view_info.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
+        view_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        view_info.subresourceRange.levelCount = 1;
+        view_info.subresourceRange.layerCount = 1;
+        if (g_vulkan_api.create_image_view(g_vulkan_device, &view_info, nullptr, &g_vulkan_image_views[i]) !=
+            VK_SUCCESS) {
+            DestroyVulkanSwapchainResources();
+            return false;
+        }
+    }
+    g_vulkan_framebuffers.resize(image_count, VK_NULL_HANDLE);
+    for (uint32_t i = 0; i < image_count; ++i) {
+        VkFramebufferCreateInfo framebuffer_info{};
+        framebuffer_info.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+        framebuffer_info.renderPass = g_vulkan_render_pass;
+        framebuffer_info.attachmentCount = 1;
+        framebuffer_info.pAttachments = &g_vulkan_image_views[i];
+        framebuffer_info.width = g_vulkan_extent.width;
+        framebuffer_info.height = g_vulkan_extent.height;
+        framebuffer_info.layers = 1;
+        if (g_vulkan_api.create_framebuffer(g_vulkan_device, &framebuffer_info, nullptr,
+                                            &g_vulkan_framebuffers[i]) != VK_SUCCESS) {
+            DestroyVulkanSwapchainResources();
+            return false;
+        }
+    }
+
+    if (g_vulkan_command_pool == VK_NULL_HANDLE) {
+        VkCommandPoolCreateInfo pool_info{};
+        pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+        pool_info.queueFamilyIndex = g_vulkan_queue_family;
+        pool_info.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+        if (g_vulkan_api.create_command_pool(g_vulkan_device, &pool_info, nullptr, &g_vulkan_command_pool) !=
+            VK_SUCCESS) {
+            return false;
+        }
+        VkCommandBufferAllocateInfo buffer_info{};
+        buffer_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        buffer_info.commandPool = g_vulkan_command_pool;
+        buffer_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        buffer_info.commandBufferCount = 1;
+        if (g_vulkan_api.allocate_command_buffers(g_vulkan_device, &buffer_info, &g_vulkan_command_buffer) !=
+            VK_SUCCESS) {
+            return false;
+        }
+    }
+    if (g_vulkan_fence == VK_NULL_HANDLE) {
+        VkFenceCreateInfo fence_info{};
+        fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+        fence_info.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+        if (g_vulkan_api.create_fence(g_vulkan_device, &fence_info, nullptr, &g_vulkan_fence) != VK_SUCCESS) {
+            return false;
+        }
+    }
+    g_vulkan_ready_swapchain = g_vulkan_captured_swapchain;
+    return true;
+}
+
+bool EnsureVulkanBackend(VkQueue queue, VkSwapchainKHR swapchain) {
+    if (g_vulkan_device == VK_NULL_HANDLE || queue == VK_NULL_HANDLE ||
+        g_vulkan_captured_swapchain == VK_NULL_HANDLE || swapchain != g_vulkan_captured_swapchain) {
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> queue_lock(g_vulkan_queue_mutex);
+        const auto found = g_vulkan_queue_families.find(reinterpret_cast<uintptr_t>(queue));
+        if (found != g_vulkan_queue_families.end()) g_vulkan_queue_family = found->second;
+        else if (g_vulkan_fallback_queue_family != UINT32_MAX) {
+            g_vulkan_queue_family = g_vulkan_fallback_queue_family;
+        }
+    }
+    std::lock_guard<std::mutex> lock(g_render_mutex);
+    if (g_imgui_initialized && g_renderer != RendererKind::Vulkan) return false;
+    if (g_vulkan_queue_family == UINT32_MAX) return false;
+    if (!EnsureVulkanSwapchain()) return false;
+    if (g_vulkan_images.size() < 2) return false;
+    const bool first_initialization = !g_imgui_initialized;
+    if (first_initialization) {
+        g_window = FindGameWindow();
+        if (g_window == nullptr) return false;
+        InitializeImGuiCommon();
+    }
+    if (!g_vulkan_backend_initialized) {
+        if (!ImGui_ImplVulkan_LoadFunctions(&LoadVulkanFunction, nullptr)) {
+            SLB_LOG_WARN("overlay: ImGui Vulkan function loading failed");
+            return false;
+        }
+        ImGui_ImplVulkan_InitInfo info{};
+        info.Instance = g_vulkan_instance;
+        info.PhysicalDevice = g_vulkan_physical_device;
+        info.Device = g_vulkan_device;
+        info.QueueFamily = g_vulkan_queue_family;
+        info.Queue = queue;
+        info.DescriptorPoolSize = 8;
+        info.RenderPass = g_vulkan_render_pass;
+        info.MinImageCount = static_cast<uint32_t>(g_vulkan_images.size());
+        info.ImageCount = static_cast<uint32_t>(g_vulkan_images.size());
+        info.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+        if (!ImGui_ImplVulkan_Init(&info)) {
+            SLB_LOG_WARN("overlay: ImGui Vulkan initialization failed");
+            return false;
+        }
+        g_vulkan_backend_initialized = true;
+    }
+    g_renderer = RendererKind::Vulkan;
+    g_imgui_initialized = true;
+    if (first_initialization) SLB_LOG_INFO("overlay: Vulkan ImGui initialized");
+    return true;
+}
+
+bool RenderVulkan(VkQueue queue, const VkPresentInfoKHR* present) {
+    if (present == nullptr || present->swapchainCount == 0 || present->pSwapchains == nullptr ||
+        present->pImageIndices == nullptr || g_vulkan_backend_initialized == false ||
+        g_vulkan_command_buffer == VK_NULL_HANDLE || g_vulkan_fence == VK_NULL_HANDLE ||
+        g_vulkan_render_pass == VK_NULL_HANDLE) {
+        return false;
+    }
+    const VkSwapchainKHR swapchain = present->pSwapchains[0];
+    if (swapchain != g_vulkan_captured_swapchain) return false;
+    const uint32_t image_index = present->pImageIndices[0];
+    if (image_index >= g_vulkan_framebuffers.size()) return false;
+    if (g_vulkan_api.reset_command_buffer(g_vulkan_command_buffer, 0) != VK_SUCCESS) return false;
+    VkCommandBufferBeginInfo begin_info{};
+    begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    if (g_vulkan_api.begin_command_buffer(g_vulkan_command_buffer, &begin_info) != VK_SUCCESS) return false;
+    VkRenderPassBeginInfo render_pass_info{};
+    render_pass_info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    render_pass_info.renderPass = g_vulkan_render_pass;
+    render_pass_info.framebuffer = g_vulkan_framebuffers[image_index];
+    render_pass_info.renderArea.extent = g_vulkan_extent;
+    render_pass_info.clearValueCount = 0;
+    g_vulkan_api.cmd_begin_render_pass(g_vulkan_command_buffer, &render_pass_info, VK_SUBPASS_CONTENTS_INLINE);
+    VkViewport viewport{};
+    viewport.width = static_cast<float>(g_vulkan_extent.width);
+    viewport.height = static_cast<float>(g_vulkan_extent.height);
+    viewport.maxDepth = 1.0f;
+    g_vulkan_api.cmd_set_viewport(g_vulkan_command_buffer, 0, 1, &viewport);
+    VkRect2D scissor{};
+    scissor.extent = g_vulkan_extent;
+    g_vulkan_api.cmd_set_scissor(g_vulkan_command_buffer, 0, 1, &scissor);
+    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), g_vulkan_command_buffer);
+    g_vulkan_api.cmd_end_render_pass(g_vulkan_command_buffer);
+    if (g_vulkan_api.end_command_buffer(g_vulkan_command_buffer) != VK_SUCCESS) return false;
+    VkSubmitInfo submit_info{};
+    submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    submit_info.commandBufferCount = 1;
+    submit_info.pCommandBuffers = &g_vulkan_command_buffer;
+    g_vulkan_api.reset_fences(g_vulkan_device, 1, &g_vulkan_fence);
+    if (g_vulkan_api.queue_submit(queue, 1, &submit_info, g_vulkan_fence) != VK_SUCCESS) return false;
+    return g_vulkan_api.wait_for_fences(g_vulkan_device, 1, &g_vulkan_fence, VK_TRUE, UINT64_MAX) == VK_SUCCESS;
+}
+
 struct OverlaySurface {
     IDXGISwapChain* swapchain = nullptr;
     HDC hdc = nullptr;
+    VkQueue vk_queue = VK_NULL_HANDLE;
+    const VkPresentInfoKHR* vk_present = nullptr;
 };
 
 bool EnsureImGui(IDXGISwapChain* swapchain);
+bool EnsureVulkanBackend(VkQueue queue, VkSwapchainKHR swapchain);
 
 bool EnsureOpenGL(HDC hdc) {
     std::lock_guard<std::mutex> lock(g_render_mutex);
@@ -579,6 +978,10 @@ bool EnsureOpenGL(HDC hdc) {
 }
 
 bool EnsureImGuiForSurface(const OverlaySurface& surface) {
+    if (surface.vk_present != nullptr) {
+        if (surface.vk_present->swapchainCount == 0 || surface.vk_present->pSwapchains == nullptr) return false;
+        return EnsureVulkanBackend(surface.vk_queue, surface.vk_present->pSwapchains[0]);
+    }
     if (surface.swapchain != nullptr) return EnsureImGui(surface.swapchain);
     return EnsureOpenGL(surface.hdc);
 }
@@ -686,6 +1089,8 @@ void RenderOverlayFrame(const OverlaySurface& surface) {
             ImGui_ImplDX12_NewFrame();
         } else if (g_renderer == RendererKind::OpenGL) {
             ImGui_ImplOpenGL3_NewFrame();
+        } else if (g_renderer == RendererKind::Vulkan) {
+            ImGui_ImplVulkan_NewFrame();
         } else {
             ImGui_ImplDX11_NewFrame();
         }
@@ -697,6 +1102,8 @@ void RenderOverlayFrame(const OverlaySurface& surface) {
             RenderD3D12(surface.swapchain);
         } else if (g_renderer == RendererKind::OpenGL) {
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+        } else if (g_renderer == RendererKind::Vulkan) {
+            RenderVulkan(surface.vk_queue, surface.vk_present);
         } else {
             g_context->OMSetRenderTargets(1, &g_render_target, nullptr);
             ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
@@ -721,6 +1128,124 @@ void RenderOverlayFrame(const OverlaySurface& surface) {
     }
     if (!prompt_active) g_prompt_active.store(false);
     if (!toast_active || toast_closed) g_toast_active.store(false);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL HookVkCreateInstance(const VkInstanceCreateInfo* create_info,
+                                                     const VkAllocationCallbacks* allocator, VkInstance* instance) {
+    if (g_vk_create_instance_original == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
+    const VkResult result = g_vk_create_instance_original(create_info, allocator, instance);
+    if (result == VK_SUCCESS && instance != nullptr) g_vulkan_instance = *instance;
+    return result;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL HookVkCreateDevice(VkPhysicalDevice physical_device,
+                                                   const VkDeviceCreateInfo* create_info,
+                                                   const VkAllocationCallbacks* allocator, VkDevice* device) {
+    if (g_vk_create_device_original == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
+    const VkResult result = g_vk_create_device_original(physical_device, create_info, allocator, device);
+    if (result != VK_SUCCESS || device == nullptr) return result;
+    g_vulkan_physical_device = physical_device;
+    g_vulkan_device = *device;
+    g_vulkan_fallback_queue_family = UINT32_MAX;
+    if (create_info != nullptr && create_info->pQueueCreateInfos != nullptr &&
+        create_info->queueCreateInfoCount > 0) {
+        g_vulkan_fallback_queue_family = create_info->pQueueCreateInfos[0].queueFamilyIndex;
+        if (g_vulkan_api.get_queue_family_properties != nullptr) {
+            uint32_t family_count = 0;
+            g_vulkan_api.get_queue_family_properties(physical_device, &family_count, nullptr);
+            if (family_count > 0) {
+                std::vector<VkQueueFamilyProperties> families(family_count);
+                g_vulkan_api.get_queue_family_properties(physical_device, &family_count, families.data());
+                for (uint32_t i = 0; i < create_info->queueCreateInfoCount; ++i) {
+                    const uint32_t family = create_info->pQueueCreateInfos[i].queueFamilyIndex;
+                    if (family < families.size() && (families[family].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0) {
+                        g_vulkan_fallback_queue_family = family;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    g_vulkan_queue_family = g_vulkan_fallback_queue_family;
+    return result;
+}
+
+VKAPI_ATTR void VKAPI_CALL HookVkGetDeviceQueue(VkDevice device, uint32_t queue_family_index, uint32_t queue_index,
+                                                VkQueue* queue) {
+    if (g_vk_get_device_queue_original == nullptr) return;
+    g_vk_get_device_queue_original(device, queue_family_index, queue_index, queue);
+    if (queue != nullptr && *queue != VK_NULL_HANDLE) {
+        std::lock_guard<std::mutex> lock(g_vulkan_queue_mutex);
+        g_vulkan_queue_families[reinterpret_cast<uintptr_t>(*queue)] = queue_family_index;
+    }
+}
+
+VKAPI_ATTR void VKAPI_CALL HookVkGetDeviceQueue2(VkDevice device, const VkDeviceQueueInfo2* queue_info,
+                                                 VkQueue* queue) {
+    if (g_vk_get_device_queue2_original == nullptr) return;
+    g_vk_get_device_queue2_original(device, queue_info, queue);
+    if (queue_info != nullptr && queue != nullptr && *queue != VK_NULL_HANDLE) {
+        std::lock_guard<std::mutex> lock(g_vulkan_queue_mutex);
+        g_vulkan_queue_families[reinterpret_cast<uintptr_t>(*queue)] = queue_info->queueFamilyIndex;
+    }
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL HookVkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreateInfoKHR* create_info,
+                                                        const VkAllocationCallbacks* allocator,
+                                                        VkSwapchainKHR* swapchain) {
+    if (g_vk_create_swapchain_original == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
+    const VkResult result = g_vk_create_swapchain_original(device, create_info, allocator, swapchain);
+    if (result == VK_SUCCESS && create_info != nullptr && swapchain != nullptr) {
+        g_vulkan_format = create_info->imageFormat;
+        g_vulkan_extent = create_info->imageExtent;
+        g_vulkan_captured_swapchain = *swapchain;
+        g_vulkan_ready_swapchain = VK_NULL_HANDLE;
+    }
+    return result;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL HookVkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* present_info) {
+    if (g_enabled.load() && present_info != nullptr && present_info->swapchainCount > 0) {
+        OverlaySurface surface;
+        surface.vk_queue = queue;
+        surface.vk_present = present_info;
+        RenderOverlayFrame(surface);
+    }
+    return g_vk_queue_present_original != nullptr
+        ? g_vk_queue_present_original(queue, present_info)
+        : VK_ERROR_DEVICE_LOST;
+}
+
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL HookVkGetInstanceProcAddr(VkInstance instance, const char* name) {
+    if (name != nullptr) {
+        if (std::strcmp(name, "vkCreateInstance") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&HookVkCreateInstance);
+        if (std::strcmp(name, "vkCreateDevice") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&HookVkCreateDevice);
+        if (std::strcmp(name, "vkCreateSwapchainKHR") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&HookVkCreateSwapchainKHR);
+        if (std::strcmp(name, "vkQueuePresentKHR") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&HookVkQueuePresentKHR);
+        if (std::strcmp(name, "vkGetDeviceQueue") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&HookVkGetDeviceQueue);
+        if (std::strcmp(name, "vkGetDeviceQueue2") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&HookVkGetDeviceQueue2);
+        if (std::strcmp(name, "vkGetInstanceProcAddr") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&HookVkGetInstanceProcAddr);
+        if (std::strcmp(name, "vkGetDeviceProcAddr") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&HookVkGetDeviceProcAddr);
+    }
+    return g_vk_get_instance_proc_addr_original != nullptr
+        ? g_vk_get_instance_proc_addr_original(instance, name)
+        : nullptr;
+}
+
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL HookVkGetDeviceProcAddr(VkDevice device, const char* name) {
+    if (name != nullptr) {
+        if (std::strcmp(name, "vkCreateInstance") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&HookVkCreateInstance);
+        if (std::strcmp(name, "vkCreateDevice") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&HookVkCreateDevice);
+        if (std::strcmp(name, "vkCreateSwapchainKHR") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&HookVkCreateSwapchainKHR);
+        if (std::strcmp(name, "vkQueuePresentKHR") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&HookVkQueuePresentKHR);
+        if (std::strcmp(name, "vkGetDeviceQueue") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&HookVkGetDeviceQueue);
+        if (std::strcmp(name, "vkGetDeviceQueue2") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&HookVkGetDeviceQueue2);
+        if (std::strcmp(name, "vkGetInstanceProcAddr") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&HookVkGetInstanceProcAddr);
+        if (std::strcmp(name, "vkGetDeviceProcAddr") == 0) return reinterpret_cast<PFN_vkVoidFunction>(&HookVkGetDeviceProcAddr);
+    }
+    return g_vk_get_device_proc_addr_original != nullptr
+        ? g_vk_get_device_proc_addr_original(device, name)
+        : nullptr;
 }
 
 HRESULT WINAPI HookPresent(IDXGISwapChain* swapchain, UINT sync_interval, UINT flags) {
@@ -850,6 +1375,13 @@ bool Initialize() {
     if (present_status != MH_OK) return false;
     g_enabled.store(true);
     SLB_LOG_INFO("overlay: D3D11/D3D12 Present hooks installed");
+    PollBackends();
+    std::thread([] {
+        for (;;) {
+            PollBackends();
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+    }).detach();
     return true;
 }
 
@@ -911,33 +1443,95 @@ void ShowLoadedToast(const std::string& version) {
     }
 }
 
-void PollBackends() {
-    if (!g_enabled.load()) return;
-    if (g_opengl_hook_attempted.load()) return;
-    HMODULE opengl_module = GetModuleHandleW(L"opengl32.dll");
-    if (opengl_module == nullptr) return;
-    if (g_opengl_hook_attempted.exchange(true)) return;
-
-    FARPROC proc = GetProcAddress(opengl_module, "wglSwapBuffers");
-    if (proc == nullptr) {
-        SLB_LOG_WARN("overlay: opengl32.dll has no wglSwapBuffers export");
-        return;
+bool TryInstallVulkanHooks(HMODULE module) {
+    g_vulkan_module = module;
+    if (!LoadVulkanApi()) {
+        SLB_LOG_WARN("overlay: Vulkan API symbols missing");
+        return false;
     }
     const MH_STATUS init_status = MH_Initialize();
     if (init_status != MH_OK && init_status != MH_ERROR_ALREADY_INITIALIZED) {
-        SLB_LOG_WARN("overlay: MinHook initialize failed for OpenGL: %s", MH_StatusToString(init_status));
-        return;
+        SLB_LOG_WARN("overlay: MinHook initialize failed for Vulkan: %s", MH_StatusToString(init_status));
+        return false;
     }
+    int installed = 0;
+    const auto hook = [&](const char* name, LPVOID detour, void** original) -> bool {
+        FARPROC proc = GetProcAddress(module, name);
+        if (proc == nullptr) return false;
+        LPVOID resolved = nullptr;
+        const MH_STATUS status = MH_CreateHook(reinterpret_cast<LPVOID>(proc), detour, &resolved);
+        if (status != MH_OK) {
+            SLB_LOG_WARN("overlay: could not hook Vulkan %s: %s", name, MH_StatusToString(status));
+            return false;
+        }
+        *original = resolved;
+        if (MH_EnableHook(reinterpret_cast<LPVOID>(proc)) != MH_OK) return false;
+        ++installed;
+        return true;
+    };
     LPVOID original = nullptr;
-    const MH_STATUS status = MH_CreateHook(reinterpret_cast<LPVOID>(proc),
-                                           reinterpret_cast<LPVOID>(&HookWglSwapBuffers), &original);
-    if (status != MH_OK) {
-        SLB_LOG_WARN("overlay: could not hook wglSwapBuffers: %s", MH_StatusToString(status));
-        return;
+    if (hook("vkCreateInstance", reinterpret_cast<LPVOID>(&HookVkCreateInstance), &original)) {
+        g_vk_create_instance_original = reinterpret_cast<PFN_vkCreateInstance>(original);
     }
-    g_wgl_swap_original = reinterpret_cast<FnWglSwapBuffers>(original);
-    const MH_STATUS enable_status = MH_EnableHook(reinterpret_cast<LPVOID>(proc));
-    SLB_LOG_INFO("overlay: OpenGL wglSwapBuffers hook installed (%s)", MH_StatusToString(enable_status));
+    if (hook("vkCreateDevice", reinterpret_cast<LPVOID>(&HookVkCreateDevice), &original)) {
+        g_vk_create_device_original = reinterpret_cast<PFN_vkCreateDevice>(original);
+    }
+    if (hook("vkGetInstanceProcAddr", reinterpret_cast<LPVOID>(&HookVkGetInstanceProcAddr), &original)) {
+        g_vk_get_instance_proc_addr_original = reinterpret_cast<PFN_vkGetInstanceProcAddr>(original);
+    }
+    if (hook("vkGetDeviceProcAddr", reinterpret_cast<LPVOID>(&HookVkGetDeviceProcAddr), &original)) {
+        g_vk_get_device_proc_addr_original = reinterpret_cast<PFN_vkGetDeviceProcAddr>(original);
+    }
+    if (hook("vkCreateSwapchainKHR", reinterpret_cast<LPVOID>(&HookVkCreateSwapchainKHR), &original)) {
+        g_vk_create_swapchain_original = reinterpret_cast<PFN_vkCreateSwapchainKHR>(original);
+    }
+    if (hook("vkQueuePresentKHR", reinterpret_cast<LPVOID>(&HookVkQueuePresentKHR), &original)) {
+        g_vk_queue_present_original = reinterpret_cast<PFN_vkQueuePresentKHR>(original);
+    }
+    if (hook("vkGetDeviceQueue", reinterpret_cast<LPVOID>(&HookVkGetDeviceQueue), &original)) {
+        g_vk_get_device_queue_original = reinterpret_cast<PFN_vkGetDeviceQueue>(original);
+    }
+    if (hook("vkGetDeviceQueue2", reinterpret_cast<LPVOID>(&HookVkGetDeviceQueue2), &original)) {
+        g_vk_get_device_queue2_original = reinterpret_cast<PFN_vkGetDeviceQueue2>(original);
+    }
+    SLB_LOG_INFO("overlay: Vulkan hooks installed (%d)", installed);
+    return installed > 0;
+}
+
+void PollBackends() {
+    if (!g_enabled.load()) return;
+    if (!g_opengl_hook_attempted.load()) {
+        HMODULE opengl_module = GetModuleHandleW(L"opengl32.dll");
+        if (opengl_module != nullptr && !g_opengl_hook_attempted.exchange(true)) {
+            FARPROC proc = GetProcAddress(opengl_module, "wglSwapBuffers");
+            if (proc == nullptr) {
+                SLB_LOG_WARN("overlay: opengl32.dll has no wglSwapBuffers export");
+            } else {
+                const MH_STATUS init_status = MH_Initialize();
+                if (init_status != MH_OK && init_status != MH_ERROR_ALREADY_INITIALIZED) {
+                    SLB_LOG_WARN("overlay: MinHook initialize failed for OpenGL: %s", MH_StatusToString(init_status));
+                } else {
+                    LPVOID original = nullptr;
+                    const MH_STATUS status = MH_CreateHook(reinterpret_cast<LPVOID>(proc),
+                                                           reinterpret_cast<LPVOID>(&HookWglSwapBuffers), &original);
+                    if (status == MH_OK) {
+                        g_wgl_swap_original = reinterpret_cast<FnWglSwapBuffers>(original);
+                        const MH_STATUS enable_status = MH_EnableHook(reinterpret_cast<LPVOID>(proc));
+                        SLB_LOG_INFO("overlay: OpenGL wglSwapBuffers hook installed (%s)",
+                                     MH_StatusToString(enable_status));
+                    } else {
+                        SLB_LOG_WARN("overlay: could not hook wglSwapBuffers: %s", MH_StatusToString(status));
+                    }
+                }
+            }
+        }
+    }
+    if (!g_vulkan_hook_attempted.load()) {
+        HMODULE vulkan_module = GetModuleHandleW(L"vulkan-1.dll");
+        if (vulkan_module != nullptr && !g_vulkan_hook_attempted.exchange(true)) {
+            TryInstallVulkanHooks(vulkan_module);
+        }
+    }
 }
 
 }  // namespace slb::overlay

@@ -53,6 +53,7 @@ add_library(slb_core STATIC
     third_party/imgui/backends/imgui_impl_dx11.cpp
     third_party/imgui/backends/imgui_impl_dx12.cpp
     third_party/imgui/backends/imgui_impl_opengl3.cpp
+    third_party/imgui/backends/imgui_impl_vulkan.cpp
     third_party/imgui/backends/imgui_impl_win32.cpp
 )
 slb_target_defaults(slb_core)
@@ -60,7 +61,9 @@ target_compile_definitions(slb_core PRIVATE SLB_VERSION="${PROJECT_VERSION}")
 target_include_directories(slb_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_include_directories(slb_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/minhook/include")
 target_include_directories(slb_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui"
-    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui/backends")
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui/backends"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vulkan/include")
+target_compile_definitions(slb_core PRIVATE IMGUI_IMPL_VULKAN_NO_PROTOTYPES VK_NO_PROTOTYPES)
 target_link_libraries(slb_core PUBLIC ws2_32 iphlpapi d3d11 d3d12 dxgi d3dcompiler dwmapi opengl32)
 
 add_library(SlbVersionProxy SHARED proxy/version_proxy.cpp)
