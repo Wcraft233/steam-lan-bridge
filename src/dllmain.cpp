@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include <filesystem>
+#include <fstream>
 #include <string>
 
 namespace {
@@ -42,6 +43,32 @@ DWORD WINAPI Bootstrap(LPVOID) {
     if (dll_dir.empty()) return 1;
 
     std::wstring config_path = slb::GetEnvWide(L"SLB_CONFIG");
+    if (config_path.empty()) {
+        std::ifstream pointer(std::filesystem::path(dll_dir) / L"slb_auto.txt", std::ios::binary);
+        if (pointer) {
+            bool marker = false;
+            std::wstring pointer_config;
+            std::string line;
+            bool first_line = true;
+            while (std::getline(pointer, line)) {
+                if (first_line) {
+                    first_line = false;
+                    if (line.size() >= 3 && static_cast<unsigned char>(line[0]) == 0xEF &&
+                        static_cast<unsigned char>(line[1]) == 0xBB &&
+                        static_cast<unsigned char>(line[2]) == 0xBF) {
+                        line.erase(0, 3);
+                    }
+                }
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                if (line == "SLB_AUTO_V1") {
+                    marker = true;
+                } else if (line.rfind("CONFIG=", 0) == 0) {
+                    pointer_config = slb::Utf8ToWide(line.substr(7));
+                }
+            }
+            if (marker) config_path = pointer_config;
+        }
+    }
     if (config_path.empty()) config_path = (std::filesystem::path(dll_dir) / L"slb_config.ini").wstring();
     config_path = MakeAbsolute(config_path);
 

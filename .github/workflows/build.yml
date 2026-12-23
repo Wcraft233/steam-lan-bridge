@@ -224,6 +224,19 @@ jobs:
             dist/SteamLanBridge-UE4SS.zip.sha256
           if-no-files-found: error
 
+      - name: Add loader payloads to GUI
+        shell: pwsh
+        run: |
+          foreach ($arch in @("x64", "x86")) {
+            $loaderDir = "dist/gui-release/payload/$arch/loaders"
+            New-Item -ItemType Directory -Force -Path $loaderDir | Out-Null
+            Copy-Item "dist/bepinex-build/SteamLanBridge.BepInEx5.dll" $loaderDir
+            Copy-Item "dist/melon-build/SteamLanBridge.MelonLoader.dll" $loaderDir
+            $ueDest = Join-Path $loaderDir "ue4ss/SteamLanBridge"
+            New-Item -ItemType Directory -Force -Path $ueDest | Out-Null
+            Copy-Item "integrations/ue4ss/SteamLanBridge/*" $ueDest -Recurse -Force
+          }
+
       - name: Package GUI
         shell: pwsh
         run: |

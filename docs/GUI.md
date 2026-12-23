@@ -15,7 +15,7 @@ GUI 从发布包 `SteamLanBridge-Gui-win-x64.zip` 运行，自包含 .NET 运行
 
 ## 联机时设置与临时配置
 
-安装模组后会在游戏 exe 所在目录放置自动注入代理，直接从 Steam / 桌面启动即可加载；不再先弹出设置窗口，也不再提供“编辑配置”按钮或用户本地配置文件。
+安装模组后会自动加载：检测到已安装的 BepInEx 5 / MelonLoader / UE4SS 时按对应插件形式安装；没有加载器时在游戏 exe 所在目录放置自动注入代理。直接从 Steam / 桌面启动即可加载；不再先弹出设置窗口，也不再提供“编辑配置”按钮或用户本地配置文件。
 
 程序会在启动前准备该游戏的内部临时配置：第一次使用默认值，之后读取上次保存的值。转发参数改为在抓取到联机行为时设置：
 
@@ -87,18 +87,18 @@ Unity / Unreal 游戏（`ui.mode=overlay`）在 D3D11 Present 上绘制 ImGui �
 ```
 
 - `state.json` 保存游戏库和安装状态。
-- 安装时按游戏版本复制 `payload/x64` 或 `payload/x86`（Win32）中的 DLL、启动器和 `version.dll` 自动注入代理，不再写入 `slb_config.ini`。
-- 安装或点击“启动游戏”时会准备 `installs\runtime\<游戏ID>.ini`（首次用默认值，之后读取上次设置）。自动注入会把同名 `version.dll` 和 `slb_auto.txt` 放到游戏 exe 所在目录；游戏加载 `version.dll` 时由代理设置 `SLB_CONFIG` 并加载安装目录里的 `SteamLanBridge.dll`。
-- 安装已完成时可直接从 Steam / 桌面启动；GUI 的“启动游戏”也会直接启动 exe。只有自动注入不可用时才回退到 `slb_launch.exe` 注入。之后抓取到建房/加入请求时弹窗修改参数并写回临时配置。日志 `slb.log` 与状态 `slb_status.txt` 仍写在安装目录。
+- 安装时按游戏版本复制 `payload/x64` 或 `payload/x86`（Win32）中的 DLL 和启动器，不再写入 `slb_config.ini`。检测到加载器时从 `payload/<arch>/loaders` 安装对应插件，并把原生 DLL 和 `slb_auto.txt` 放入插件目录；没有加载器时复制 `version.dll` 自动注入代理。
+- 安装或点击“启动游戏”时会准备 `installs\runtime\<游戏ID>.ini`（首次用默认值，之后读取上次设置）。无加载器时自动注入会把同名 `version.dll` 和 `slb_auto.txt` 放到游戏 exe 所在目录；代理设置 `SLB_CONFIG` 并加载安装目录里的 `SteamLanBridge.dll`。加载器模式下，原生 DLL 的 `DllMain` 会从同目录的 `slb_auto.txt` 读取配置路径。
+- 安装已完成时可直接从 Steam / 桌面启动；GUI 的“启动游戏”也会直接启动 exe。只有加载器模式和自动注入都不可用时才回退到 `slb_launch.exe` 注入。之后抓取到建房/加入请求时弹窗修改参数并写回临时配置。日志 `slb.log` 与状态 `slb_status.txt` 仍写在安装目录。
 - “打开安装目录”用于查看日志和状态文件。
-- “卸载模组”会删除 `%LOCALAPPDATA%\SteamLanBridge\installs\` 下由本程序管理的安装目录，以及游戏 exe 目录里由本程序写入的 `version.dll` 和 `slb_auto.txt`，并清除安装记录；临时配置保留，重新安装同一游戏后会读取上次设置。游戏本体和存档不受影响。若游戏正在使用 DLL，请先退出游戏再卸载。
+- “卸载模组”会删除 `%LOCALAPPDATA%\SteamLanBridge\installs\` 下由本程序管理的安装目录，以及游戏目录里由本程序写入的 `version.dll`、`slb_auto.txt` 或加载器插件目录，并清除安装记录；不会删除加载器本身。临时配置保留，重新安装同一游戏后会读取上次设置。游戏本体和存档不受影响。若游戏正在使用 DLL，请先退出游戏再卸载。
 - 设置环境变量 `SLB_DATA_DIR` 可以把 `state.json` 和 `installs` 放到其他目录；默认值为 `%LOCALAPPDATA%\SteamLanBridge`。
 
 ## 已知范围
 
 - 界面为中文，支持 Windows 10/11 x64；可管理 Win32 和 x64 游戏。
 - Steam / EOS P2P 接管在 x64 游戏中始终启用，没有关闭开关；旧版 Steam / EOS 接口见 [SNS_ADAPTER.md](SNS_ADAPTER.md) 和 [EOS_ADAPTER.md](EOS_ADAPTER.md)。
-- GUI 管理直连桥、配置、日志和 Steam 扫描；BepInEx 5 / UE4SS 外壳见 [INTEGRATIONS.md](INTEGRATIONS.md)。
+- GUI 管理直连桥、配置、日志和 Steam 扫描；BepInEx 5 / MelonLoader / UE4SS 外壳见 [INTEGRATIONS.md](INTEGRATIONS.md)。
 - 扫描和安装依赖本机 Steam 文件与本地磁盘，不联网下载游戏或模组。
 
 ## 测试

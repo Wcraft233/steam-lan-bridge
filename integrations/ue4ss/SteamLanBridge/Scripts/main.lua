@@ -4,7 +4,9 @@
 
 local source = debug.getinfo(1, "S").source
 local scriptPath = source:sub(1, 1) == "@" and source:sub(2) or source
-local modDir = scriptPath:match("^(.*[\\/])") or ".\\"
+local scriptDir = scriptPath:match("^(.*[\\/])") or ".\\"
+local parentDir = scriptDir:match("^(.*)[\\/]Scripts[\\/]$")
+local modDir = parentDir and (parentDir .. "\\") or scriptDir
 local dllPath = modDir .. "SteamLanBridge.dll"
 
 local loader, loadError = package.loadlib(dllPath, "luaopen_slb")

@@ -15,6 +15,7 @@ internal static class Program
         Run("engine probes", TestEngineProbes);
         Run("Steam library scan", TestSteamScan);
         Run("mod install and uninstall", TestInstallAndUninstall);
+        Run("loader detection and loader install", TestLoaderInstall);
         Run("state round-trip", TestStateRoundTrip);
         Run("config editor round-trip", TestConfigRoundTrip);
         Run("bridge status reader", TestBridgeStatusReader);
@@ -259,6 +260,82 @@ internal static class Program
         }
     }
 
+    private static void TestLoaderInstall()
+    {
+        string root = NewTempDirectory();
+        try
+        {
+            string payloadRoot = Path.Combine(root, "payload");
+            foreach (string arch in new[] { "x64", "x86" })
+            {
+                string directory = Path.Combine(payloadRoot, arch);
+                Directory.CreateDirectory(directory);
+                File.WriteAllText(Path.Combine(directory, ModInstaller.DllFileName), arch + " dll");
+                File.WriteAllText(Path.Combine(directory, ModInstaller.LauncherFileName), arch + " launcher");
+                File.WriteAllText(Path.Combine(directory, ModInstaller.ProxyFileName), arch + " proxy");
+                string loaderDirectory = Path.Combine(directory, "loaders");
+                Directory.CreateDirectory(loaderDirectory);
+                File.WriteAllText(Path.Combine(loaderDirectory, ModInstaller.BepInExPluginFileName), "bepinex plugin");
+                File.WriteAllText(Path.Combine(loaderDirectory, ModInstaller.MelonLoaderPluginFileName), "melon plugin");
+                string ueDirectory = Path.Combine(loaderDirectory, "ue4ss", "SteamLanBridge", "Scripts");
+                Directory.CreateDirectory(ueDirectory);
+                File.WriteAllText(Path.Combine(ueDirectory, "main.lua"), "return true");
+                File.WriteAllText(Path.Combine(ueDirectory, "..", "enabled.txt"), string.Empty);
+            }
+
+            string gameDirectory = Path.Combine(root, "BepInEx Game");
+            Directory.CreateDirectory(Path.Combine(gameDirectory, "BepInEx", "core"));
+            File.WriteAllText(Path.Combine(gameDirectory, "BepInEx", "core", "BepInEx.dll"), "fake core");
+            string exePath = Path.Combine(gameDirectory, "Game.exe");
+            WritePe(exePath, 0x8664);
+            GameEntry game = new()
+            {
+                Id = "steam:100",
+                Name = "Unity Loader Game",
+                Source = GameSource.Steam,
+                ExecutablePath = exePath,
+                Bitness = GameBitness.X64,
+                EngineName = "Unity",
+            };
+            string installsRoot = Path.Combine(root, "installs");
+            ModInstaller.Install(game, payloadRoot, installsRoot);
+            Check(game.LoaderName == "BepInEx 5", "BepInEx 5 was not detected for installation");
+            Check(!File.Exists(Path.Combine(gameDirectory, ModInstaller.ProxyFileName)),
+                "loader install should not write version.dll");
+            string pluginDirectory = Path.Combine(gameDirectory, "BepInEx", "plugins", "SteamLanBridge");
+            Check(File.Exists(Path.Combine(pluginDirectory, ModInstaller.BepInExPluginFileName)),
+                "BepInEx plugin was not installed");
+            Check(File.Exists(Path.Combine(pluginDirectory, ModInstaller.DllFileName)),
+                "native DLL was not copied next to the BepInEx plugin");
+            Check(File.Exists(Path.Combine(pluginDirectory, ModInstaller.AutoInjectPointerFileName)),
+                "loader install pointer missing");
+            Check(ModInstaller.IsLoaderFormReady(game), "loader install was not recognized");
+            Check(!ModInstaller.IsAutoInjectReady(game), "loader install should not be treated as version.dll install");
+            BridgeSettings settings = BridgeConfigFile.Load(game.ConfigPath);
+            Check(settings.UiMode == "overlay", "Unity loader game should use the in-game overlay UI");
+
+            ModInstaller.Uninstall(game, installsRoot);
+            Check(!Directory.Exists(pluginDirectory), "uninstall left the loader plugin behind");
+            Check(Directory.Exists(Path.Combine(gameDirectory, "BepInEx")), "uninstall removed the loader itself");
+            Check(game.LoaderName.Length == 0, "uninstall did not clear loader name");
+
+            string melonDirectory = Path.Combine(root, "melon");
+            Directory.CreateDirectory(Path.Combine(melonDirectory, "MelonLoader"));
+            File.WriteAllText(Path.Combine(melonDirectory, "MelonLoader", "MelonLoader.dll"), "fake");
+            ModLoaderInfo? melon = ModLoaderDetector.Detect(Path.Combine(melonDirectory, "Game.exe"));
+            Check(melon?.Kind == ModLoaderKind.MelonLoader, "MelonLoader detection failed");
+
+            string ueDirectoryRoot = Path.Combine(root, "ue");
+            Directory.CreateDirectory(Path.Combine(ueDirectoryRoot, "ue4ss", "Mods"));
+            ModLoaderInfo? ue = ModLoaderDetector.Detect(Path.Combine(ueDirectoryRoot, "Game.exe"));
+            Check(ue?.Kind == ModLoaderKind.UE4SS, "UE4SS detection failed");
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
     private static void TestStateRoundTrip()
     {
         string root = NewTempDirectory();
@@ -360,10 +437,10 @@ internal static class Program
         try
         {
             string path = Path.Combine(root, "slb_status.txt");
-            File.WriteAllText(path, "SteamLanBridge 0.17.0\npid=1234\ntcp.active_connections=2\nudp.active_sessions=1\nsteam.adapter.connections=3\ntcp.bytes_forwarded=10\n");
+            File.WriteAllText(path, "SteamLanBridge 0.18.0\npid=1234\ntcp.active_connections=2\nudp.active_sessions=1\nsteam.adapter.connections=3\ntcp.bytes_forwarded=10\n");
             BridgeActivitySnapshot active = BridgeStatusReader.Read(path);
             Check(active.TcpConnections == 2 && active.UdpSessions == 1 && active.SteamAdapterConnections == 3 && active.Pid == 1234, "status fields were not parsed");
-            Check(active.Version == "0.17.0", "status version was not parsed");
+            Check(active.Version == "0.18.0", "status version was not parsed");
             Check(active.IsActive && active.Describe().Contains("TCP 2 个连接", StringComparison.Ordinal), "active status summary incorrect");
             Check(active.Describe().Contains("Steam 接管 3 个连接", StringComparison.Ordinal), "adapter connection summary incorrect");
             File.WriteAllText(path, "pid=1234\ntcp.active_connections=0\nudp.active_sessions=0\nsteam.adapter.connections=1\n");

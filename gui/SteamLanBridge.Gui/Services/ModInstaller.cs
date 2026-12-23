@@ -9,6 +9,8 @@ public static class ModInstaller
     public const string LauncherFileName = "slb_launch.exe";
     public const string ProxyFileName = "version.dll";
     public const string AutoInjectPointerFileName = "slb_auto.txt";
+    public const string BepInExPluginFileName = "SteamLanBridge.BepInEx5.dll";
+    public const string MelonLoaderPluginFileName = "SteamLanBridge.MelonLoader.dll";
     private const string AutoInjectMarker = "SLB_AUTO_V1";
 
     public static string InstallDirectoryFor(string installsRoot, string gameId)
@@ -77,14 +79,27 @@ public static class ModInstaller
         string dllSource = Path.Combine(sourceDirectory, DllFileName);
         string launcherSource = Path.Combine(sourceDirectory, LauncherFileName);
         string proxySource = Path.Combine(sourceDirectory, ProxyFileName);
-        if (!File.Exists(dllSource) || !File.Exists(launcherSource) || !File.Exists(proxySource))
+        if (!File.Exists(dllSource) || !File.Exists(launcherSource))
         {
             throw new FileNotFoundException($"安装包缺少 {arch} 模组文件。请使用完整的 SteamLanBridge GUI 发布包运行。");
         }
 
+        ModLoaderInfo? loader = ModLoaderDetector.Detect(game);
+        if (loader is not null)
+        {
+            if (!LoaderPayloadExists(loader, sourceDirectory))
+            {
+                throw new FileNotFoundException($"安装包缺少 {loader.Name} 模组文件。请使用完整的 SteamLanBridge GUI 发布包运行。");
+            }
+        }
+        else if (!File.Exists(proxySource))
+        {
+            throw new FileNotFoundException($"安装包缺少 {ProxyFileName} 自动注入文件。请使用完整的 SteamLanBridge GUI 发布包运行。");
+        }
+
         string proxyPath = AutoInjectProxyPath(game);
         string pointerPath = AutoInjectPointerPath(game);
-        if (File.Exists(proxyPath) && !IsOurAutoInjectPointer(pointerPath))
+        if (loader is null && File.Exists(proxyPath) && !IsOurAutoInjectPointer(pointerPath))
         {
             throw new InvalidOperationException("游戏目录已有 version.dll，无法安装自动注入。请先移除冲突的 version.dll，或使用 GUI 的“启动游戏”启动。");
         }
@@ -110,28 +125,16 @@ public static class ModInstaller
             game.InstallArch = arch;
             PrepareRuntimeConfig(game);
 
-            bool hadProxy = File.Exists(proxyPath);
-            File.Copy(proxySource, proxyPath, true);
-            try
+            if (loader is not null)
             {
-                string pointer = AutoInjectMarker + "\n" +
-                                 "DLL=" + Path.Combine(installDirectory, DllFileName) + "\n" +
-                                 "CONFIG=" + game.ConfigPath + "\n";
-                File.WriteAllText(pointerPath, pointer, new UTF8Encoding(false));
+                InstallLoaderPlugin(game, loader, sourceDirectory);
+                game.LoaderName = loader.Name;
+                RemoveAutoInject(game);
             }
-            catch
+            else
             {
-                if (!hadProxy)
-                {
-                    try
-                    {
-                        File.Delete(proxyPath);
-                    }
-                    catch (Exception cleanupError) when (cleanupError is IOException or UnauthorizedAccessException)
-                    {
-                    }
-                }
-                throw;
+                InstallVersionProxy(game, sourceDirectory);
+                game.LoaderName = ProxyFileName;
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -147,6 +150,7 @@ public static class ModInstaller
             try
             {
                 RemoveAutoInject(game);
+                RemoveLoaderPlugin(game);
             }
             catch (Exception cleanupError) when (cleanupError is IOException or UnauthorizedAccessException)
             {
@@ -154,6 +158,7 @@ public static class ModInstaller
             game.InstallDir = null;
             game.InstalledAtUtc = null;
             game.InstallArch = null;
+            game.LoaderName = string.Empty;
             throw new IOException("无法写入安装目录或游戏目录。请检查写入权限，并先退出游戏后重试。", ex);
         }
     }
@@ -172,6 +177,7 @@ public static class ModInstaller
         try
         {
             RemoveAutoInject(game);
+            RemoveLoaderPlugin(game);
             if (Directory.Exists(directory)) Directory.Delete(directory, true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -182,6 +188,7 @@ public static class ModInstaller
         game.InstallDir = null;
         game.InstalledAtUtc = null;
         game.InstallArch = null;
+        game.LoaderName = string.Empty;
     }
 
     public static void Launch(GameEntry game)
@@ -193,7 +200,7 @@ public static class ModInstaller
         }
         if (!File.Exists(game.ExecutablePath)) throw new FileNotFoundException("找不到游戏可执行文件。");
 
-        if (IsAutoInjectReady(game))
+        if (IsAutoInjectReady(game) || IsLoaderFormReady(game))
         {
             ProcessStartInfo directStart = new(game.ExecutablePath)
             {
@@ -225,6 +232,128 @@ public static class ModInstaller
         IsOurAutoInjectPointer(AutoInjectPointerPath(game)) &&
         File.Exists(AutoInjectProxyPath(game));
 
+    public static bool IsLoaderFormReady(GameEntry game)
+    {
+        ModLoaderInfo? loader = ModLoaderDetector.Detect(game);
+        if (loader is null) return false;
+        string pointer = Path.Combine(loader.PluginDirectory, AutoInjectPointerFileName);
+        if (!IsOurAutoInjectPointer(pointer) ||
+            !File.Exists(Path.Combine(loader.PluginDirectory, DllFileName)))
+        {
+            return false;
+        }
+        return loader.Kind switch
+        {
+            ModLoaderKind.BepInEx5 => File.Exists(Path.Combine(loader.PluginDirectory, BepInExPluginFileName)),
+            ModLoaderKind.MelonLoader => File.Exists(Path.Combine(loader.PluginDirectory, MelonLoaderPluginFileName)),
+            ModLoaderKind.UE4SS => File.Exists(Path.Combine(loader.PluginDirectory, "Scripts", "main.lua")),
+            _ => false,
+        };
+    }
+
+    private static void WriteAutoInjectPointer(string pointerPath, GameEntry game)
+    {
+        string pointer = AutoInjectMarker + "\n" +
+                         "DLL=" + Path.Combine(game.InstallDir!, DllFileName) + "\n" +
+                         "CONFIG=" + game.ConfigPath + "\n";
+        File.WriteAllText(pointerPath, pointer, new UTF8Encoding(false));
+    }
+
+    private static void InstallVersionProxy(GameEntry game, string sourceDirectory)
+    {
+        string proxySource = Path.Combine(sourceDirectory, ProxyFileName);
+        string proxyPath = AutoInjectProxyPath(game);
+        string pointerPath = AutoInjectPointerPath(game);
+        bool hadProxy = File.Exists(proxyPath);
+        try
+        {
+            File.Copy(proxySource, proxyPath, true);
+            WriteAutoInjectPointer(pointerPath, game);
+        }
+        catch
+        {
+            if (!hadProxy)
+            {
+                try
+                {
+                    if (File.Exists(proxyPath)) File.Delete(proxyPath);
+                }
+                catch (Exception cleanupError) when (cleanupError is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+            throw;
+        }
+    }
+
+    private static bool LoaderPayloadExists(ModLoaderInfo loader, string sourceDirectory)
+    {
+        string loaderRoot = Path.Combine(sourceDirectory, "loaders");
+        return loader.Kind switch
+        {
+            ModLoaderKind.BepInEx5 => File.Exists(Path.Combine(loaderRoot, BepInExPluginFileName)),
+            ModLoaderKind.MelonLoader => File.Exists(Path.Combine(loaderRoot, MelonLoaderPluginFileName)),
+            ModLoaderKind.UE4SS => File.Exists(Path.Combine(loaderRoot, "ue4ss", "SteamLanBridge", "Scripts", "main.lua")),
+            _ => false,
+        };
+    }
+
+    private static void InstallLoaderPlugin(GameEntry game, ModLoaderInfo loader, string sourceDirectory)
+    {
+        string loaderRoot = Path.Combine(sourceDirectory, "loaders");
+        string pluginDirectory = loader.PluginDirectory;
+        bool existed = Directory.Exists(pluginDirectory);
+        try
+        {
+            Directory.CreateDirectory(pluginDirectory);
+            switch (loader.Kind)
+            {
+                case ModLoaderKind.BepInEx5:
+                    File.Copy(Path.Combine(loaderRoot, BepInExPluginFileName),
+                        Path.Combine(pluginDirectory, BepInExPluginFileName), true);
+                    break;
+                case ModLoaderKind.MelonLoader:
+                    File.Copy(Path.Combine(loaderRoot, MelonLoaderPluginFileName),
+                        Path.Combine(pluginDirectory, MelonLoaderPluginFileName), true);
+                    break;
+                case ModLoaderKind.UE4SS:
+                    CopyDirectory(Path.Combine(loaderRoot, "ue4ss", "SteamLanBridge"), pluginDirectory);
+                    break;
+                default:
+                    throw new InvalidOperationException("不支持的模组加载器。");
+            }
+            File.Copy(Path.Combine(game.InstallDir!, DllFileName), Path.Combine(pluginDirectory, DllFileName), true);
+            WriteAutoInjectPointer(Path.Combine(pluginDirectory, AutoInjectPointerFileName), game);
+        }
+        catch
+        {
+            if (!existed)
+            {
+                try
+                {
+                    if (Directory.Exists(pluginDirectory)) Directory.Delete(pluginDirectory, true);
+                }
+                catch (Exception cleanupError) when (cleanupError is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+            throw;
+        }
+    }
+
+    private static void CopyDirectory(string source, string destination)
+    {
+        Directory.CreateDirectory(destination);
+        foreach (string file in Directory.EnumerateFiles(source))
+        {
+            File.Copy(file, Path.Combine(destination, Path.GetFileName(file)), true);
+        }
+        foreach (string directory in Directory.EnumerateDirectories(source))
+        {
+            CopyDirectory(directory, Path.Combine(destination, Path.GetFileName(directory)));
+        }
+    }
+
     private static bool IsOurAutoInjectPointer(string path)
     {
         try
@@ -247,6 +376,15 @@ public static class ModInstaller
         string proxyPath = AutoInjectProxyPath(game);
         if (File.Exists(proxyPath)) File.Delete(proxyPath);
         File.Delete(pointerPath);
+    }
+
+    private static void RemoveLoaderPlugin(GameEntry game)
+    {
+        ModLoaderInfo? loader = ModLoaderDetector.Detect(game);
+        if (loader is null) return;
+        string pointerPath = Path.Combine(loader.PluginDirectory, AutoInjectPointerFileName);
+        if (!IsOurAutoInjectPointer(pointerPath)) return;
+        if (Directory.Exists(loader.PluginDirectory)) Directory.Delete(loader.PluginDirectory, true);
     }
 
     public static void OpenInstallFolder(GameEntry game)

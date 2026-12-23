@@ -102,6 +102,7 @@ internal sealed class DetailsView : UserControl
 
         List<string> meta = new() { game.BitnessLabel, "引擎 " + game.EngineLabel };
         if (game.IsInstalled) meta.Add("已安装");
+        if (game.IsInstalled && !string.IsNullOrWhiteSpace(game.LoaderName)) meta.Add("加载器 " + game.LoaderName);
         else if (!game.IsAvailable) meta.Add("可执行文件不存在");
         else if (!game.CanInstall) meta.Add("当前安装包仅支持 x64 / Win32");
         else meta.Add("未安装");

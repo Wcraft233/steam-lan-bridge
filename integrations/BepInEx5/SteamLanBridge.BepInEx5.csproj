@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>SteamLanBridge.BepInEx5</AssemblyName>
     <RootNamespace>SteamLanBridge.BepInEx5</RootNamespace>
-    <Version>0.17.0</Version>
+    <Version>0.18.0</Version>
     <RestoreAdditionalProjectSources>https://nuget.bepinex.dev/v3/index.json</RestoreAdditionalProjectSources>
   </PropertyGroup>
   <ItemGroup>
