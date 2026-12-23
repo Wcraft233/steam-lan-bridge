@@ -1410,27 +1410,58 @@ struct SteamSnsAdapter::Impl {
 
     void InstallCallbackHooks(HMODULE steam_module) {
         if (callback_hooks_installed) return;
-        register_callback_original = reinterpret_cast<FnRegisterCallback>(
-            GetProcAddress(steam_module, "SteamAPI_RegisterCallback"));
-        unregister_callback_original = reinterpret_cast<FnUnregisterCallback>(
-            GetProcAddress(steam_module, "SteamAPI_UnregisterCallback"));
-        steamapi_run_callbacks_original = reinterpret_cast<FnSteamApiRunCallbacks>(
-            GetProcAddress(steam_module, "SteamAPI_RunCallbacks"));
+        FARPROC register_proc = GetProcAddress(steam_module, "SteamAPI_RegisterCallback");
+        FARPROC unregister_proc = GetProcAddress(steam_module, "SteamAPI_UnregisterCallback");
+        FARPROC run_callbacks_proc = GetProcAddress(steam_module, "SteamAPI_RunCallbacks");
+        register_callback_original = reinterpret_cast<FnRegisterCallback>(register_proc);
+        unregister_callback_original = reinterpret_cast<FnUnregisterCallback>(unregister_proc);
+        steamapi_run_callbacks_original = reinterpret_cast<FnSteamApiRunCallbacks>(run_callbacks_proc);
         int patched = 0;
-        if (register_callback_original != nullptr) {
+        if (register_proc != nullptr) {
             patched += PatchAllModuleIats("SteamAPI_RegisterCallback", reinterpret_cast<void*>(&HookSteamRegisterCallback),
                                           reinterpret_cast<void*>(register_callback_original));
         }
-        if (unregister_callback_original != nullptr) {
+        if (unregister_proc != nullptr) {
             patched += PatchAllModuleIats("SteamAPI_UnregisterCallback", reinterpret_cast<void*>(&HookSteamUnregisterCallback),
                                           reinterpret_cast<void*>(unregister_callback_original));
         }
-        if (steamapi_run_callbacks_original != nullptr) {
+        if (run_callbacks_proc != nullptr) {
             patched += PatchAllModuleIats("SteamAPI_RunCallbacks", reinterpret_cast<void*>(&HookSteamApiRunCallbacks),
                                           reinterpret_cast<void*>(steamapi_run_callbacks_original));
         }
+        // Steamworks.NET (used by Facepunch and therefore PlateUp) reaches
+        // these exports through CLR P/Invoke, so module IAT patching sees zero
+        // entries. Hook the steam_api64.dll exports themselves.
+        int hooked = 0;
+        const MH_STATUS init_status = MH_Initialize();
+        if (init_status != MH_OK && init_status != MH_ERROR_ALREADY_INITIALIZED) {
+            SLB_LOG_WARN("MinHook initialize failed for Steam callbacks: %s", MH_StatusToString(init_status));
+        } else {
+            LPVOID original = nullptr;
+            if (register_proc != nullptr &&
+                MH_CreateHook(reinterpret_cast<LPVOID>(register_proc),
+                              reinterpret_cast<LPVOID>(&HookSteamRegisterCallback), &original) == MH_OK) {
+                register_callback_original = reinterpret_cast<FnRegisterCallback>(original);
+                MH_EnableHook(reinterpret_cast<LPVOID>(register_proc));
+                ++hooked;
+            }
+            if (unregister_proc != nullptr &&
+                MH_CreateHook(reinterpret_cast<LPVOID>(unregister_proc),
+                              reinterpret_cast<LPVOID>(&HookSteamUnregisterCallback), &original) == MH_OK) {
+                unregister_callback_original = reinterpret_cast<FnUnregisterCallback>(original);
+                MH_EnableHook(reinterpret_cast<LPVOID>(unregister_proc));
+                ++hooked;
+            }
+            if (run_callbacks_proc != nullptr &&
+                MH_CreateHook(reinterpret_cast<LPVOID>(run_callbacks_proc),
+                              reinterpret_cast<LPVOID>(&HookSteamApiRunCallbacks), &original) == MH_OK) {
+                steamapi_run_callbacks_original = reinterpret_cast<FnSteamApiRunCallbacks>(original);
+                MH_EnableHook(reinterpret_cast<LPVOID>(run_callbacks_proc));
+                ++hooked;
+            }
+        }
         callback_hooks_installed = true;
-        SLB_LOG_INFO("Steam SNS callback hook installed: %d IAT entries patched", patched);
+        SLB_LOG_INFO("Steam callback hooks: %d via MinHook, %d IAT entries patched", hooked, patched);
     }
 
     void InstallSteamLobbyHook(HMODULE module) {
