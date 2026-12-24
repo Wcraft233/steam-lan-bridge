@@ -4,7 +4,7 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 
-[assembly: MelonInfo(typeof(SteamLanBridge.MelonLoader.Plugin), "SteamLanBridge", "0.22.2", "Wcraft233")]
+[assembly: MelonInfo(typeof(SteamLanBridge.MelonLoader.Plugin), "SteamLanBridge", "0.22.3", "Wcraft233")]
 
 namespace SteamLanBridge.MelonLoader;
 

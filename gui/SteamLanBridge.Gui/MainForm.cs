@@ -9,8 +9,7 @@ public sealed class MainForm : Form
     private readonly EngineDetector _engineDetector = new();
     private readonly Button _scanButton;
     private readonly Button _addButton;
-    private readonly TextBox _searchBox;
-    private readonly ComboBox _sortComboBox;
+    private readonly SearchBox _searchBox;
     private readonly Button _sortDirectionButton;
     private readonly ComboBox _groupComboBox;
     private readonly ToolTip _toolTip = new();
@@ -49,35 +48,22 @@ public sealed class MainForm : Form
 
         _scanButton = CreateToolbarButton("扫描 Steam");
         _addButton = CreateToolbarButton("添加游戏");
+        _scanButton.Margin = new Padding(0, 0, 8, 0);
+        _addButton.Margin = new Padding(0, 0, 12, 0);
         _scanButton.Click += async (_, _) => await ScanSteamAsync();
         _addButton.Click += (_, _) => AddGameFromDialog();
 
-        _searchBox = new TextBox
+        _searchBox = new SearchBox
         {
             Dock = DockStyle.Fill,
-            PlaceholderText = "搜索游戏、AppID 或路径…",
-            BorderStyle = BorderStyle.FixedSingle,
-            BackColor = Theme.Surface,
-            ForeColor = Theme.Text,
-            Font = Theme.Ui(9.25F),
-            Margin = new Padding(0, 4, 6, 4),
-            AccessibleName = "搜索游戏",
+            Margin = new Padding(0, 0, 8, 0),
         };
-        _sortComboBox = CreateToolComboBox<GameSortField>("排序方式", 108);
-        _sortComboBox.Items.AddRange(new object[]
-        {
-            new EnumOption<GameSortField>(GameSortField.Name, "按名称"),
-            new EnumOption<GameSortField>(GameSortField.InstallStatus, "按状态"),
-            new EnumOption<GameSortField>(GameSortField.Source, "按来源"),
-            new EnumOption<GameSortField>(GameSortField.Engine, "按引擎"),
-        });
-        _sortComboBox.SelectedIndex = 0;
         _sortDirectionButton = CreateToolbarButton(string.Empty);
         _sortDirectionButton.AutoSize = false;
         _sortDirectionButton.Size = new Size(34, 30);
         _sortDirectionButton.MinimumSize = new Size(34, 30);
         _sortDirectionButton.Padding = new Padding(0);
-        _sortDirectionButton.Margin = new Padding(4, 0, 6, 0);
+        _sortDirectionButton.Margin = new Padding(0, 0, 6, 0);
         _sortDirectionButton.AccessibleName = "升序";
         _groupComboBox = CreateToolComboBox<GameGroupField>("分组方式", 116);
         _groupComboBox.Items.AddRange(new object[]
@@ -89,7 +75,6 @@ public sealed class MainForm : Form
         });
         _groupComboBox.SelectedIndex = 1;
         _toolTip.SetToolTip(_searchBox, "搜索名称、AppID、路径、引擎或加载器");
-        _toolTip.SetToolTip(_sortComboBox, "选择排序字段");
         _toolTip.SetToolTip(_sortDirectionButton, "切换升序和降序");
         _toolTip.SetToolTip(_groupComboBox, "选择分组方式");
 
@@ -125,11 +110,6 @@ public sealed class MainForm : Form
         _gameList.DrawSubItem += DrawGameSubItem;
         _gameList.Resize += (_, _) => ResizeListColumns();
         _searchBox.TextChanged += (_, _) => RefreshList();
-        _sortComboBox.SelectedIndexChanged += (_, _) =>
-        {
-            _sortDescending = false;
-            RefreshList();
-        };
         _sortDirectionButton.Click += (_, _) =>
         {
             _sortDescending = !_sortDescending;
@@ -137,28 +117,29 @@ public sealed class MainForm : Form
         };
         _groupComboBox.SelectedIndexChanged += (_, _) => RefreshList();
 
-        TableLayoutPanel listTools = new()
+        TableLayoutPanel topBar = new()
         {
             Dock = DockStyle.Top,
             Height = 46,
-            ColumnCount = 4,
+            ColumnCount = 5,
             RowCount = 1,
-            BackColor = Theme.SurfaceMuted,
-            Padding = new Padding(10, 6, 10, 6),
+            BackColor = Theme.Window,
+            Padding = new Padding(0, 6, 0, 6),
             Margin = new Padding(0),
         };
-        listTools.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        listTools.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        listTools.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        listTools.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        listTools.Controls.Add(_searchBox, 0, 0);
-        listTools.Controls.Add(_sortComboBox, 1, 0);
-        listTools.Controls.Add(_sortDirectionButton, 2, 0);
-        listTools.Controls.Add(_groupComboBox, 3, 0);
+        topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        topBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        topBar.Controls.Add(_scanButton, 0, 0);
+        topBar.Controls.Add(_addButton, 1, 0);
+        topBar.Controls.Add(_searchBox, 2, 0);
+        topBar.Controls.Add(_sortDirectionButton, 3, 0);
+        topBar.Controls.Add(_groupComboBox, 4, 0);
 
         Panel listHost = new() { Dock = DockStyle.Fill, BackColor = Theme.Surface };
         listHost.Controls.Add(_gameList);
-        listHost.Controls.Add(listTools);
 
         _details = new DetailsView { Dock = DockStyle.Fill };
         _details.PrimaryActionRequested += (_, _) => OnPrimaryAction();
@@ -185,56 +166,10 @@ public sealed class MainForm : Form
             Padding = new Padding(18, 10, 18, 8),
         };
         mainHost.Controls.Add(_split);
+        mainHost.Controls.Add(topBar);
 
         _statusLabel = new Label { Visible = false };
-
-        Label title = new()
-        {
-            AutoSize = false,
-            Dock = DockStyle.Fill,
-            Text = "SteamLanBridge",
-            Font = Theme.Ui(14F, FontStyle.Bold),
-            ForeColor = Theme.Text,
-            TextAlign = ContentAlignment.MiddleLeft,
-            UseMnemonic = false,
-        };
-        TableLayoutPanel header = new()
-        {
-            Dock = DockStyle.Fill,
-            Height = 50,
-            ColumnCount = 3,
-            RowCount = 1,
-            BackColor = Theme.Surface,
-            Padding = new Padding(18, 10, 18, 10),
-            Margin = new Padding(0),
-        };
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        title.Dock = DockStyle.Fill;
-        header.Controls.Add(title, 0, 0);
-        header.Controls.Add(_scanButton, 1, 0);
-        header.Controls.Add(_addButton, 2, 0);
-
-        Panel headerRule = new() { Dock = DockStyle.Fill, Height = 1, BackColor = Theme.Border, Margin = new Padding(0) };
-
-        TableLayoutPanel root = new()
-        {
-            Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 3,
-            BackColor = Theme.Window,
-            Margin = new Padding(0),
-            Padding = new Padding(0),
-        };
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.Controls.Add(header, 0, 0);
-        root.Controls.Add(headerRule, 0, 1);
-        root.Controls.Add(mainHost, 0, 2);
-        Controls.Add(root);
+        Controls.Add(mainHost);
         Scale(new SizeF(0.75F, 0.75F));
         MinimumSize = new Size(690, 420);
         UpdateToolbarIcons();
@@ -428,7 +363,7 @@ public sealed class MainForm : Form
         List<GameEntry> sorted = GameLibraryQuery.Apply(
             _state.Games,
             _searchBox.Text,
-            SelectedSort,
+            GameSortField.Name,
             _sortDescending);
         UpdateGameIcons(_state.Games);
         _gameList.BeginUpdate();
@@ -592,22 +527,13 @@ public sealed class MainForm : Form
         _gameList.Columns[0].Width = Math.Max(DpiScale.For(this, 160), width);
     }
 
-    private GameSortField SelectedSort =>
-        (_sortComboBox.SelectedItem as EnumOption<GameSortField>)?.Value ?? GameSortField.Name;
-
     private GameGroupField SelectedGroup =>
         (_groupComboBox.SelectedItem as EnumOption<GameGroupField>)?.Value ?? GameGroupField.InstallStatus;
 
     private void SortByColumn()
     {
-        if (SelectedSort == GameSortField.Name)
-        {
-            _sortDescending = !_sortDescending;
-            RefreshList();
-            return;
-        }
-        _sortDescending = false;
-        _sortComboBox.SelectedIndex = 0;
+        _sortDescending = !_sortDescending;
+        RefreshList();
     }
 
     private void UpdateSortHeaders()
