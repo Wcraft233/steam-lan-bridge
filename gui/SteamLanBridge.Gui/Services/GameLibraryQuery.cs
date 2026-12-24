@@ -94,6 +94,8 @@ public static class GameLibraryQuery
         if (engineName?.StartsWith("Unity", StringComparison.OrdinalIgnoreCase) == true) return "unity";
         if (string.Equals(engineName, "Unreal Engine", StringComparison.OrdinalIgnoreCase)) return "unreal";
         if (string.Equals(engineName, "Godot", StringComparison.OrdinalIgnoreCase)) return "godot";
+        if (string.Equals(engineName, "Electron", StringComparison.OrdinalIgnoreCase)) return "chrome";
+        if (string.Equals(engineName, "Java", StringComparison.OrdinalIgnoreCase)) return "java";
         return string.Empty;
     }
 

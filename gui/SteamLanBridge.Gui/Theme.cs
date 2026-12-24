@@ -21,8 +21,10 @@ internal static class Theme
     public static readonly Color SelectionText = Color.FromArgb(18, 59, 101);
     public static readonly Color Badge = Color.FromArgb(232, 241, 251);
     public static readonly Color Danger = Color.FromArgb(180, 35, 24);
+    public static readonly Color DangerSurface = Color.FromArgb(153, 27, 27);
+    public static readonly Color DangerSurfaceHover = Color.FromArgb(127, 22, 22);
+    public static readonly Color DangerSurfacePressed = Color.FromArgb(102, 18, 18);
 
     public static Font Ui(float size, FontStyle style = FontStyle.Regular) =>
         new("Segoe UI", size * 0.875F, style, GraphicsUnit.Point);
 }
-

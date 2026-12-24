@@ -10,8 +10,6 @@ public sealed class MainForm : Form
     private readonly Button _scanButton;
     private readonly Button _addButton;
     private readonly SearchBox _searchBox;
-    private readonly Button _sortDirectionButton;
-    private readonly ComboBox _groupComboBox;
     private readonly ToolTip _toolTip = new();
     private readonly ListView _gameList;
     private readonly ImageList _gameIconList;
@@ -28,15 +26,8 @@ public sealed class MainForm : Form
     private readonly ToolStripMenuItem _openFileLocationItem;
     private GuiState _state = new();
     private bool _scanning;
-    private bool _sortDescending;
-    private string _sortDirectionImageKey = string.Empty;
     private bool _initialWindowLayoutApplied;
     private string? _hoverTipKey;
-
-    private sealed record EnumOption<T>(T Value, string Text)
-    {
-        public override string ToString() => Text;
-    }
 
     private readonly record struct RowHitLayout(
         Rectangle GameIcon,
@@ -56,10 +47,10 @@ public sealed class MainForm : Form
         BackColor = Theme.Window;
         Font = Theme.Ui(9.25F);
 
-        _scanButton = CreateToolbarButton("扫描 Steam");
-        _addButton = CreateToolbarButton("添加游戏");
+        _scanButton = CreateToolbarButton("刷新");
+        _addButton = CreateToolbarButton("添加本地游戏");
         _scanButton.Margin = new Padding(0, 0, 8, 0);
-        _addButton.Margin = new Padding(0, 0, 12, 0);
+        _addButton.Margin = new Padding(0);
         _scanButton.Click += async (_, _) => await ScanSteamAsync();
         _addButton.Click += (_, _) => AddGameFromDialog();
 
@@ -68,29 +59,13 @@ public sealed class MainForm : Form
             Dock = DockStyle.Fill,
             Margin = new Padding(0, 0, 8, 0),
         };
-        _sortDirectionButton = CreateToolbarButton(string.Empty);
-        _sortDirectionButton.AutoSize = false;
-        _sortDirectionButton.Size = new Size(34, 30);
-        _sortDirectionButton.MinimumSize = new Size(34, 30);
-        _sortDirectionButton.Padding = new Padding(0);
-        _sortDirectionButton.Margin = new Padding(0, 0, 6, 0);
-        _sortDirectionButton.AccessibleName = "升序";
-        _groupComboBox = CreateToolComboBox<GameGroupField>("分组方式", 116);
-        _groupComboBox.Items.AddRange(new object[]
-        {
-            new EnumOption<GameGroupField>(GameGroupField.None, "不分组"),
-            new EnumOption<GameGroupField>(GameGroupField.InstallStatus, "按状态分组"),
-            new EnumOption<GameGroupField>(GameGroupField.Source, "按来源分组"),
-            new EnumOption<GameGroupField>(GameGroupField.Engine, "按引擎分组"),
-        });
-        _groupComboBox.SelectedIndex = 1;
         _openFileLocationItem = new ToolStripMenuItem("打开文件位置");
         _openFileLocationItem.Click += (_, _) => OpenFileLocationForSelected();
         _gameContextMenu = new ContextMenuStrip();
         _gameContextMenu.Items.Add(_openFileLocationItem);
         _toolTip.SetToolTip(_searchBox, "搜索名称、AppID、路径、引擎或加载器");
-        _toolTip.SetToolTip(_sortDirectionButton, "切换升序和降序");
-        _toolTip.SetToolTip(_groupComboBox, "选择分组方式");
+        _toolTip.SetToolTip(_scanButton, "重新扫描 Steam 游戏库");
+        _toolTip.SetToolTip(_addButton, "选择本地游戏的可执行文件");
 
         _gameIconList = new ImageList
         {
@@ -105,7 +80,7 @@ public sealed class MainForm : Form
             FullRowSelect = true,
             MultiSelect = false,
             HideSelection = false,
-            HeaderStyle = ColumnHeaderStyle.Clickable,
+            HeaderStyle = ColumnHeaderStyle.None,
             BorderStyle = BorderStyle.None,
             BackColor = Theme.Surface,
             ForeColor = Theme.Text,
@@ -119,42 +94,30 @@ public sealed class MainForm : Form
         };
         _gameList.Columns.Add("游戏", 320);
         _gameList.SelectedIndexChanged += (_, _) => UpdateDetails();
-        _gameList.ColumnClick += (_, _) => SortByColumn();
-        _gameList.DrawColumnHeader += (_, e) => e.DrawDefault = true;
         _gameList.DrawSubItem += DrawGameSubItem;
         _gameList.Resize += (_, _) => ResizeListColumns();
         _gameList.MouseMove += OnGameListMouseMove;
         _gameList.MouseLeave += (_, _) => HideRowToolTip();
         _gameList.MouseUp += OnGameListMouseUp;
         _searchBox.TextChanged += (_, _) => RefreshList();
-        _sortDirectionButton.Click += (_, _) =>
-        {
-            _sortDescending = !_sortDescending;
-            RefreshList();
-        };
-        _groupComboBox.SelectedIndexChanged += (_, _) => RefreshList();
 
         TableLayoutPanel topBar = new()
         {
             Dock = DockStyle.Top,
             Height = 46,
-            ColumnCount = 5,
+            ColumnCount = 3,
             RowCount = 1,
             BackColor = Theme.Window,
             Padding = new Padding(0, 6, 0, 6),
             Margin = new Padding(0),
         };
-        topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         topBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         topBar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        topBar.Controls.Add(_scanButton, 0, 0);
-        topBar.Controls.Add(_addButton, 1, 0);
-        topBar.Controls.Add(_searchBox, 2, 0);
-        topBar.Controls.Add(_sortDirectionButton, 3, 0);
-        topBar.Controls.Add(_groupComboBox, 4, 0);
+        topBar.Controls.Add(_searchBox, 0, 0);
+        topBar.Controls.Add(_scanButton, 1, 0);
+        topBar.Controls.Add(_addButton, 2, 0);
 
         Panel listHost = new() { Dock = DockStyle.Fill, BackColor = Theme.Surface };
         listHost.Controls.Add(_gameList);
@@ -305,11 +268,11 @@ public sealed class MainForm : Form
             RefreshList();
             if (result.SteamRoot is null)
             {
-                _statusLabel.Text = "未找到 Steam。可使用“添加游戏…”选择可执行文件。";
+                _statusLabel.Text = "未找到 Steam。可使用“添加本地游戏”选择可执行文件。";
             }
             else if (result.Games.Count == 0)
             {
-                _statusLabel.Text = "没有找到可扫描的 Steam 游戏。可使用“添加游戏…”选择可执行文件。";
+                _statusLabel.Text = "没有找到可扫描的 Steam 游戏。可使用“添加本地游戏”选择可执行文件。";
             }
             else
             {
@@ -383,7 +346,7 @@ public sealed class MainForm : Form
             _state.Games,
             _searchBox.Text,
             GameSortField.Name,
-            _sortDescending);
+            false);
         UpdateGameIcons(_state.Games);
         _rowLayouts.Clear();
         HideRowToolTip();
@@ -440,13 +403,14 @@ public sealed class MainForm : Form
         {
             _gameList.EndUpdate();
         }
-        UpdateSortHeaders();
         UpdateDetails();
     }
 
     private void UpdateGameIcons(IReadOnlyList<GameEntry> games)
     {
         string? steamRoot = SteamScanner.FindSteamRoot();
+        int iconSize = DpiScale.For(this, GameIconService.IconWidth);
+        int rowHeight = DpiScale.For(this, GameIconService.IconWidth + 12);
         foreach (GameEntry game in games)
         {
             if (_iconImageIndexes.ContainsKey(game.Id)) continue;
@@ -454,10 +418,16 @@ public sealed class MainForm : Form
                 steamRoot,
                 game.SteamAppId,
                 game.ExecutablePath,
-                DpiScale.For(this, GameIconService.IconWidth));
+                iconSize);
             if (icon is null) continue;
+            Bitmap rowImage = new(iconSize, rowHeight);
+            using (Graphics graphics = Graphics.FromImage(rowImage))
+            {
+                graphics.DrawImage(icon, 0, (rowHeight - icon.Height) / 2, icon.Width, icon.Height);
+            }
+            icon.Dispose();
             _iconImageIndexes[game.Id] = _gameIconList.Images.Count;
-            _gameIconList.Images.Add(icon);
+            _gameIconList.Images.Add(rowImage);
         }
     }
 
@@ -603,8 +573,9 @@ public sealed class MainForm : Form
         _gameIconList.Images.Clear();
         foreach (Image icon in _rowIconImages.Values) icon.Dispose();
         _rowIconImages.Clear();
-        int size = DpiScale.For(this, GameIconService.IconWidth);
-        _gameIconList.ImageSize = new Size(size, size);
+        int iconSize = DpiScale.For(this, GameIconService.IconWidth);
+        int rowHeight = DpiScale.For(this, GameIconService.IconWidth + 12);
+        _gameIconList.ImageSize = new Size(iconSize, rowHeight);
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
@@ -624,33 +595,12 @@ public sealed class MainForm : Form
         _gameList.Columns[0].Width = Math.Max(DpiScale.For(this, 160), width);
     }
 
-    private GameGroupField SelectedGroup =>
-        (_groupComboBox.SelectedItem as EnumOption<GameGroupField>)?.Value ?? GameGroupField.InstallStatus;
-
-    private void SortByColumn()
-    {
-        _sortDescending = !_sortDescending;
-        RefreshList();
-    }
-
-    private void UpdateSortHeaders()
-    {
-        _gameList.Columns[0].Text = "游戏";
-        string iconName = _sortDescending ? "arrow_downward" : "arrow_upward";
-        string imageKey = $"{iconName}:{DeviceDpi}";
-        if (imageKey != _sortDirectionImageKey)
-        {
-            SetButtonImage(_sortDirectionButton, iconName);
-            _sortDirectionImageKey = imageKey;
-        }
-        _sortDirectionButton.AccessibleName = _sortDescending ? "降序" : "升序";
-    }
+    private GameGroupField SelectedGroup => GameGroupField.InstallStatus;
 
     private void UpdateToolbarIcons()
     {
         SetButtonImage(_scanButton, "refresh");
         SetButtonImage(_addButton, "add");
-        _sortDirectionImageKey = string.Empty;
     }
 
     private static void SetButtonImage(Button button, string iconName)
@@ -718,6 +668,12 @@ public sealed class MainForm : Form
     {
         GameEntry? game = SelectedGame;
         if (game is null || (upgrade && !game.IsInstalled)) return;
+        string? antiCheat = AntiCheatDetector.Detect(game);
+        if (antiCheat is not null)
+        {
+            using AntiCheatWarningForm warning = new(game.Name, antiCheat);
+            if (warning.ShowDialog(this) != DialogResult.OK) return;
+        }
         try
         {
             ModInstaller.Install(game, AppPaths.PayloadRoot, AppPaths.InstallsRoot);
@@ -827,21 +783,6 @@ public sealed class MainForm : Form
             ShowError("卸载失败", ex.Message);
         }
     }
-
-    private static ComboBox CreateToolComboBox<T>(string accessibleName, int width) => new()
-    {
-        DropDownStyle = ComboBoxStyle.DropDownList,
-        FlatStyle = FlatStyle.Flat,
-        BackColor = Theme.Surface,
-        ForeColor = Theme.Text,
-        Font = Theme.Ui(9F),
-        Width = width,
-        DropDownWidth = Math.Max(width, 132),
-        MaxDropDownItems = 8,
-        Margin = new Padding(0),
-        Anchor = AnchorStyles.Left,
-        AccessibleName = accessibleName,
-    };
 
     private static Button CreateToolbarButton(string text)
     {

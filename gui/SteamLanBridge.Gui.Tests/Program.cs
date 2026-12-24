@@ -158,6 +158,38 @@ internal static class Program
             string unknownExe = Path.Combine(root, "unknown", "Game.exe");
             WritePe(unknownExe, 0x8664);
             Check(detector.Detect(unknownExe) == "未识别", "unknown engine should remain unrecognized");
+
+            string electronDir = Path.Combine(root, "electron");
+            string electronExe = Path.Combine(electronDir, "Game.exe");
+            WritePe(electronExe, 0x8664);
+            Directory.CreateDirectory(Path.Combine(electronDir, "resources"));
+            File.WriteAllText(Path.Combine(electronDir, "resources", "app.asar"), "stub");
+            Check(detector.Detect(electronExe) == "Electron", "Electron probe failed");
+
+            string javaDir = Path.Combine(root, "java");
+            string javaExe = Path.Combine(javaDir, "Game.exe");
+            WritePe(javaExe, 0x8664);
+            File.WriteAllText(Path.Combine(javaDir, "Game.jar"), "stub");
+            Check(detector.Detect(javaExe) == "Java", "Java probe failed");
+
+            string eacDir = Path.Combine(root, "anti-cheat", "eac");
+            string eacExe = Path.Combine(eacDir, "Game.exe");
+            WritePe(eacExe, 0x8664);
+            Directory.CreateDirectory(Path.Combine(eacDir, "EasyAntiCheat"));
+            WritePe(Path.Combine(eacDir, "EasyAntiCheat", "EasyAntiCheat_EOS.exe"), 0x8664);
+            Check(AntiCheatDetector.Detect(new GameEntry { ExecutablePath = eacExe }) == "EasyAntiCheat",
+                "EasyAntiCheat detection failed");
+
+            string battlEyeDir = Path.Combine(root, "anti-cheat", "be");
+            string battlEyeExe = Path.Combine(battlEyeDir, "Game.exe");
+            WritePe(battlEyeExe, 0x8664);
+            WritePe(Path.Combine(battlEyeDir, "BattlEye.exe"), 0x8664);
+            Check(AntiCheatDetector.Detect(new GameEntry { ExecutablePath = battlEyeExe }) == "BattlEye",
+                "BattlEye detection failed");
+            Check(AntiCheatDetector.IconNameFor("EasyAntiCheat") == "easyanticheat" &&
+                  AntiCheatDetector.IconNameFor("BattlEye") == "battleye" &&
+                  AntiCheatDetector.IconNameFor("nProtect GameGuard") == "anticheat",
+                "anti-cheat icon selection failed");
         }
         finally
         {
@@ -344,6 +376,8 @@ internal static class Program
         Check(GameLibraryQuery.EngineIconName("Unity IL2CPP") == "unity" &&
               GameLibraryQuery.EngineIconName("Unreal Engine") == "unreal" &&
               GameLibraryQuery.EngineIconName("Godot") == "godot" &&
+              GameLibraryQuery.EngineIconName("Java") == "java" &&
+              GameLibraryQuery.EngineIconName("Electron") == "chrome" &&
               GameLibraryQuery.EngineIconName("未识别").Length == 0,
             "real engine icon selection failed");
         Check(GameLibraryQuery.SourceIconName(GameSource.Steam) == "steam" &&
@@ -650,10 +684,10 @@ internal static class Program
         try
         {
             string path = Path.Combine(root, "slb_status.txt");
-            File.WriteAllText(path, "SteamLanBridge 0.22.3\npid=1234\ntcp.active_connections=2\nudp.active_sessions=1\nsteam.adapter.connections=3\ntcp.bytes_forwarded=10\n");
+            File.WriteAllText(path, "SteamLanBridge 0.22.4\npid=1234\ntcp.active_connections=2\nudp.active_sessions=1\nsteam.adapter.connections=3\ntcp.bytes_forwarded=10\n");
             BridgeActivitySnapshot active = BridgeStatusReader.Read(path);
             Check(active.TcpConnections == 2 && active.UdpSessions == 1 && active.SteamAdapterConnections == 3 && active.Pid == 1234, "status fields were not parsed");
-            Check(active.Version == "0.22.3", "status version was not parsed");
+            Check(active.Version == "0.22.4", "status version was not parsed");
             Check(active.IsActive && active.Describe().Contains("TCP 2 个连接", StringComparison.Ordinal), "active status summary incorrect");
             Check(active.Describe().Contains("Steam 接管 3 个连接", StringComparison.Ordinal), "adapter connection summary incorrect");
             File.WriteAllText(path, "pid=1234\ntcp.active_connections=0\nudp.active_sessions=0\nsteam.adapter.connections=1\n");

@@ -17,7 +17,14 @@ public sealed class EngineDetector
     private readonly IReadOnlyList<IEngineProbe> _probes;
 
     public EngineDetector()
-        : this(new IEngineProbe[] { new UnityEngineProbe(), new UnrealEngineProbe(), new GodotEngineProbe() })
+        : this(new IEngineProbe[]
+        {
+            new UnityEngineProbe(),
+            new UnrealEngineProbe(),
+            new GodotEngineProbe(),
+            new ElectronEngineProbe(),
+            new JavaEngineProbe(),
+        })
     {
     }
 
@@ -115,6 +122,78 @@ public sealed class EngineDetector
                 total += read;
             }
             return Encoding.ASCII.GetString(buffer, 0, total).Contains("Godot Engine", StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private sealed class ElectronEngineProbe : IEngineProbe
+    {
+        public string? Detect(string executablePath)
+        {
+            string? directory = Path.GetDirectoryName(executablePath);
+            for (int depth = 0; depth < 3 && !string.IsNullOrEmpty(directory); depth++, directory = Path.GetDirectoryName(directory))
+            {
+                string resources = Path.Combine(directory, "resources");
+                if (File.Exists(Path.Combine(resources, "app.asar")) ||
+                    Directory.Exists(Path.Combine(resources, "app")))
+                {
+                    return "Electron";
+                }
+                if (File.Exists(Path.Combine(directory, "icudtl.dat")) &&
+                    (File.Exists(Path.Combine(directory, "resources.pak")) ||
+                     File.Exists(Path.Combine(directory, "v8_context_snapshot.bin"))) &&
+                    (File.Exists(Path.Combine(directory, "libGLESv2.dll")) ||
+                     File.Exists(Path.Combine(directory, "ffmpeg.dll")) ||
+                     File.Exists(Path.Combine(directory, "d3dcompiler_47.dll"))))
+                {
+                    return "Electron";
+                }
+            }
+
+            FileVersionInfo info = FileVersionInfo.GetVersionInfo(executablePath);
+            if (new[] { info.ProductName, info.FileDescription, info.CompanyName }.Any(value =>
+                    value?.Contains("Electron", StringComparison.OrdinalIgnoreCase) == true))
+            {
+                return "Electron";
+            }
+            return null;
+        }
+    }
+
+    private sealed class JavaEngineProbe : IEngineProbe
+    {
+        public string? Detect(string executablePath)
+        {
+            string fileName = Path.GetFileNameWithoutExtension(executablePath);
+            if (fileName.Equals("java", StringComparison.OrdinalIgnoreCase) ||
+                fileName.Equals("javaw", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Java";
+            }
+
+            FileVersionInfo info = FileVersionInfo.GetVersionInfo(executablePath);
+            if (new[] { info.ProductName, info.FileDescription, info.CompanyName }.Any(value =>
+                    value?.Contains("Java", StringComparison.OrdinalIgnoreCase) == true ||
+                    value?.Contains("OpenJDK", StringComparison.OrdinalIgnoreCase) == true ||
+                    value?.Contains("Adoptium", StringComparison.OrdinalIgnoreCase) == true ||
+                    value?.Contains("Temurin", StringComparison.OrdinalIgnoreCase) == true))
+            {
+                return "Java";
+            }
+
+            string? directory = Path.GetDirectoryName(executablePath);
+            for (int depth = 0; depth < 4 && !string.IsNullOrEmpty(directory); depth++, directory = Path.GetDirectoryName(directory))
+            {
+                if (Directory.EnumerateFiles(directory, "*.jar", SearchOption.TopDirectoryOnly).Any()) return "Java";
+                foreach (string runtime in new[] { "jre", "jdk", "runtime" })
+                {
+                    string bin = Path.Combine(directory, runtime, "bin");
+                    if (File.Exists(Path.Combine(bin, "java.exe")) || File.Exists(Path.Combine(bin, "javaw.exe")))
+                    {
+                        return "Java";
+                    }
+                }
+            }
+            return null;
         }
     }
 }

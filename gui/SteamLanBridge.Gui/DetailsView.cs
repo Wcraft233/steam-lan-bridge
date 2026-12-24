@@ -10,6 +10,7 @@ internal sealed class DetailsView : UserControl
     private readonly FlowLayoutPanel _metaPanel;
     private readonly Label _bitnessBadge;
     private readonly PictureBox _engineIcon;
+    private readonly PictureBox _antiCheatIcon;
     private readonly ToolTip _toolTip = new();
     private readonly FlowLayoutPanel _versionPanel;
     private readonly PictureBox _versionIcon;
@@ -45,7 +46,7 @@ internal sealed class DetailsView : UserControl
             AutoSize = false,
             Font = Theme.Ui(10.25F),
             ForeColor = Theme.Muted,
-            Text = "从左侧列表选择游戏，或使用上方按钮扫描 Steam、添加可执行文件。",
+            Text = "从左侧列表选择游戏，或使用上方按钮刷新游戏库、添加本地可执行文件。",
             UseMnemonic = false,
         };
         _nameLabel = new Label
@@ -68,6 +69,7 @@ internal sealed class DetailsView : UserControl
         _sourcePanel.Controls.Add(_sourceLabel);
         _metaPanel = CreateBadgeLine(out _bitnessBadge);
         _metaPanel.Controls.Add(CreateIconControl(out _engineIcon));
+        _metaPanel.Controls.Add(CreateIconControl(out _antiCheatIcon));
         _versionPanel = CreateIconLine(out _versionIcon, out _versionLabel);
         _rule = new Panel { BackColor = Theme.Border, Height = 1 };
         _pathHeader = CreateFieldHeader("可执行文件");
@@ -169,42 +171,42 @@ internal sealed class DetailsView : UserControl
 
         int D(int value) => DpiScale.For(this, value);
 
-        _nameLabel.SetBounds(x, y, width, D(44));
-        y += D(46);
-        _sourcePanel.SetBounds(x, y, width, D(22));
-        y += D(26);
-        _metaPanel.SetBounds(x, y, width, D(30));
-        y += D(34);
+        _nameLabel.SetBounds(x, y, width, D(45));
+        y += D(48);
+        _sourcePanel.SetBounds(x, y, width, D(24));
+        y += D(27);
+        _metaPanel.SetBounds(x, y, width, D(31));
+        y += D(35);
         if (_game.IsInstalled)
         {
-            _versionPanel.SetBounds(x, y, width, D(26));
-            y += D(30);
+            _versionPanel.SetBounds(x, y, width, D(27));
+            y += D(31);
         }
         _rule.SetBounds(x, y, width, D(1));
-        y += D(20);
-        _pathHeader.SetBounds(x, y, width, D(20));
-        y += D(22);
-        _pathText.SetBounds(x, y, width, D(42));
-        y += D(56);
+        y += D(21);
+        _pathHeader.SetBounds(x, y, width, D(21));
+        y += D(23);
+        _pathText.SetBounds(x, y, width, D(46));
+        y += D(58);
         if (_game.IsInstalled)
         {
-            _installHeader.SetBounds(x, y, width, D(20));
-            y += D(22);
-            _installText.SetBounds(x, y, width, D(42));
-            y += D(56);
+            _installHeader.SetBounds(x, y, width, D(21));
+            y += D(23);
+            _installText.SetBounds(x, y, width, D(46));
+            y += D(58);
         }
-        _primaryButton.SetBounds(x, y, width, D(40));
+        _primaryButton.SetBounds(x, y, width, D(42));
         y += D(50);
         if (_upgradeButton.Visible)
         {
-            _upgradeButton.SetBounds(x, y, width, D(34));
-            y += D(42);
+            _upgradeButton.SetBounds(x, y, width, D(35));
+            y += D(43);
         }
         if (_game.IsInstalled)
         {
-            _openFolderButton.SetBounds(x, y, width, D(34));
-            y += D(42);
-            _uninstallButton.SetBounds(x, y, width, D(30));
+            _openFolderButton.SetBounds(x, y, width, D(35));
+            y += D(43);
+            _uninstallButton.SetBounds(x, y, width, D(31));
         }
     }
 
@@ -220,12 +222,36 @@ internal sealed class DetailsView : UserControl
         string engineIconName = GameLibraryQuery.EngineIconName(_game?.EngineName);
         _engineIcon.Visible = engineIconName.Length > 0;
         if (engineIconName.Length > 0) SetPictureImage(_engineIcon, engineIconName);
+        string? antiCheat = AntiCheatDetector.Detect(_game);
+        _antiCheatIcon.Visible = antiCheat is not null;
+        if (antiCheat is not null)
+        {
+            SetPictureImage(_antiCheatIcon, AntiCheatDetector.IconNameFor(antiCheat));
+            _antiCheatIcon.AccessibleName = "反作弊：" + antiCheat;
+            _toolTip.SetToolTip(_antiCheatIcon, _antiCheatIcon.AccessibleName);
+        }
+        else
+        {
+            _antiCheatIcon.AccessibleName = string.Empty;
+            _toolTip.SetToolTip(_antiCheatIcon, string.Empty);
+        }
         SetPictureImage(_sourceIcon, GameLibraryQuery.SourceIconName(_game?.Source ?? GameSource.Manual));
         SetPictureImage(_versionIcon, "info_outline");
         SetButtonImage(_primaryButton, _game?.IsInstalled == true ? "play_arrow_white" : "download_white");
         SetButtonImage(_upgradeButton, "upload");
         SetButtonImage(_openFolderButton, "folder_open");
         SetButtonImage(_uninstallButton, "delete_outline");
+        StylePrimaryButton(_game is { IsInstalled: false } && antiCheat is not null);
+    }
+
+    private void StylePrimaryButton(bool riskyInstall)
+    {
+        Color background = riskyInstall ? Theme.DangerSurface : Theme.Accent;
+        _primaryButton.BackColor = background;
+        _primaryButton.ForeColor = Theme.AccentText;
+        _primaryButton.FlatAppearance.BorderColor = background;
+        _primaryButton.FlatAppearance.MouseOverBackColor = riskyInstall ? Theme.DangerSurfaceHover : Theme.AccentHover;
+        _primaryButton.FlatAppearance.MouseDownBackColor = riskyInstall ? Theme.DangerSurfacePressed : Theme.AccentPressed;
     }
 
     private static FlowLayoutPanel CreateBadgeLine(out Label badge)

@@ -16,3 +16,9 @@ https://icons8.com/icons/set/ubisoft
 https://icons8.com/icons/set/import
 https://icons8.com/icons/set/godot
 White download and play action icons: https://icons8.com
+Anti-cheat shield: https://icons8.com/icons/set/shield
+Java icon: https://icons8.com/icons/set/java
+Chrome icon for Electron: https://icons8.com/icons/set/chrome
+EasyAntiCheat icon: EasyAntiCheat_EOS_Setup.exe application icon, Easy Anti-Cheat
+BattlEye icon: https://www.battleye.com/wp-content/themes/battleye/images/logo-large.png
+Riot Vanguard icon: HarborCommunity/Harbor (MIT), src/assets/games/anti-cheat/vanguard.svg

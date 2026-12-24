@@ -1,6 +1,6 @@
 # Architecture
 
-## Scope of v0.22.3
+## Scope of v0.22.4
 
 SteamLanBridge is a **direct-IP transport bridge**. The host exposes a local
 game port, and the join side connects through a configured IP/domain and port.
