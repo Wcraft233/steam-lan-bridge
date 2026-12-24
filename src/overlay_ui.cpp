@@ -1,6 +1,7 @@
 #include "overlay_ui.h"
 
 #include "config.h"
+#include "dpi.h"
 #include "log.h"
 
 #include <windows.h>
@@ -21,6 +22,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -61,6 +63,7 @@ HWND g_window = nullptr;
 WNDPROC g_old_window_proc = nullptr;
 bool g_imgui_initialized = false;
 bool g_use_chinese = false;
+float g_dpi_scale = 1.0f;
 bool g_ui_state_initialized = false;
 uint64_t g_ui_generation = 0;
 bool g_ui_host_role = false;
@@ -178,6 +181,10 @@ VKAPI_ATTR void VKAPI_CALL HookVkGetDeviceQueue2(VkDevice, const VkDeviceQueueIn
 
 const char* T(const char* chinese, const char* english) {
     return g_use_chinese ? chinese : english;
+}
+
+float Dip(float value) {
+    return value * g_dpi_scale;
 }
 
 bool ParsePort(const char* text, uint16_t& port) {
@@ -301,7 +308,7 @@ void DrawPrompt(PromptResult& result, bool& submitted) {
 
     const char* roles[] = {T("主机端", "Host"), T("加入端", "Join")};
     int role_index = g_ui_host_role ? 0 : 1;
-    ImGui::SetNextItemWidth(260.0f);
+    ImGui::SetNextItemWidth(Dip(260.0f));
     if (ImGui::Combo(T("角色", "Role"), &role_index, roles, 2)) {
         g_ui_host_role = role_index == 0;
         g_ui_error.clear();
@@ -313,18 +320,18 @@ void DrawPrompt(PromptResult& result, bool& submitted) {
     }
     if (g_ui_host_role) {
         ImGui::TextUnformatted(T("主机监听端口（TCP）", "Host listen port (TCP)"));
-        ImGui::SetNextItemWidth(180.0f);
+        ImGui::SetNextItemWidth(Dip(180.0f));
         ImGui::InputText("##slb_host_port", g_ui_host_port, sizeof(g_ui_host_port),
                          ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_AutoSelectAll);
         ImGui::TextWrapped(T("填主机对外监听端口，范围 1–65535；朋友或 FRP 连接到这个端口。",
                              "The host's public TCP port (1-65535). Friends or FRP connect to this port."));
     } else {
         ImGui::TextUnformatted(T("对方直连地址（IP 或域名）", "Peer address (IP or domain)"));
-        ImGui::SetNextItemWidth(420.0f);
+        ImGui::SetNextItemWidth(Dip(420.0f));
         ImGui::InputText("##slb_join_host", g_ui_join_host, sizeof(g_ui_join_host),
                          ImGuiInputTextFlags_AutoSelectAll);
         ImGui::TextUnformatted(T("端口", "Port"));
-        ImGui::SetNextItemWidth(180.0f);
+        ImGui::SetNextItemWidth(Dip(180.0f));
         ImGui::InputText("##slb_join_port", g_ui_join_port, sizeof(g_ui_join_port),
                          ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_AutoSelectAll);
         ImGui::TextWrapped(T("跨公网时填 FRP 等端口映射后的主机域名或 IP 和端口。",
@@ -338,9 +345,9 @@ void DrawPrompt(PromptResult& result, bool& submitted) {
     }
     ImGui::Spacing();
 
-    bool submit = ImGui::Button(T("确定", "OK"), ImVec2(110.0f, 0.0f));
+    bool submit = ImGui::Button(T("确定", "OK"), ImVec2(Dip(110.0f), 0.0f));
     ImGui::SameLine();
-    bool cancel = ImGui::Button(T("取消", "Cancel"), ImVec2(110.0f, 0.0f));
+    bool cancel = ImGui::Button(T("取消", "Cancel"), ImVec2(Dip(110.0f), 0.0f));
     if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) submit = true;
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) cancel = true;
 
@@ -379,7 +386,8 @@ void DrawPrompt(PromptResult& result, bool& submitted) {
 
 void DrawToast(bool& closed) {
     ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - 24.0f, viewport->WorkPos.y + 24.0f),
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - Dip(24.0f),
+                                   viewport->WorkPos.y + Dip(24.0f)),
                             ImGuiCond_Always, ImVec2(1.0f, 0.0f));
     ImGui::SetNextWindowBgAlpha(0.94f);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
@@ -393,6 +401,79 @@ void DrawToast(bool& closed) {
     ImGui::End();
 }
 
+void LoadOverlayFonts(float scale) {
+    ImGuiIO& io = ImGui::GetIO();
+    io.FontDefault = nullptr;
+    io.Fonts->Clear();
+    g_use_chinese = false;
+
+    wchar_t windows_directory[MAX_PATH]{};
+    if (GetWindowsDirectoryW(windows_directory, MAX_PATH) != 0) {
+        std::wstring font_path = std::wstring(windows_directory) + L"\\Fonts\\msyh.ttc";
+        ImFontConfig font_config{};
+        font_config.FontNo = 0;
+        font_config.OversampleH = 2;
+        font_config.OversampleV = 2;
+        ImFont* font = io.Fonts->AddFontFromFileTTF(WideToUtf8(font_path).c_str(), 18.0f * scale, &font_config,
+                                                    io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+        if (font != nullptr) {
+            io.FontDefault = font;
+            g_use_chinese = true;
+        }
+    }
+    if (io.Fonts->Fonts.empty()) {
+        ImFontConfig font_config{};
+        font_config.SizePixels = 13.0f * scale;
+        io.Fonts->AddFontDefault(&font_config);
+    }
+}
+
+void UpdateDpiScaling() {
+    float scale = ImGui_ImplWin32_GetDpiScaleForHwnd(g_window);
+    if (!std::isfinite(scale) || scale <= 0.0f || std::fabs(scale - g_dpi_scale) < 0.01f) return;
+
+    ImGui::GetStyle().ScaleAllSizes(scale / g_dpi_scale);
+    switch (g_renderer) {
+        case RendererKind::D3D11:
+            ImGui_ImplDX11_InvalidateDeviceObjects();
+            break;
+        case RendererKind::D3D12:
+            ImGui_ImplDX12_InvalidateDeviceObjects();
+            break;
+        case RendererKind::OpenGL:
+            ImGui_ImplOpenGL3_DestroyFontsTexture();
+            break;
+        case RendererKind::Vulkan:
+            ImGui_ImplVulkan_DestroyFontsTexture();
+            break;
+        default:
+            break;
+    }
+
+    LoadOverlayFonts(scale);
+    ImGui::GetIO().Fonts->Build();
+    bool recreated = true;
+    switch (g_renderer) {
+        case RendererKind::D3D11:
+            recreated = ImGui_ImplDX11_CreateDeviceObjects();
+            break;
+        case RendererKind::D3D12:
+            recreated = ImGui_ImplDX12_CreateDeviceObjects();
+            break;
+        case RendererKind::OpenGL:
+            recreated = ImGui_ImplOpenGL3_CreateFontsTexture();
+            break;
+        case RendererKind::Vulkan:
+            recreated = ImGui_ImplVulkan_CreateFontsTexture();
+            break;
+        default:
+            break;
+    }
+    if (!recreated) SLB_LOG_WARN("overlay: DPI font texture recreation failed");
+    g_dpi_scale = scale;
+    SLB_LOG_INFO("overlay: DPI scale changed to %.2f", scale);
+}
+
 bool InitializeImGuiCommon() {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -404,21 +485,10 @@ bool InitializeImGuiCommon() {
     ImGui::GetStyle().WindowRounding = 8.0f;
     ImGui::GetStyle().FrameRounding = 4.0f;
 
-    wchar_t windows_directory[MAX_PATH]{};
-    if (GetWindowsDirectoryW(windows_directory, MAX_PATH) != 0) {
-        std::wstring font_path = std::wstring(windows_directory) + L"\\Fonts\\msyh.ttc";
-        ImFontConfig font_config{};
-        font_config.FontNo = 0;
-        font_config.OversampleH = 2;
-        font_config.OversampleV = 2;
-        ImFont* font = io.Fonts->AddFontFromFileTTF(WideToUtf8(font_path).c_str(), 18.0f, &font_config,
-                                                    io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
-        if (font != nullptr) {
-            io.FontDefault = font;
-            g_use_chinese = true;
-        }
-    }
-    if (io.Fonts->Fonts.empty()) io.Fonts->AddFontDefault();
+    g_dpi_scale = ImGui_ImplWin32_GetDpiScaleForHwnd(g_window);
+    if (!std::isfinite(g_dpi_scale) || g_dpi_scale <= 0.0f) g_dpi_scale = 1.0f;
+    ImGui::GetStyle().ScaleAllSizes(g_dpi_scale);
+    LoadOverlayFonts(g_dpi_scale);
     ImGui_ImplWin32_Init(g_window);
     g_old_window_proc = reinterpret_cast<WNDPROC>(GetWindowLongPtrW(g_window, GWLP_WNDPROC));
     SetWindowLongPtrW(g_window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&OverlayWindowProc));
@@ -1084,6 +1154,7 @@ void RenderOverlayFrame(const OverlaySurface& surface) {
                 g_ui_focus_first = true;
             }
         }
+        UpdateDpiScaling();
         ImGui_ImplWin32_NewFrame();
         if (g_renderer == RendererKind::D3D12) {
             ImGui_ImplDX12_NewFrame();

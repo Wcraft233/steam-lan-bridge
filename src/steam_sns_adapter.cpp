@@ -1,6 +1,7 @@
 #include "steam_sns_adapter.h"
 
 #include "config.h"
+#include "dpi.h"
 #include "eos_p2p_compat.h"
 #include "log.h"
 #include "net.h"
@@ -681,6 +682,8 @@ struct SteamSnsAdapter::Impl {
         std::wstring host_port_default;
         bool accepted = false;
         bool host_mode = false;
+        UINT dpi = 96;
+        HFONT font = nullptr;
         const std::atomic<bool>* stop_flag = nullptr;
     };
 
@@ -709,6 +712,39 @@ struct SteamSnsAdapter::Impl {
         return text.substr(first, last - first + 1);
     }
 
+    static void LayoutPromptControls(HWND window, JoinPromptState* state) {
+        if (state == nullptr) return;
+        const auto place = [&](int id, int x, int y, int width, int height) {
+            HWND control = GetDlgItem(window, id);
+            if (control == nullptr) return;
+            SetWindowPos(control, nullptr, dpi::Scale(x, state->dpi), dpi::Scale(y, state->dpi),
+                         dpi::Scale(width, state->dpi), dpi::Scale(height, state->dpi),
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+        };
+        place(1003, 16, 14, 40, 20);
+        place(1004, 60, 10, 150, 200);
+        place(1005, 16, 46, 360, 20);
+        place(1001, 16, 68, 360, 24);
+        place(1006, 16, 108, 40, 20);
+        place(1002, 60, 104, 100, 24);
+        place(IDOK, 190, 102, 90, 28);
+        place(IDCANCEL, 290, 102, 90, 28);
+        place(1007, 16, 148, 364, 44);
+    }
+
+    static void UpdatePromptFont(HWND window, JoinPromptState* state) {
+        if (state == nullptr) return;
+        HFONT font = CreateFontW(-MulDiv(9, state->dpi, 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                                 DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                 DEFAULT_PITCH, L"Microsoft YaHei UI");
+        if (font == nullptr) font = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
+        for (HWND child = GetWindow(window, GW_CHILD); child != nullptr; child = GetWindow(child, GW_HWNDNEXT)) {
+            SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+        }
+        if (state->font != nullptr) DeleteObject(state->font);
+        state->font = font != static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT)) ? font : nullptr;
+    }
+
     static LRESULT CALLBACK JoinPromptWindowProc(HWND window, UINT message, WPARAM w_param, LPARAM l_param) {
         auto* state = reinterpret_cast<JoinPromptState*>(GetWindowLongPtrW(window, GWLP_USERDATA));
         switch (message) {
@@ -720,6 +756,7 @@ struct SteamSnsAdapter::Impl {
             case WM_CREATE: {
                 auto* create = reinterpret_cast<CREATESTRUCTW*>(l_param);
                 state = reinterpret_cast<JoinPromptState*>(create->lpCreateParams);
+                if (state != nullptr) state->dpi = dpi::ForWindow(window);
                 HINSTANCE instance = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(window, GWLP_HINSTANCE));
                 const auto create_control = [&](DWORD ex_style, const wchar_t* class_name, const wchar_t* text,
                                                 DWORD style, int x, int y, int width, int height, int id) -> HWND {
@@ -729,7 +766,7 @@ struct SteamSnsAdapter::Impl {
                 };
                 const int host_id = 1001;
                 const int port_id = 1002;
-                create_control(0, L"STATIC", L"角色", 0, 16, 14, 40, 20, 0);
+                create_control(0, L"STATIC", L"角色", 0, 16, 14, 40, 20, 1003);
                 HWND role_combo = create_control(0, L"COMBOBOX", L"",
                                                 WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 60, 10, 150, 200, 1004);
                 SendMessageW(role_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"主机端"));
@@ -745,14 +782,24 @@ struct SteamSnsAdapter::Impl {
                 HWND hint_label = create_control(0, L"STATIC",
                                L"填主机的直连地址；跨公网时填 FRP 等端口映射后的域名或 IP 和端口。",
                                SS_LEFT, 16, 148, 364, 44, 1007);
-                HFONT font = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
-                for (HWND child = GetWindow(window, GW_CHILD); child != nullptr; child = GetWindow(child, GW_HWNDNEXT)) {
-                    SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
-                }
+                LayoutPromptControls(window, state);
+                UpdatePromptFont(window, state);
                 if (state != nullptr) {
                     ApplyPromptMode(window, state);
                 }
                 SetTimer(window, 1, 200, nullptr);
+                return 0;
+            }
+            case WM_DPICHANGED: {
+                if (state != nullptr) {
+                    state->dpi = HIWORD(w_param);
+                    const RECT* suggested = reinterpret_cast<const RECT*>(l_param);
+                    SetWindowPos(window, nullptr, suggested->left, suggested->top,
+                                 suggested->right - suggested->left, suggested->bottom - suggested->top,
+                                 SWP_NOZORDER | SWP_NOACTIVATE);
+                    LayoutPromptControls(window, state);
+                    UpdatePromptFont(window, state);
+                }
                 return 0;
             }
             case WM_TIMER: {
@@ -819,6 +866,10 @@ struct SteamSnsAdapter::Impl {
                 return 0;
             case WM_DESTROY:
                 KillTimer(window, 1);
+                if (state != nullptr && state->font != nullptr) {
+                    DeleteObject(state->font);
+                    state->font = nullptr;
+                }
                 PostQuitMessage(0);
                 return 0;
             default:
@@ -885,12 +936,19 @@ struct SteamSnsAdapter::Impl {
 
         const DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
         const DWORD ex_style = WS_EX_TOPMOST | WS_EX_CONTROLPARENT | WS_EX_DLGMODALFRAME;
-        RECT window_rect{0, 0, 392, 214};
-        AdjustWindowRectEx(&window_rect, style, FALSE, ex_style);
+        dpi::ThreadAwarenessScope awareness;
+        HWND reference_window = GetForegroundWindow();
+        const UINT initial_dpi = dpi::ForWindow(reference_window);
+        RECT window_rect{0, 0, dpi::Scale(392, initial_dpi), dpi::Scale(214, initial_dpi)};
+        AdjustWindowRectExForDpi(&window_rect, style, FALSE, ex_style, initial_dpi);
         const int width = window_rect.right - window_rect.left;
         const int height = window_rect.bottom - window_rect.top;
-        const int x = (GetSystemMetrics(SM_CXSCREEN) - width) / 2;
-        const int y = (GetSystemMetrics(SM_CYSCREEN) - height) / 2;
+        RECT work_area{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+        MONITORINFO monitor_info{sizeof(monitor_info)};
+        HMONITOR monitor = MonitorFromWindow(reference_window, MONITOR_DEFAULTTOPRIMARY);
+        if (GetMonitorInfoW(monitor, &monitor_info)) work_area = monitor_info.rcWork;
+        const int x = work_area.left + (work_area.right - work_area.left - width) / 2;
+        const int y = work_area.top + (work_area.bottom - work_area.top - height) / 2;
         HWND window = CreateWindowExW(ex_style, window_class.lpszClassName, L"SteamLanBridge 加入联机", style, x, y,
                                       width, height, nullptr, nullptr, instance, &state);
         if (window == nullptr) {
@@ -981,12 +1039,19 @@ struct SteamSnsAdapter::Impl {
 
         const DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
         const DWORD ex_style = WS_EX_TOPMOST | WS_EX_CONTROLPARENT | WS_EX_DLGMODALFRAME;
-        RECT window_rect{0, 0, 392, 214};
-        AdjustWindowRectEx(&window_rect, style, FALSE, ex_style);
+        dpi::ThreadAwarenessScope awareness;
+        HWND reference_window = GetForegroundWindow();
+        const UINT initial_dpi = dpi::ForWindow(reference_window);
+        RECT window_rect{0, 0, dpi::Scale(392, initial_dpi), dpi::Scale(214, initial_dpi)};
+        AdjustWindowRectExForDpi(&window_rect, style, FALSE, ex_style, initial_dpi);
         const int width = window_rect.right - window_rect.left;
         const int height = window_rect.bottom - window_rect.top;
-        const int x = (GetSystemMetrics(SM_CXSCREEN) - width) / 2;
-        const int y = (GetSystemMetrics(SM_CYSCREEN) - height) / 2;
+        RECT work_area{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+        MONITORINFO monitor_info{sizeof(monitor_info)};
+        HMONITOR monitor = MonitorFromWindow(reference_window, MONITOR_DEFAULTTOPRIMARY);
+        if (GetMonitorInfoW(monitor, &monitor_info)) work_area = monitor_info.rcWork;
+        const int x = work_area.left + (work_area.right - work_area.left - width) / 2;
+        const int y = work_area.top + (work_area.bottom - work_area.top - height) / 2;
         HWND window = CreateWindowExW(ex_style, window_class.lpszClassName, L"SteamLanBridge 主机设置", style, x, y,
                                       width, height, nullptr, nullptr, instance, &state);
         if (window == nullptr) {

@@ -1,6 +1,7 @@
 #include "notify.h"
 
 #include "config.h"
+#include "dpi.h"
 
 #include <windows.h>
 
@@ -15,6 +16,7 @@ namespace {
 struct ToastState {
     std::wstring text;
     std::array<bool, 256> initial_keys{};
+    UINT dpi = 96;
 };
 
 LRESULT CALLBACK ToastWindowProc(HWND window, UINT message, WPARAM w_param, LPARAM l_param) {
@@ -37,14 +39,16 @@ LRESULT CALLBACK ToastWindowProc(HWND window, UINT message, WPARAM w_param, LPAR
             DeleteObject(background);
             SetBkMode(dc, TRANSPARENT);
             SetTextColor(dc, RGB(242, 246, 250));
-            HFONT font = CreateFontW(-18, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                                     OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+            const UINT window_dpi = state != nullptr ? state->dpi : 96;
+            HFONT font = CreateFontW(-dpi::Scale(18, window_dpi), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+                                     DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                                      DEFAULT_PITCH, L"Segoe UI");
             HGDIOBJ previous = SelectObject(dc, font);
             const wchar_t* text = state != nullptr ? state->text.c_str() : L"SteamLanBridge";
-            RECT text_bounds{18, 0, bounds.right - 92, bounds.bottom};
+            RECT text_bounds{dpi::Scale(18, window_dpi), 0, bounds.right - dpi::Scale(92, window_dpi), bounds.bottom};
             DrawTextW(dc, text, -1, &text_bounds, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-            RECT close_bounds{bounds.right - 78, 12, bounds.right - 12, bounds.bottom - 12};
+            RECT close_bounds{bounds.right - dpi::Scale(78, window_dpi), dpi::Scale(12, window_dpi),
+                              bounds.right - dpi::Scale(12, window_dpi), bounds.bottom - dpi::Scale(12, window_dpi)};
             HBRUSH close_background = CreateSolidBrush(RGB(68, 79, 92));
             FillRect(dc, &close_bounds, close_background);
             DeleteObject(close_background);
@@ -52,6 +56,15 @@ LRESULT CALLBACK ToastWindowProc(HWND window, UINT message, WPARAM w_param, LPAR
             SelectObject(dc, previous);
             DeleteObject(font);
             EndPaint(window, &paint);
+            return 0;
+        }
+        case WM_DPICHANGED: {
+            if (state != nullptr) state->dpi = HIWORD(w_param);
+            const RECT* suggested = reinterpret_cast<const RECT*>(l_param);
+            SetWindowPos(window, nullptr, suggested->left, suggested->top,
+                         suggested->right - suggested->left, suggested->bottom - suggested->top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            InvalidateRect(window, nullptr, TRUE);
             return 0;
         }
         case WM_TIMER:
@@ -93,10 +106,17 @@ void ShowToastThread(std::wstring text) {
     for (int key = 0x08; key < 0xFE; ++key) {
         state.initial_keys[key] = (GetAsyncKeyState(key) & 0x8000) != 0;
     }
-    const int width = 460;
-    const int height = 60;
-    const int x = GetSystemMetrics(SM_CXSCREEN) - width - 24;
-    const int y = 24;
+    dpi::ThreadAwarenessScope awareness;
+    HWND reference_window = GetForegroundWindow();
+    state.dpi = dpi::ForWindow(reference_window);
+    const int width = dpi::Scale(460, state.dpi);
+    const int height = dpi::Scale(60, state.dpi);
+    RECT work_area{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    MONITORINFO monitor_info{sizeof(monitor_info)};
+    HMONITOR monitor = MonitorFromWindow(reference_window, MONITOR_DEFAULTTOPRIMARY);
+    if (GetMonitorInfoW(monitor, &monitor_info)) work_area = monitor_info.rcWork;
+    const int x = work_area.right - width - dpi::Scale(24, state.dpi);
+    const int y = work_area.top + dpi::Scale(24, state.dpi);
     HWND window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                                   window_class.lpszClassName, L"SteamLanBridge", WS_POPUP,
                                   x, y, width, height, nullptr, nullptr, instance, &state);

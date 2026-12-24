@@ -9,38 +9,92 @@ public sealed class MainForm : Form
     private readonly EngineDetector _engineDetector = new();
     private readonly Button _scanButton;
     private readonly Button _addButton;
+    private readonly TextBox _searchBox;
+    private readonly ComboBox _sortComboBox;
+    private readonly Button _sortDirectionButton;
+    private readonly ComboBox _groupComboBox;
+    private readonly ToolTip _toolTip = new();
     private readonly ListView _gameList;
-    private readonly ImageList _gameLogoList;
+    private readonly ImageList _gameIconList;
     private readonly DetailsView _details;
     private readonly SplitContainer _split;
     private readonly Label _statusLabel;
-    private readonly Label _summaryLabel;
     private readonly ToastForm _toast = new();
     private readonly System.Windows.Forms.Timer _activityTimer;
     private readonly Dictionary<string, bool> _activeStates = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, int> _logoImageIndexes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _iconImageIndexes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Image> _rowIconImages = new(StringComparer.Ordinal);
     private GuiState _state = new();
     private bool _scanning;
+    private bool _sortDescending;
+    private string _sortDirectionImageKey = string.Empty;
+
+    private sealed record EnumOption<T>(T Value, string Text)
+    {
+        public override string ToString() => Text;
+    }
 
     public MainForm()
     {
         Diagnostics.Trace("MainForm ctor start");
         Text = "SteamLanBridge";
         StartPosition = FormStartPosition.CenterScreen;
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(1120, 700);
         MinimumSize = new Size(920, 560);
         BackColor = Theme.Window;
         Font = Theme.Ui(9.25F);
-        AutoScaleMode = AutoScaleMode.Dpi;
 
-        _scanButton = CreateToolbarButton("扫描 Steam 游戏");
-        _addButton = CreateToolbarButton("添加游戏…");
+        _scanButton = CreateToolbarButton("扫描 Steam");
+        _addButton = CreateToolbarButton("添加游戏");
         _scanButton.Click += async (_, _) => await ScanSteamAsync();
         _addButton.Click += (_, _) => AddGameFromDialog();
 
-        _gameLogoList = new ImageList
+        _searchBox = new TextBox
         {
-            ImageSize = new Size(GameLogoService.LogoWidth, GameLogoService.LogoHeight),
+            Dock = DockStyle.Fill,
+            PlaceholderText = "搜索游戏、AppID 或路径…",
+            BorderStyle = BorderStyle.FixedSingle,
+            BackColor = Theme.Surface,
+            ForeColor = Theme.Text,
+            Font = Theme.Ui(9.25F),
+            Margin = new Padding(0, 4, 6, 4),
+            AccessibleName = "搜索游戏",
+        };
+        _sortComboBox = CreateToolComboBox<GameSortField>("排序方式", 94);
+        _sortComboBox.Items.AddRange(new object[]
+        {
+            new EnumOption<GameSortField>(GameSortField.Name, "按名称"),
+            new EnumOption<GameSortField>(GameSortField.InstallStatus, "按状态"),
+            new EnumOption<GameSortField>(GameSortField.Source, "按来源"),
+            new EnumOption<GameSortField>(GameSortField.Engine, "按引擎"),
+        });
+        _sortComboBox.SelectedIndex = 0;
+        _sortDirectionButton = CreateToolbarButton(string.Empty);
+        _sortDirectionButton.AutoSize = false;
+        _sortDirectionButton.Size = new Size(34, 30);
+        _sortDirectionButton.MinimumSize = new Size(34, 30);
+        _sortDirectionButton.Padding = new Padding(0);
+        _sortDirectionButton.Margin = new Padding(4, 0, 6, 0);
+        _sortDirectionButton.AccessibleName = "升序";
+        _groupComboBox = CreateToolComboBox<GameGroupField>("分组方式", 100);
+        _groupComboBox.Items.AddRange(new object[]
+        {
+            new EnumOption<GameGroupField>(GameGroupField.None, "不分组"),
+            new EnumOption<GameGroupField>(GameGroupField.InstallStatus, "按状态分组"),
+            new EnumOption<GameGroupField>(GameGroupField.Source, "按来源分组"),
+            new EnumOption<GameGroupField>(GameGroupField.Engine, "按引擎分组"),
+        });
+        _groupComboBox.SelectedIndex = 1;
+        _toolTip.SetToolTip(_searchBox, "搜索名称、AppID、路径、引擎或加载器");
+        _toolTip.SetToolTip(_sortComboBox, "选择排序字段");
+        _toolTip.SetToolTip(_sortDirectionButton, "切换升序和降序");
+        _toolTip.SetToolTip(_groupComboBox, "选择分组方式");
+
+        _gameIconList = new ImageList
+        {
+            ImageSize = new Size(GameIconService.IconWidth, GameIconService.IconHeight),
             ColorDepth = ColorDepth.Depth32Bit,
         };
 
@@ -51,26 +105,63 @@ public sealed class MainForm : Form
             FullRowSelect = true,
             MultiSelect = false,
             HideSelection = false,
-            HeaderStyle = ColumnHeaderStyle.Nonclickable,
+            HeaderStyle = ColumnHeaderStyle.Clickable,
             BorderStyle = BorderStyle.None,
             BackColor = Theme.Surface,
             ForeColor = Theme.Text,
             Font = Theme.Ui(9.25F),
+            ShowGroups = true,
             ShowItemToolTips = true,
+            OwnerDraw = true,
             UseCompatibleStateImageBehavior = false,
-            SmallImageList = _gameLogoList,
+            SmallImageList = _gameIconList,
             AccessibleName = "游戏列表",
         };
-        _gameList.Columns.Add("游戏", 260);
-        _gameList.Columns.Add("版本", 70);
-        _gameList.Columns.Add("引擎", 116);
-        _gameList.Columns.Add("状态", 86);
-        _gameList.Columns.Add("可执行文件", 300);
+        _gameList.Columns.Add("游戏", 320);
         _gameList.SelectedIndexChanged += (_, _) => UpdateDetails();
+        _gameList.ColumnClick += (_, _) => SortByColumn();
+        _gameList.DrawColumnHeader += (_, e) => e.DrawDefault = true;
+        _gameList.DrawSubItem += DrawGameSubItem;
         _gameList.Resize += (_, _) => ResizeListColumns();
+        _searchBox.TextChanged += (_, _) => RefreshList();
+        _sortComboBox.SelectedIndexChanged += (_, _) =>
+        {
+            _sortDescending = false;
+            RefreshList();
+        };
+        _sortDirectionButton.Click += (_, _) =>
+        {
+            _sortDescending = !_sortDescending;
+            RefreshList();
+        };
+        _groupComboBox.SelectedIndexChanged += (_, _) => RefreshList();
+
+        TableLayoutPanel listTools = new()
+        {
+            Dock = DockStyle.Top,
+            Height = 46,
+            ColumnCount = 4,
+            RowCount = 1,
+            BackColor = Theme.SurfaceMuted,
+            Padding = new Padding(10, 6, 10, 6),
+            Margin = new Padding(0),
+        };
+        listTools.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        listTools.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        listTools.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        listTools.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        listTools.Controls.Add(_searchBox, 0, 0);
+        listTools.Controls.Add(_sortComboBox, 1, 0);
+        listTools.Controls.Add(_sortDirectionButton, 2, 0);
+        listTools.Controls.Add(_groupComboBox, 3, 0);
+
+        Panel listHost = new() { Dock = DockStyle.Fill, BackColor = Theme.Surface };
+        listHost.Controls.Add(_gameList);
+        listHost.Controls.Add(listTools);
 
         _details = new DetailsView { Dock = DockStyle.Fill };
         _details.PrimaryActionRequested += (_, _) => OnPrimaryAction();
+        _details.UpgradeRequested += (_, _) => UpgradeSelected();
         _details.OpenFolderRequested += (_, _) => OpenFolderForSelected();
         _details.UninstallRequested += (_, _) => UninstallSelected();
 
@@ -83,7 +174,7 @@ public sealed class MainForm : Form
         };
         _split.Panel1.BackColor = Theme.Surface;
         _split.Panel2.BackColor = Theme.Surface;
-        _split.Panel1.Controls.Add(_gameList);
+        _split.Panel1.Controls.Add(listHost);
         _split.Panel2.Controls.Add(_details);
 
         Panel mainHost = new()
@@ -94,40 +185,7 @@ public sealed class MainForm : Form
         };
         mainHost.Controls.Add(_split);
 
-        _statusLabel = new Label
-        {
-            AutoSize = false,
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleLeft,
-            ForeColor = Theme.Muted,
-            Font = Theme.Ui(8.75F),
-            UseMnemonic = false,
-            AutoEllipsis = true,
-        };
-        _summaryLabel = new Label
-        {
-            AutoSize = true,
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleRight,
-            ForeColor = Theme.Muted,
-            Font = Theme.Ui(8.75F),
-            UseMnemonic = false,
-            Margin = new Padding(12, 0, 0, 0),
-        };
-        TableLayoutPanel footer = new()
-        {
-            Dock = DockStyle.Fill,
-            Height = 34,
-            ColumnCount = 2,
-            RowCount = 1,
-            BackColor = Theme.Surface,
-            Padding = new Padding(18, 4, 18, 4),
-            Margin = new Padding(0),
-        };
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        footer.Controls.Add(_statusLabel, 0, 0);
-        footer.Controls.Add(_summaryLabel, 1, 0);
+        _statusLabel = new Label { Visible = false };
 
         Label title = new()
         {
@@ -158,13 +216,12 @@ public sealed class MainForm : Form
         header.Controls.Add(_addButton, 2, 0);
 
         Panel headerRule = new() { Dock = DockStyle.Fill, Height = 1, BackColor = Theme.Border, Margin = new Padding(0) };
-        Panel footerRule = new() { Dock = DockStyle.Fill, Height = 1, BackColor = Theme.Border, Margin = new Padding(0) };
 
         TableLayoutPanel root = new()
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 5,
+            RowCount = 3,
             BackColor = Theme.Window,
             Margin = new Padding(0),
             Padding = new Padding(0),
@@ -173,14 +230,13 @@ public sealed class MainForm : Form
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.Controls.Add(header, 0, 0);
         root.Controls.Add(headerRule, 0, 1);
         root.Controls.Add(mainHost, 0, 2);
-        root.Controls.Add(footerRule, 0, 3);
-        root.Controls.Add(footer, 0, 4);
         Controls.Add(root);
+        Scale(new SizeF(0.75F, 0.75F));
+        MinimumSize = new Size(690, 420);
+        UpdateToolbarIcons();
         Diagnostics.Trace("MainForm ctor controls ready");
 
         _activityTimer = new System.Windows.Forms.Timer { Interval = 700 };
@@ -191,20 +247,22 @@ public sealed class MainForm : Form
             _activityTimer.Stop();
             _toast.HideToast();
             _toast.Dispose();
+            _toolTip.Dispose();
         };
     }
 
     private async Task OnShownAsync()
     {
         Diagnostics.Trace("OnShownAsync enter");
+        ReloadGameIcons();
         try
         {
             int splitWidth = _split.ClientSize.Width;
-            if (splitWidth > 800)
+            if (splitWidth > DpiScale.For(this, 800))
             {
-                _split.SplitterDistance = Math.Max(480, splitWidth - 360);
-                _split.Panel1MinSize = 480;
-                _split.Panel2MinSize = 300;
+                _split.SplitterDistance = Math.Max(DpiScale.For(this, 480), splitWidth - DpiScale.For(this, 360));
+                _split.Panel1MinSize = DpiScale.For(this, 480);
+                _split.Panel2MinSize = DpiScale.For(this, 300);
             }
             Diagnostics.Trace("splitter set " + _split.SplitterDistance);
         }
@@ -348,31 +406,49 @@ public sealed class MainForm : Form
             selectedId = selected.Id;
         }
 
-        List<GameEntry> sorted = _state.Games
-            .OrderBy(game => game.Name, StringComparer.CurrentCultureIgnoreCase)
-            .ToList();
+        List<GameEntry> sorted = GameLibraryQuery.Apply(
+            _state.Games,
+            _searchBox.Text,
+            SelectedSort,
+            _sortDescending);
+        UpdateGameIcons(_state.Games);
         _gameList.BeginUpdate();
         try
         {
-            UpdateGameLogos(sorted);
             _gameList.Items.Clear();
+            _gameList.Groups.Clear();
+            Dictionary<string, ListViewGroup> groups = new(StringComparer.CurrentCultureIgnoreCase);
+            if (SelectedGroup == GameGroupField.InstallStatus)
+            {
+                foreach (string name in new[] { "已安装", "有更新", "未安装" })
+                {
+                    ListViewGroup group = new(name, name);
+                    groups.Add(name, group);
+                    _gameList.Groups.Add(group);
+                }
+            }
             ListViewItem? toSelect = null;
             foreach (GameEntry game in sorted)
             {
-                string status = game.IsInstalled ? "已安装" : !game.IsAvailable ? "文件缺失" : !game.CanInstall ? "不支持" : "未安装";
-                ListViewItem item = new(new[]
-                {
-                    game.Name,
-                    game.BitnessLabel,
-                    game.EngineLabel,
-                    status,
-                    game.ExecutablePath,
-                })
+                ListViewItem item = new(game.Name)
                 {
                     Tag = game,
-                    ToolTipText = game.ExecutablePath,
-                    ImageIndex = _logoImageIndexes.TryGetValue(game.Id, out int logoIndex) ? logoIndex : -1,
+                    ToolTipText = $"{GameLibraryQuery.SourceLabel(game.Source)} · {GameLibraryQuery.StatusLabel(game)} · {game.BitnessLabel} · {game.EngineLabel}\n{game.ExecutablePath}",
+                    ImageIndex = _iconImageIndexes.TryGetValue(game.Id, out int iconIndex) ? iconIndex : -1,
                 };
+
+                if (SelectedGroup != GameGroupField.None)
+                {
+                    string groupName = GameLibraryQuery.GroupName(game, SelectedGroup);
+                    if (!groups.TryGetValue(groupName, out ListViewGroup? group))
+                    {
+                        group = new ListViewGroup(groupName, groupName);
+                        groups.Add(groupName, group);
+                        _gameList.Groups.Add(group);
+                    }
+                    item.Group = group;
+                }
+
                 _gameList.Items.Add(item);
                 if (game.Id == selectedId) toSelect = item;
             }
@@ -390,34 +466,156 @@ public sealed class MainForm : Form
         {
             _gameList.EndUpdate();
         }
+        UpdateSortHeaders();
         UpdateDetails();
-        UpdateSummary();
     }
 
-    private void UpdateGameLogos(IReadOnlyList<GameEntry> games)
+    private void UpdateGameIcons(IReadOnlyList<GameEntry> games)
     {
-        _logoImageIndexes.Clear();
-        _gameLogoList.Images.Clear();
         string? steamRoot = SteamScanner.FindSteamRoot();
         foreach (GameEntry game in games)
         {
-            Image? logo = GameLogoService.CreateLogoImage(steamRoot, game.SteamAppId, game.ExecutablePath);
-            if (logo is null) continue;
-            _logoImageIndexes[game.Id] = _gameLogoList.Images.Count;
-            _gameLogoList.Images.Add(logo);
+            if (_iconImageIndexes.ContainsKey(game.Id)) continue;
+            Image? icon = GameIconService.CreateIconImage(
+                steamRoot,
+                game.SteamAppId,
+                game.ExecutablePath,
+                DpiScale.For(this, GameIconService.IconWidth));
+            if (icon is null) continue;
+            _iconImageIndexes[game.Id] = _gameIconList.Images.Count;
+            _gameIconList.Images.Add(icon);
         }
+    }
+
+    private void DrawGameSubItem(object? sender, DrawListViewSubItemEventArgs e)
+    {
+        if (e.Item?.Tag is not GameEntry game)
+        {
+            e.DrawDefault = true;
+            return;
+        }
+
+        Rectangle bounds = e.Bounds;
+        Color background = e.Item.Selected
+            ? Theme.Selection
+            : e.ItemIndex % 2 == 0
+                ? Theme.Surface
+                : Theme.RowAlternate;
+        using (SolidBrush brush = new(background)) e.Graphics.FillRectangle(brush, bounds);
+        int D(int value) => DpiScale.For(this, value);
+        int x = bounds.Left + D(4);
+        if (e.Item.ImageIndex >= 0 && e.Item.ImageIndex < _gameIconList.Images.Count)
+        {
+            Image gameIcon = _gameIconList.Images[e.Item.ImageIndex];
+            Rectangle target = new(x, bounds.Top + (bounds.Height - gameIcon.Height) / 2, gameIcon.Width, gameIcon.Height);
+            e.Graphics.DrawImage(gameIcon, target);
+            x += gameIcon.Width + D(4);
+        }
+
+        string engineIconName = GameLibraryQuery.EngineIconName(game.EngineName);
+        int trailingWidth = D(20) + (engineIconName.Length > 0 ? D(20) : 0);
+        int nameWidth = Math.Max(0, Math.Min(
+            TextRenderer.MeasureText(game.Name, e.Item.Font).Width,
+            bounds.Right - x - trailingWidth - D(4)));
+        Color textColor = e.Item.Selected ? Theme.SelectionText : Theme.Text;
+        if (nameWidth > 0)
+        {
+            TextRenderer.DrawText(
+                e.Graphics,
+                game.Name,
+                e.Item.Font,
+                new Rectangle(x, bounds.Top, nameWidth, bounds.Height),
+                textColor,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
+        x += nameWidth + D(4);
+
+        DrawRowIcon(e.Graphics, GameLibraryQuery.SourceIconName(game.Source), x, bounds);
+        x += D(20);
+        if (engineIconName.Length > 0) DrawRowIcon(e.Graphics, engineIconName, x, bounds);
+    }
+
+    private void DrawRowIcon(Graphics graphics, string name, int x, Rectangle bounds)
+    {
+        if (!_rowIconImages.TryGetValue(name, out Image? icon))
+        {
+            icon = UiIcons.Load(name, DpiScale.For(this, 16));
+            _rowIconImages.Add(name, icon);
+        }
+        Rectangle target = new(x, bounds.Top + (bounds.Height - icon.Height) / 2, icon.Width, icon.Height);
+        graphics.DrawImage(icon, target);
+    }
+
+    private void ReloadGameIcons()
+    {
+        _iconImageIndexes.Clear();
+        _gameIconList.Images.Clear();
+        foreach (Image icon in _rowIconImages.Values) icon.Dispose();
+        _rowIconImages.Clear();
+        int size = DpiScale.For(this, GameIconService.IconWidth);
+        _gameIconList.ImageSize = new Size(size, size);
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        if (_gameList is null || _gameIconList is null || _details is null) return;
+        ReloadGameIcons();
+        UpdateToolbarIcons();
+        ResizeListColumns();
+        RefreshList();
     }
 
     private void ResizeListColumns()
     {
         int width = _gameList.ClientSize.Width;
         if (width <= 0) return;
-        int fixedWidth = _gameList.Columns[1].Width + _gameList.Columns[2].Width + _gameList.Columns[3].Width;
-        int remaining = Math.Max(300, width - fixedWidth);
-        int nameWidth = Math.Clamp((int)(remaining * 0.44), 180, 340);
-        int pathWidth = Math.Max(100, remaining - nameWidth);
-        _gameList.Columns[0].Width = nameWidth;
-        _gameList.Columns[4].Width = pathWidth;
+        _gameList.Columns[0].Width = Math.Max(DpiScale.For(this, 160), width);
+    }
+
+    private GameSortField SelectedSort =>
+        (_sortComboBox.SelectedItem as EnumOption<GameSortField>)?.Value ?? GameSortField.Name;
+
+    private GameGroupField SelectedGroup =>
+        (_groupComboBox.SelectedItem as EnumOption<GameGroupField>)?.Value ?? GameGroupField.InstallStatus;
+
+    private void SortByColumn()
+    {
+        if (SelectedSort == GameSortField.Name)
+        {
+            _sortDescending = !_sortDescending;
+            RefreshList();
+            return;
+        }
+        _sortDescending = false;
+        _sortComboBox.SelectedIndex = 0;
+    }
+
+    private void UpdateSortHeaders()
+    {
+        _gameList.Columns[0].Text = "游戏";
+        string iconName = _sortDescending ? "arrow_downward" : "arrow_upward";
+        string imageKey = $"{iconName}:{DeviceDpi}";
+        if (imageKey != _sortDirectionImageKey)
+        {
+            SetButtonImage(_sortDirectionButton, iconName);
+            _sortDirectionImageKey = imageKey;
+        }
+        _sortDirectionButton.AccessibleName = _sortDescending ? "降序" : "升序";
+    }
+
+    private void UpdateToolbarIcons()
+    {
+        SetButtonImage(_scanButton, "refresh");
+        SetButtonImage(_addButton, "add");
+        _sortDirectionImageKey = string.Empty;
+    }
+
+    private static void SetButtonImage(Button button, string iconName)
+    {
+        Image? previous = button.Image;
+        button.Image = UiIcons.Load(iconName, DpiScale.For(button, 18));
+        previous?.Dispose();
     }
 
     private GameEntry? SelectedGame =>
@@ -426,12 +624,6 @@ public sealed class MainForm : Form
     private void UpdateDetails()
     {
         _details.ShowGame(SelectedGame);
-    }
-
-    private void UpdateSummary()
-    {
-        int installed = _state.Games.Count(game => game.IsInstalled);
-        _summaryLabel.Text = $"{_state.Games.Count} 个游戏  ·  已安装 {installed} 个";
     }
 
     private void PollBridgeActivity()
@@ -476,20 +668,26 @@ public sealed class MainForm : Form
         else InstallSelected();
     }
 
-    private void InstallSelected()
+    private void InstallSelected() => InstallOrUpgradeSelected(upgrade: false);
+
+    private void UpgradeSelected() => InstallOrUpgradeSelected(upgrade: true);
+
+    private void InstallOrUpgradeSelected(bool upgrade)
     {
         GameEntry? game = SelectedGame;
-        if (game is null) return;
+        if (game is null || (upgrade && !game.IsInstalled)) return;
         try
         {
             ModInstaller.Install(game, AppPaths.PayloadRoot, AppPaths.InstallsRoot);
             SaveState();
             RefreshList(game);
-            _statusLabel.Text = $"已安装 {game.Name} 的模组，已启用自动注入；可直接从 Steam 或桌面启动。";
+            _statusLabel.Text = upgrade
+                ? $"已将 {game.Name} 的模组升级到 v{ModVersioning.Current}。"
+                : $"已安装 {game.Name} 的模组，已启用自动注入；可直接从 Steam 或桌面启动。";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            ShowError("安装失败", ex.Message);
+            ShowError(upgrade ? "升级失败" : "安装失败", ex.Message);
         }
     }
 
@@ -551,6 +749,21 @@ public sealed class MainForm : Form
         }
     }
 
+    private static ComboBox CreateToolComboBox<T>(string accessibleName, int width) => new()
+    {
+        DropDownStyle = ComboBoxStyle.DropDownList,
+        FlatStyle = FlatStyle.Flat,
+        BackColor = Theme.Surface,
+        ForeColor = Theme.Text,
+        Font = Theme.Ui(9F),
+        Width = width,
+        DropDownWidth = Math.Max(width, 132),
+        MaxDropDownItems = 8,
+        Margin = new Padding(0),
+        Anchor = AnchorStyles.Left,
+        AccessibleName = accessibleName,
+    };
+
     private static Button CreateToolbarButton(string text)
     {
         Button button = new()
@@ -568,13 +781,16 @@ public sealed class MainForm : Form
             Font = Theme.Ui(9.25F),
             Cursor = Cursors.Hand,
             UseVisualStyleBackColor = false,
+            TextImageRelation = TextImageRelation.ImageBeforeText,
+            ImageAlign = ContentAlignment.MiddleLeft,
+            TextAlign = ContentAlignment.MiddleLeft,
             TabStop = true,
             AccessibleName = text,
         };
         button.FlatAppearance.BorderSize = 1;
         button.FlatAppearance.BorderColor = Theme.Border;
         button.FlatAppearance.MouseOverBackColor = Theme.Hover;
-        button.FlatAppearance.MouseDownBackColor = Color.FromArgb(225, 229, 235);
+        button.FlatAppearance.MouseDownBackColor = Theme.Pressed;
         return button;
     }
 

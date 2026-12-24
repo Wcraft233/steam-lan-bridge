@@ -14,6 +14,10 @@ internal static class Program
         Run("PE bitness", TestPeBitness);
         Run("engine probes", TestEngineProbes);
         Run("Steam library scan", TestSteamScan);
+        Run("sharded appinfo localization", TestShardedAppInfoLocalization);
+        Run("library search, sort and grouping", TestLibraryQuery);
+        Run("DPI scaling", TestDpiScaling);
+        Run("installed version upgrades", TestModVersioning);
         Run("mod install and uninstall", TestInstallAndUninstall);
         Run("loader detection and loader install", TestLoaderInstall);
         Run("state round-trip", TestStateRoundTrip);
@@ -88,6 +92,39 @@ internal static class Program
         }
     }
 
+    private static void WriteNullTerminated(BinaryWriter writer, string value)
+    {
+        writer.Write(Encoding.UTF8.GetBytes(value));
+        writer.Write((byte)0);
+    }
+
+    private static byte[] CreateBinaryAppInfo(string localizedName)
+    {
+        using MemoryStream stream = new();
+        using BinaryWriter writer = new(stream, Encoding.UTF8, leaveOpen: true);
+        writer.Write((byte)0);
+        writer.Write(0);
+        writer.Write((byte)0);
+        writer.Write(1);
+        writer.Write((byte)0);
+        writer.Write(2);
+        writer.Write((byte)0);
+        writer.Write(3);
+        writer.Write((byte)1);
+        writer.Write(4);
+        WriteNullTerminated(writer, localizedName);
+        writer.Write((byte)8);
+        writer.Write((byte)1);
+        writer.Write(5);
+        WriteNullTerminated(writer, "English Game");
+        writer.Write((byte)8);
+        writer.Write((byte)8);
+        writer.Write((byte)8);
+        writer.Write((byte)8);
+        writer.Flush();
+        return stream.ToArray();
+    }
+
     private static void TestEngineProbes()
     {
         string root = NewTempDirectory();
@@ -113,6 +150,10 @@ internal static class Program
             WritePe(godotExe, 0x8664);
             File.WriteAllText(Path.Combine(godotDir, "Game.pck"), "stub");
             Check(detector.Detect(godotExe) == "Godot", "Godot probe failed");
+            string embeddedGodotExe = Path.Combine(root, "godot", "Embedded.exe");
+            WritePe(embeddedGodotExe, 0x8664);
+            File.AppendAllText(embeddedGodotExe, "\0Godot Engine\0");
+            Check(detector.Detect(embeddedGodotExe) == "Godot", "embedded Godot probe failed");
 
             string unknownExe = Path.Combine(root, "unknown", "Game.exe");
             WritePe(unknownExe, 0x8664);
@@ -163,24 +204,184 @@ internal static class Program
             Dictionary<string, string> localized = SteamLocalMetadata.ReadLocalizedNames(steamRoot, "schinese", new[] { "42" });
             Check(localized.Count == 0, "missing appinfo cache should not invent a localized name");
 
-            string logoDirectory = Path.Combine(steamRoot, "appcache", "librarycache", "42", "hash");
-            Directory.CreateDirectory(logoDirectory);
-            string logoPath = Path.Combine(logoDirectory, "logo.png");
+            string iconDirectory = Path.Combine(steamRoot, "appcache", "librarycache", "42");
+            Directory.CreateDirectory(iconDirectory);
+            string iconPath = Path.Combine(iconDirectory, "0123456789abcdef0123456789abcdef01234567.jpg");
+            using (Bitmap bitmap = new(32, 32))
+            {
+                using Graphics graphics = Graphics.FromImage(bitmap);
+                graphics.Clear(Color.Black);
+                graphics.FillRectangle(Brushes.Red, 8, 8, 16, 16);
+                bitmap.Save(iconPath, ImageFormat.Jpeg);
+            }
             using (Bitmap bitmap = new(64, 36))
             {
-                bitmap.Save(logoPath, ImageFormat.Png);
+                bitmap.Save(Path.Combine(iconDirectory, "logo.png"), ImageFormat.Png);
             }
-            Check(GameLogoService.FindSteamLogo(steamRoot, "42") == logoPath, "local Steam logo was not found");
-            using (Image? logo = GameLogoService.CreateLogoImage(steamRoot, "42", games[0].ExecutablePath))
+            Check(GameIconService.FindSteamIcon(steamRoot, "42") == iconPath, "local Steam icon was not found");
+            using (Image? icon = GameIconService.CreateIconImage(steamRoot, "42", games[0].ExecutablePath))
             {
-                Check(logo is not null && logo.Width == GameLogoService.LogoWidth && logo.Height == GameLogoService.LogoHeight,
-                    "local game logo was not composed");
+                Check(icon is not null && icon.Width == GameIconService.IconWidth && icon.Height == GameIconService.IconHeight,
+                    "local game icon was not composed");
+                Check(icon is not null && ((Bitmap)icon).GetPixel(0, 0).A == 0,
+                    "black Steam icon background was not made transparent");
+            }
+            using (Image? icon = GameIconService.CreateIconImage(steamRoot, "42", games[0].ExecutablePath, 48))
+            {
+                Check(icon is not null && icon.Width == 48 && icon.Height == 48,
+                    "DPI-scaled game icon was not composed");
             }
         }
         finally
         {
             Directory.Delete(root, true);
         }
+    }
+
+    private static void TestShardedAppInfoLocalization()
+    {
+        string root = NewTempDirectory();
+        try
+        {
+            const uint appId = 1599600;
+            byte[] appInfo = CreateBinaryAppInfo("边缘世界");
+            byte[] stringTable = Encoding.UTF8.GetBytes($"appinfo\0{appId}\0common\0name_localized\0schinese\0name\0");
+            string directory = Path.Combine(root, "appcache", "appinfo");
+            Directory.CreateDirectory(directory);
+            string path = Path.Combine(directory, "appinfo_e0.vdf");
+            using (BinaryWriter writer = new(File.Create(path), Encoding.UTF8, leaveOpen: false))
+            {
+                writer.Write(0x0756442Au);
+                writer.Write(1u);
+                writer.Write(0xE0u);
+                writer.Write(0x100u);
+                writer.Write(1u);
+                writer.Write(16u);
+                writer.Write(6u);
+                writer.Write((uint)stringTable.Length);
+                writer.Write((uint)(20 + appInfo.Length));
+                writer.Write(0u);
+                writer.Write(0u);
+                writer.Write(appId);
+                writer.Write(0u);
+                writer.Write((uint)(20 + appInfo.Length));
+                writer.Write(0u);
+                writer.Write(stringTable);
+                writer.Write(new byte[20]);
+                writer.Write(appInfo);
+            }
+
+            Dictionary<string, string> names = SteamLocalMetadata.ReadLocalizedNames(
+                root,
+                "schinese",
+                new[] { appId.ToString() });
+            Check(names.TryGetValue(appId.ToString(), out string? name) && name == "边缘世界",
+                "sharded appinfo localized name was not read from the index");
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    private static void TestLibraryQuery()
+    {
+        GameEntry alpha = new()
+        {
+            Id = "steam:10",
+            Name = "Alpha",
+            Source = GameSource.Steam,
+            SteamAppId = "10",
+            EngineName = "Unity",
+            ExecutablePath = @"C:\Games\Alpha\Alpha.exe",
+        };
+        GameEntry beta = new()
+        {
+            Id = "manual:beta",
+            Name = "Beta",
+            Source = GameSource.Manual,
+            EngineName = "Godot",
+            ExecutablePath = @"D:\Library\Beta.exe",
+        };
+        GameEntry gamma = new()
+        {
+            Id = "steam:30",
+            Name = "Gamma",
+            Source = GameSource.Steam,
+            SteamAppId = "30",
+            EngineName = "Unreal Engine",
+            ExecutablePath = @"C:\Games\Gamma\Gamma.exe",
+            InstallDir = @"C:\SteamLanBridge\Gamma",
+            InstalledVersion = ModVersioning.Current,
+        };
+        GameEntry[] games = { beta, gamma, alpha };
+
+        Check(GameLibraryQuery.Apply(games, "alpha", GameSortField.Name, false).Select(game => game.Id).SequenceEqual(new[] { alpha.Id }),
+            "name search failed");
+        Check(GameLibraryQuery.Apply(games, "10", GameSortField.Name, false).Select(game => game.Id).SequenceEqual(new[] { alpha.Id }),
+            "AppID search failed");
+        Check(GameLibraryQuery.Apply(games, "godot", GameSortField.Name, false).Select(game => game.Id).SequenceEqual(new[] { beta.Id }),
+            "engine search failed");
+        Check(GameLibraryQuery.Apply(games, "", GameSortField.Name, false).Select(game => game.Id).SequenceEqual(new[] { alpha.Id, beta.Id, gamma.Id }),
+            "ascending name sort failed");
+        Check(GameLibraryQuery.Apply(games, "", GameSortField.Name, true).First().Id == gamma.Id,
+            "descending name sort failed");
+        Check(GameLibraryQuery.Apply(games, "", GameSortField.Engine, false).First().Id == beta.Id,
+            "engine sort failed");
+        Check(GameLibraryQuery.GroupName(alpha, GameGroupField.Source) == "Steam" &&
+              GameLibraryQuery.GroupName(beta, GameGroupField.Source) == "导入",
+            "source grouping failed");
+        Check(GameLibraryQuery.GroupName(beta, GameGroupField.Engine) == "Godot" &&
+              GameLibraryQuery.GroupName(gamma, GameGroupField.InstallStatus) == "已安装",
+            "engine or install status grouping failed");
+        Check(GameLibraryQuery.EngineIconName("Unity IL2CPP") == "unity" &&
+              GameLibraryQuery.EngineIconName("Unreal Engine") == "unreal" &&
+              GameLibraryQuery.EngineIconName("Godot") == "godot" &&
+              GameLibraryQuery.EngineIconName("未识别").Length == 0,
+            "real engine icon selection failed");
+        Check(GameLibraryQuery.SourceIconName(GameSource.Steam) == "steam" &&
+              GameLibraryQuery.SourceIconName(GameSource.Manual) == "import" &&
+              GameLibraryQuery.SourceIconName(GameSource.Epic) == "epic" &&
+              GameLibraryQuery.SourceIconName(GameSource.Uplay) == "uplay",
+            "game source icon selection failed");
+        Check(GameLibraryQuery.GroupName(gamma, GameGroupField.InstallStatus) == "已安装" &&
+              GameLibraryQuery.GroupName(alpha, GameGroupField.InstallStatus) == "未安装",
+            "installed or uninstalled grouping failed");
+        gamma.InstalledVersion = "0.0.1";
+        Check(GameLibraryQuery.GroupName(gamma, GameGroupField.InstallStatus) == "有更新",
+            "update-available grouping failed");
+    }
+
+    private static void TestDpiScaling()
+    {
+        Check(DpiScale.For(96, 18) == 14, "75% interface scaling failed at 96 DPI");
+        Check(DpiScale.For(144, 18) == 20, "75% interface scaling failed at 144 DPI");
+        Check(DpiScale.For(192, 24) == 36, "75% interface scaling failed at 192 DPI");
+        Check(DpiScale.For(120, 18) == 17, "DPI rounding failed");
+        Check(DpiScale.For(0, 16) == 12, "unknown DPI should use 96 DPI");
+        using (Image? icon = GameIconService.CreateIconImage(null, null, string.Empty, 48))
+        {
+            Check(icon is null, "missing icon should remain empty at scaled size");
+        }
+        using (Bitmap icon = (Bitmap)UiIcons.Load("memory", 24))
+        {
+            Check(icon.Width == 24 && icon.Height == 24, "downloaded UI icon was not scaled");
+            Check(icon.GetPixel(0, 0).A == 0, "UI icon should have a transparent background");
+        }
+    }
+
+    private static void TestModVersioning()
+    {
+        GameEntry game = new() { InstallDir = @"C:\SteamLanBridge\Game" };
+        Check(ModVersioning.Current.Length > 0, "package version missing");
+        Check(ModVersioning.Installed(game) == "未知", "legacy install should have an unknown version");
+        Check(ModVersioning.IsUpgradeAvailable(game), "unknown installed version should offer an upgrade");
+        game.InstalledVersion = ModVersioning.Current;
+        Check(!ModVersioning.IsUpgradeAvailable(game), "current version should not offer an upgrade");
+        game.InstalledVersion = "0.0.1";
+        Check(ModVersioning.IsUpgradeAvailable(game), "older installed version should offer an upgrade");
+        game.InstalledVersion = "999.0.0";
+        Check(!ModVersioning.IsUpgradeAvailable(game), "newer installed version should not offer a downgrade");
     }
 
     private static void TestInstallAndUninstall()
@@ -213,6 +414,7 @@ internal static class Program
             ModInstaller.Install(game, payloadRoot, installsRoot);
             Check(game.IsInstalled, "install did not update game state");
             Check(game.InstallArch == "x64", "install arch should be x64");
+            Check(game.InstalledVersion == ModVersioning.Current, "installed module version was not recorded");
             Check(File.Exists(game.ConfigPath), "install did not generate the runtime config for auto injection");
             Check(!game.ConfigPath.StartsWith(Path.GetFullPath(installsRoot), StringComparison.OrdinalIgnoreCase) ||
                   game.ConfigPath.StartsWith(Path.Combine(Path.GetFullPath(installsRoot), "runtime"), StringComparison.OrdinalIgnoreCase),
@@ -238,6 +440,7 @@ internal static class Program
 
             ModInstaller.Uninstall(game, installsRoot);
             Check(!game.IsInstalled, "uninstall did not clear state");
+            Check(game.InstalledVersion is null, "uninstall did not clear the installed version");
             Check(!Directory.Exists(installDir), "uninstall left install directory behind");
             Check(!ModInstaller.IsAutoInjectReady(game), "uninstall left auto injection files behind");
             Check(!File.Exists(Path.Combine(root, ModInstaller.ProxyFileName)), "uninstall left version.dll behind");
@@ -354,12 +557,14 @@ internal static class Program
                 ExecutablePath = Path.Combine(root, "Game.exe"),
                 Bitness = GameBitness.X64,
                 EngineName = "Unity",
+                InstalledVersion = "0.21.4",
             });
             store.Save(state);
             GuiState loaded = store.Load(out string? error);
             Check(error is null, "state load reported an error");
             Check(loaded.Games.Count == 1 && loaded.Games[0].Name == "State Game", "state round-trip failed");
             Check(loaded.Games[0].Bitness == GameBitness.X64, "state bitness was not preserved");
+            Check(loaded.Games[0].InstalledVersion == "0.21.4", "installed version was not preserved");
         }
         finally
         {

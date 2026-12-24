@@ -136,6 +136,7 @@ public static class ModInstaller
                 InstallVersionProxy(game, sourceDirectory);
                 game.LoaderName = ProxyFileName;
             }
+            game.InstalledVersion = ModVersioning.Current;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -158,6 +159,7 @@ public static class ModInstaller
             game.InstallDir = null;
             game.InstalledAtUtc = null;
             game.InstallArch = null;
+            game.InstalledVersion = null;
             game.LoaderName = string.Empty;
             throw new IOException("无法写入安装目录或游戏目录。请检查写入权限，并先退出游戏后重试。", ex);
         }
@@ -188,6 +190,7 @@ public static class ModInstaller
         game.InstallDir = null;
         game.InstalledAtUtc = null;
         game.InstallArch = null;
+        game.InstalledVersion = null;
         game.LoaderName = string.Empty;
     }
 

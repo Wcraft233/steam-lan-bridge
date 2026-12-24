@@ -4,6 +4,7 @@
 
 #include "config.h"
 #include "detector.h"
+#include "dpi.h"
 #include "runtime.h"
 #include "tcp_bridge.h"
 #include "udp_bridge.h"
@@ -462,6 +463,15 @@ bool TestRuntimeJoinDirectDisplay() {
     return true;
 }
 
+bool TestDpiScale() {
+    SLB_CHECK(slb::dpi::Scale(18, 96) == 18);
+    SLB_CHECK(slb::dpi::Scale(18, 144) == 27);
+    SLB_CHECK(slb::dpi::Scale(24, 192) == 48);
+    SLB_CHECK(slb::dpi::Scale(18, 120) == 23);
+    SLB_CHECK(slb::dpi::Scale(16, 0) == 16);
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -483,6 +493,7 @@ int main() {
         {"UDP bridge echo relay", TestUdpBridge},
         {"socket protocol detector", TestSocketDetector},
         {"runtime join direct-address display", TestRuntimeJoinDirectDisplay},
+        {"DIP scaling", TestDpiScale},
     };
 
     for (const TestCase& test : tests) {

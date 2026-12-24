@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Text;
+
 namespace SteamLanBridge.Gui;
 
 /// <summary>
@@ -80,7 +83,38 @@ public sealed class EngineDetector
         {
             string? directory = Path.GetDirectoryName(executablePath);
             if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory)) return null;
-            return Directory.EnumerateFiles(directory, "*.pck").Any() ? "Godot" : null;
+            if (Directory.EnumerateFiles(directory, "*.pck").Any() ||
+                Directory.Exists(Path.Combine(directory, ".godot")))
+            {
+                return "Godot";
+            }
+
+            FileVersionInfo info = FileVersionInfo.GetVersionInfo(executablePath);
+            if (new[] { info.ProductName, info.FileDescription, info.CompanyName }.Any(value =>
+                    value?.Contains("Godot", StringComparison.OrdinalIgnoreCase) == true))
+            {
+                return "Godot";
+            }
+
+            using FileStream stream = new(executablePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            if (ContainsGodotMarker(stream, 0)) return "Godot";
+            const int rangeSize = 4 * 1024 * 1024;
+            return stream.Length > rangeSize && ContainsGodotMarker(stream, stream.Length - rangeSize) ? "Godot" : null;
+        }
+
+        private static bool ContainsGodotMarker(Stream stream, long offset)
+        {
+            const int rangeSize = 4 * 1024 * 1024;
+            byte[] buffer = new byte[rangeSize];
+            stream.Position = offset;
+            int total = 0;
+            while (total < buffer.Length)
+            {
+                int read = stream.Read(buffer, total, buffer.Length - total);
+                if (read == 0) break;
+                total += read;
+            }
+            return Encoding.ASCII.GetString(buffer, 0, total).Contains("Godot Engine", StringComparison.OrdinalIgnoreCase);
         }
     }
 }
