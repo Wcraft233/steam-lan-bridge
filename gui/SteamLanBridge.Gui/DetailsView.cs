@@ -4,6 +4,8 @@ internal sealed class DetailsView : UserControl
 {
     private readonly Label _emptyLabel;
     private readonly Label _nameLabel;
+    private readonly FlowLayoutPanel _sourcePanel;
+    private readonly PictureBox _sourceIcon;
     private readonly Label _sourceLabel;
     private readonly FlowLayoutPanel _metaPanel;
     private readonly Label _bitnessBadge;
@@ -54,13 +56,16 @@ internal sealed class DetailsView : UserControl
             ForeColor = Theme.Text,
             UseMnemonic = false,
         };
+        _sourcePanel = CreateIconOnlyLine(out _sourceIcon);
         _sourceLabel = new Label
         {
-            AutoSize = false,
+            AutoSize = true,
             Font = Theme.Ui(8.75F),
             ForeColor = Theme.Muted,
+            Margin = new Padding(0, 2, 12, 0),
             UseMnemonic = false,
         };
+        _sourcePanel.Controls.Add(_sourceLabel);
         _metaPanel = CreateBadgeLine(out _bitnessBadge);
         _metaPanel.Controls.Add(CreateIconControl(out _engineIcon));
         _versionPanel = CreateIconLine(out _versionIcon, out _versionLabel);
@@ -85,7 +90,7 @@ internal sealed class DetailsView : UserControl
 
         Controls.AddRange(new Control[]
         {
-            _emptyLabel, _nameLabel, _sourceLabel, _metaPanel, _versionPanel, _rule, _pathHeader,
+            _emptyLabel, _nameLabel, _sourcePanel, _metaPanel, _versionPanel, _rule, _pathHeader,
             _installHeader, _pathText, _installText, _primaryButton, _upgradeButton, _openFolderButton,
             _uninstallButton,
         });
@@ -106,7 +111,7 @@ internal sealed class DetailsView : UserControl
 
         _nameLabel.Text = game.Name;
         _sourceLabel.Text = game.Source == GameSource.Steam
-            ? $"Steam  ·  AppID {game.SteamAppId}"
+            ? string.IsNullOrWhiteSpace(game.SteamAppId) ? "Steam" : game.SteamAppId
             : GameLibraryQuery.SourceLabel(game.Source);
         _bitnessBadge.Text = game.Bitness switch
         {
@@ -166,7 +171,7 @@ internal sealed class DetailsView : UserControl
 
         _nameLabel.SetBounds(x, y, width, D(44));
         y += D(46);
-        _sourceLabel.SetBounds(x, y, width, D(22));
+        _sourcePanel.SetBounds(x, y, width, D(22));
         y += D(26);
         _metaPanel.SetBounds(x, y, width, D(30));
         y += D(34);
@@ -215,6 +220,7 @@ internal sealed class DetailsView : UserControl
         string engineIconName = GameLibraryQuery.EngineIconName(_game?.EngineName);
         _engineIcon.Visible = engineIconName.Length > 0;
         if (engineIconName.Length > 0) SetPictureImage(_engineIcon, engineIconName);
+        SetPictureImage(_sourceIcon, GameLibraryQuery.SourceIconName(_game?.Source ?? GameSource.Manual));
         SetPictureImage(_versionIcon, "info_outline");
         SetButtonImage(_primaryButton, _game?.IsInstalled == true ? "play_arrow_white" : "download_white");
         SetButtonImage(_upgradeButton, "upload");

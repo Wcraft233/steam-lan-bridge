@@ -20,6 +20,8 @@ public sealed class SteamScanResult
 
 public sealed class SteamScanner
 {
+    private const string SteamworksSharedAppId = "228980";
+
     private static readonly Regex PairRegex = new(
         @"""(?<key>(?:\\.|[^""])*)""\s+""(?<value>(?:\\.|[^""])*)""",
         RegexOptions.Compiled);
@@ -192,6 +194,10 @@ public sealed class SteamScanner
                 {
                     continue;
                 }
+                if (IsSteamworksSharedApp(appId, name, installDir))
+                {
+                    continue;
+                }
 
                 string gameDirectory = Path.Combine(steamApps, "common", installDir);
                 if (!Directory.Exists(gameDirectory))
@@ -215,6 +221,11 @@ public sealed class SteamScanner
         }
         return games;
     }
+
+    private static bool IsSteamworksSharedApp(string appId, string name, string installDir) =>
+        string.Equals(appId, SteamworksSharedAppId, StringComparison.OrdinalIgnoreCase) ||
+        installDir.Contains("Steamworks Shared", StringComparison.OrdinalIgnoreCase) ||
+        name.Contains("Steamworks Common Redistributables", StringComparison.OrdinalIgnoreCase);
 
     public static string? FindGameExecutable(string gameDirectory, string gameName)
     {

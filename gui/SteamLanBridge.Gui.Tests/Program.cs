@@ -178,6 +178,9 @@ internal static class Program
             Directory.CreateDirectory(Path.Combine(gameDir, "redist"));
             WritePe(Path.Combine(gameDir, "Test Game.exe"), 0x8664);
             WritePe(Path.Combine(gameDir, "redist", "vcredist.exe"), 0x8664);
+            string sharedDir = Path.Combine(steamApps, "common", "Steamworks Shared");
+            Directory.CreateDirectory(Path.Combine(sharedDir, "_CommonRedist"));
+            WritePe(Path.Combine(sharedDir, "_CommonRedist", "vc_redist.x64.exe"), 0x8664);
             string escapedSteamRoot = steamRoot.Replace(@"\", @"\\", StringComparison.Ordinal);
             string escapedLibrary = library.Replace(@"\", @"\\", StringComparison.Ordinal);
             File.WriteAllText(
@@ -186,6 +189,9 @@ internal static class Program
             File.WriteAllText(
                 Path.Combine(steamApps, "appmanifest_42.acf"),
                 "\"AppState\"\n{\n  \"appid\" \"42\"\n  \"name\" \"Test Game\"\n  \"installdir\" \"Test Game\"\n}\n");
+            File.WriteAllText(
+                Path.Combine(steamApps, "appmanifest_228980.acf"),
+                "\"AppState\"\n{\n  \"appid\" \"228980\"\n  \"name\" \"Steamworks Common Redistributables\"\n  \"installdir\" \"Steamworks Shared\"\n}\n");
 
             List<string> libraries = SteamScanner.ParseLibraryFolders(steamRoot);
             Check(libraries.Count == 2 &&
@@ -195,6 +201,7 @@ internal static class Program
             List<string> warnings = new();
             List<SteamGameCandidate> games = SteamScanner.ScanLibrary(library, warnings);
             Check(games.Count == 1, "expected one Steam game");
+            Check(games.All(game => game.AppId != "228980"), "Steamworks Shared should not be scanned as a game");
             Check(games[0].AppId == "42" && games[0].Name == "Test Game", "Steam manifest fields incorrect");
             Check(string.Equals(Path.GetFileName(games[0].ExecutablePath), "Test Game.exe", StringComparison.OrdinalIgnoreCase),
                 "top-level game exe was not selected");

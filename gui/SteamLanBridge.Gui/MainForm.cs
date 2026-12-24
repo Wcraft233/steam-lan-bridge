@@ -23,16 +23,26 @@ public sealed class MainForm : Form
     private readonly Dictionary<string, bool> _activeStates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _iconImageIndexes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Image> _rowIconImages = new(StringComparer.Ordinal);
+    private readonly Dictionary<int, RowHitLayout> _rowLayouts = new();
+    private readonly ContextMenuStrip _gameContextMenu;
+    private readonly ToolStripMenuItem _openFileLocationItem;
     private GuiState _state = new();
     private bool _scanning;
     private bool _sortDescending;
     private string _sortDirectionImageKey = string.Empty;
     private bool _initialWindowLayoutApplied;
+    private string? _hoverTipKey;
 
     private sealed record EnumOption<T>(T Value, string Text)
     {
         public override string ToString() => Text;
     }
+
+    private readonly record struct RowHitLayout(
+        Rectangle GameIcon,
+        Rectangle Name,
+        Rectangle SourceIcon,
+        Rectangle EngineIcon);
 
     public MainForm()
     {
@@ -74,6 +84,10 @@ public sealed class MainForm : Form
             new EnumOption<GameGroupField>(GameGroupField.Engine, "按引擎分组"),
         });
         _groupComboBox.SelectedIndex = 1;
+        _openFileLocationItem = new ToolStripMenuItem("打开文件位置");
+        _openFileLocationItem.Click += (_, _) => OpenFileLocationForSelected();
+        _gameContextMenu = new ContextMenuStrip();
+        _gameContextMenu.Items.Add(_openFileLocationItem);
         _toolTip.SetToolTip(_searchBox, "搜索名称、AppID、路径、引擎或加载器");
         _toolTip.SetToolTip(_sortDirectionButton, "切换升序和降序");
         _toolTip.SetToolTip(_groupComboBox, "选择分组方式");
@@ -97,7 +111,7 @@ public sealed class MainForm : Form
             ForeColor = Theme.Text,
             Font = Theme.Ui(9.25F),
             ShowGroups = true,
-            ShowItemToolTips = true,
+            ShowItemToolTips = false,
             OwnerDraw = true,
             UseCompatibleStateImageBehavior = false,
             SmallImageList = _gameIconList,
@@ -109,6 +123,9 @@ public sealed class MainForm : Form
         _gameList.DrawColumnHeader += (_, e) => e.DrawDefault = true;
         _gameList.DrawSubItem += DrawGameSubItem;
         _gameList.Resize += (_, _) => ResizeListColumns();
+        _gameList.MouseMove += OnGameListMouseMove;
+        _gameList.MouseLeave += (_, _) => HideRowToolTip();
+        _gameList.MouseUp += OnGameListMouseUp;
         _searchBox.TextChanged += (_, _) => RefreshList();
         _sortDirectionButton.Click += (_, _) =>
         {
@@ -184,6 +201,7 @@ public sealed class MainForm : Form
             _toast.HideToast();
             _toast.Dispose();
             _toolTip.Dispose();
+            _gameContextMenu.Dispose();
         };
     }
 
@@ -228,6 +246,12 @@ public sealed class MainForm : Form
         LoadState();
         Diagnostics.Trace("state loaded");
         RefreshList();
+        Control? toolbarHost = _scanButton.Parent;
+        Diagnostics.Trace(
+            $"toolbar host={toolbarHost?.GetType().Name} hostBounds={toolbarHost?.Bounds} hostVisible={toolbarHost?.Visible} " +
+            $"scan={_scanButton.Bounds} scanVisible={_scanButton.Visible} add={_addButton.Bounds} addVisible={_addButton.Visible} " +
+            $"search={_searchBox.Bounds} searchVisible={_searchBox.Visible} sort={_sortDirectionButton.Bounds} sortVisible={_sortDirectionButton.Visible} " +
+            $"group={_groupComboBox.Bounds} groupVisible={_groupComboBox.Visible}");
         ResizeListColumns();
         _activityTimer.Start();
         Diagnostics.Trace("list refreshed");
@@ -366,6 +390,8 @@ public sealed class MainForm : Form
             GameSortField.Name,
             _sortDescending);
         UpdateGameIcons(_state.Games);
+        _rowLayouts.Clear();
+        HideRowToolTip();
         _gameList.BeginUpdate();
         try
         {
@@ -387,7 +413,6 @@ public sealed class MainForm : Form
                 ListViewItem item = new(game.Name)
                 {
                     Tag = game,
-                    ToolTipText = $"{GameLibraryQuery.SourceLabel(game.Source)} · {GameLibraryQuery.StatusLabel(game)} · {game.BitnessLabel} · {game.EngineLabel}\n{game.ExecutablePath}",
                     ImageIndex = _iconImageIndexes.TryGetValue(game.Id, out int iconIndex) ? iconIndex : -1,
                 };
 
@@ -458,11 +483,13 @@ public sealed class MainForm : Form
         using (SolidBrush brush = new(background)) e.Graphics.FillRectangle(brush, bounds);
         int D(int value) => DpiScale.For(this, value);
         int x = bounds.Left + D(4);
+        Rectangle gameIconBounds = Rectangle.Empty;
         if (e.Item.ImageIndex >= 0 && e.Item.ImageIndex < _gameIconList.Images.Count)
         {
             Image gameIcon = _gameIconList.Images[e.Item.ImageIndex];
             Rectangle target = new(x, bounds.Top + (bounds.Height - gameIcon.Height) / 2, gameIcon.Width, gameIcon.Height);
             e.Graphics.DrawImage(gameIcon, target);
+            gameIconBounds = target;
             x += gameIcon.Width + D(4);
         }
 
@@ -472,6 +499,7 @@ public sealed class MainForm : Form
             TextRenderer.MeasureText(game.Name, e.Item.Font).Width,
             bounds.Right - x - trailingWidth - D(4)));
         Color textColor = e.Item.Selected ? Theme.SelectionText : Theme.Text;
+        Rectangle nameBounds = new(x, bounds.Top, nameWidth, bounds.Height);
         if (nameWidth > 0)
         {
             TextRenderer.DrawText(
@@ -484,9 +512,18 @@ public sealed class MainForm : Form
         }
         x += nameWidth + D(4);
 
+        int iconSize = D(16);
+        int iconTop = bounds.Top + (bounds.Height - iconSize) / 2;
+        Rectangle sourceIconBounds = new(x, iconTop, iconSize, iconSize);
         DrawRowIcon(e.Graphics, GameLibraryQuery.SourceIconName(game.Source), x, bounds);
         x += D(20);
-        if (engineIconName.Length > 0) DrawRowIcon(e.Graphics, engineIconName, x, bounds);
+        Rectangle engineIconBounds = Rectangle.Empty;
+        if (engineIconName.Length > 0)
+        {
+            engineIconBounds = new Rectangle(x, iconTop, iconSize, iconSize);
+            DrawRowIcon(e.Graphics, engineIconName, x, bounds);
+        }
+        _rowLayouts[e.ItemIndex] = new RowHitLayout(gameIconBounds, nameBounds, sourceIconBounds, engineIconBounds);
     }
 
     private void DrawRowIcon(Graphics graphics, string name, int x, Rectangle bounds)
@@ -498,6 +535,71 @@ public sealed class MainForm : Form
         }
         Rectangle target = new(x, bounds.Top + (bounds.Height - icon.Height) / 2, icon.Width, icon.Height);
         graphics.DrawImage(icon, target);
+    }
+
+    private void OnGameListMouseMove(object? sender, MouseEventArgs e)
+    {
+        ListViewHitTestInfo hit = _gameList.HitTest(e.Location);
+        if (hit.Item?.Tag is not GameEntry game || !_rowLayouts.TryGetValue(hit.Item.Index, out RowHitLayout layout))
+        {
+            HideRowToolTip();
+            return;
+        }
+
+        string key;
+        string text;
+        if (!layout.GameIcon.IsEmpty && layout.GameIcon.Contains(e.Location))
+        {
+            key = "game:" + game.Id;
+            text = "游戏图标";
+        }
+        else if (layout.Name.Contains(e.Location))
+        {
+            key = "name:" + game.Id;
+            text = $"{game.Name}\n{game.ExecutablePath}";
+        }
+        else if (layout.SourceIcon.Contains(e.Location))
+        {
+            key = "source:" + game.Id;
+            text = $"来源：{GameLibraryQuery.SourceLabel(game.Source)}";
+        }
+        else if (!layout.EngineIcon.IsEmpty && layout.EngineIcon.Contains(e.Location))
+        {
+            key = "engine:" + game.Id;
+            text = $"引擎：{game.EngineLabel}";
+        }
+        else
+        {
+            HideRowToolTip();
+            return;
+        }
+
+        if (key == _hoverTipKey) return;
+        _hoverTipKey = key;
+        _toolTip.Show(text, _gameList, e.X + DpiScale.For(this, 14), e.Y + DpiScale.For(this, 20), 20000);
+    }
+
+    private void HideRowToolTip()
+    {
+        if (_hoverTipKey is null) return;
+        _hoverTipKey = null;
+        _toolTip.Hide(_gameList);
+    }
+
+    private void OnGameListMouseUp(object? sender, MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Right) return;
+        ListViewHitTestInfo hit = _gameList.HitTest(e.Location);
+        if (hit.Item?.Tag is not GameEntry game) return;
+        if (!hit.Item.Selected)
+        {
+            _gameList.SelectedItems.Clear();
+            hit.Item.Selected = true;
+        }
+        hit.Item.Focused = true;
+        _openFileLocationItem.Enabled = File.Exists(game.ExecutablePath);
+        HideRowToolTip();
+        _gameContextMenu.Show(_gameList, e.Location);
     }
 
     private void ReloadGameIcons()
@@ -643,9 +745,27 @@ public sealed class MainForm : Form
         try
         {
             ModInstaller.PrepareRuntimeConfig(game);
-            ModInstaller.Launch(game);
+            bool throughSteam = game.Source == GameSource.Steam && !string.IsNullOrWhiteSpace(game.SteamAppId);
+            if (throughSteam)
+            {
+                if (!(ModInstaller.IsAutoInjectReady(game) || ModInstaller.IsLoaderFormReady(game)))
+                {
+                    throw new InvalidOperationException("自动注入文件缺失，请重新安装或升级模组。");
+                }
+                ProcessStartInfo steamStart = new($"steam://rungameid/{Uri.EscapeDataString(game.SteamAppId!)}")
+                {
+                    UseShellExecute = true,
+                };
+                if (Process.Start(steamStart) is null) throw new InvalidOperationException("无法请求 Steam 启动游戏。");
+            }
+            else
+            {
+                ModInstaller.Launch(game);
+            }
             _activeStates.Remove(game.Id);
-            _statusLabel.Text = $"已通过模组启动 {game.Name}，等待模组加载。";
+            _statusLabel.Text = throughSteam
+                ? $"已请求 Steam 启动 {game.Name}，等待模组加载。"
+                : $"已通过模组启动 {game.Name}，等待模组加载。";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
@@ -664,6 +784,25 @@ public sealed class MainForm : Form
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
             ShowError("无法打开安装目录", ex.Message);
+        }
+    }
+
+    private void OpenFileLocationForSelected()
+    {
+        GameEntry? game = SelectedGame;
+        if (game is null || !File.Exists(game.ExecutablePath)) return;
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"/select,\"{game.ExecutablePath}\"",
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            ShowError("无法打开文件位置", ex.Message);
         }
     }
 
