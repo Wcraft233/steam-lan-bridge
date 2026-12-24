@@ -149,6 +149,7 @@ public sealed class MainForm : Form
         topBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        topBar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         topBar.Controls.Add(_scanButton, 0, 0);
         topBar.Controls.Add(_addButton, 1, 0);
         topBar.Controls.Add(_searchBox, 2, 0);
@@ -246,12 +247,6 @@ public sealed class MainForm : Form
         LoadState();
         Diagnostics.Trace("state loaded");
         RefreshList();
-        Control? toolbarHost = _scanButton.Parent;
-        Diagnostics.Trace(
-            $"toolbar host={toolbarHost?.GetType().Name} hostBounds={toolbarHost?.Bounds} hostVisible={toolbarHost?.Visible} " +
-            $"scan={_scanButton.Bounds} scanVisible={_scanButton.Visible} add={_addButton.Bounds} addVisible={_addButton.Visible} " +
-            $"search={_searchBox.Bounds} searchVisible={_searchBox.Visible} sort={_sortDirectionButton.Bounds} sortVisible={_sortDirectionButton.Visible} " +
-            $"group={_groupComboBox.Bounds} groupVisible={_groupComboBox.Visible}");
         ResizeListColumns();
         _activityTimer.Start();
         Diagnostics.Trace("list refreshed");
