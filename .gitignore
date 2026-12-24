@@ -22,3 +22,6 @@ slb_config.ini
 .idea/
 Thumbs.db
 Desktop.ini
+
+# Local analysis scratch
+/.tmp/
