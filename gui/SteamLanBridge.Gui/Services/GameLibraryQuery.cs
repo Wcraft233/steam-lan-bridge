@@ -60,7 +60,7 @@ public static class GameLibraryQuery
             : ModVersioning.IsUpgradeAvailable(game)
                 ? "有更新"
                 : "已安装",
-        GameGroupField.Source => game.Source == GameSource.Steam ? "Steam" : "手动添加",
+        GameGroupField.Source => SourceLabel(game.Source),
         GameGroupField.Engine => game.EngineLabel,
         _ => "全部游戏",
     };
@@ -73,12 +73,28 @@ public static class GameLibraryQuery
                 ? "不支持"
                 : "未安装";
 
+    public static string SourceIconName(GameSource source) => source switch
+    {
+        GameSource.Steam => "steam",
+        GameSource.Epic => "epic",
+        GameSource.Uplay => "uplay",
+        _ => "import",
+    };
+
+    public static string SourceLabel(GameSource source) => source switch
+    {
+        GameSource.Steam => "Steam",
+        GameSource.Epic => "Epic Games",
+        GameSource.Uplay => "Uplay",
+        _ => "导入",
+    };
+
     public static string EngineIconName(string? engineName)
     {
         if (engineName?.StartsWith("Unity", StringComparison.OrdinalIgnoreCase) == true) return "unity";
         if (string.Equals(engineName, "Unreal Engine", StringComparison.OrdinalIgnoreCase)) return "unreal";
         if (string.Equals(engineName, "Godot", StringComparison.OrdinalIgnoreCase)) return "godot";
-        return "videogame_asset";
+        return string.Empty;
     }
 
     private static bool Matches(GameEntry game, string query)

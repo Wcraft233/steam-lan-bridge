@@ -329,15 +329,21 @@ internal static class Program
         Check(GameLibraryQuery.Apply(games, "", GameSortField.Engine, false).First().Id == beta.Id,
             "engine sort failed");
         Check(GameLibraryQuery.GroupName(alpha, GameGroupField.Source) == "Steam" &&
-              GameLibraryQuery.GroupName(beta, GameGroupField.Source) == "手动添加",
+              GameLibraryQuery.GroupName(beta, GameGroupField.Source) == "导入",
             "source grouping failed");
         Check(GameLibraryQuery.GroupName(beta, GameGroupField.Engine) == "Godot" &&
               GameLibraryQuery.GroupName(gamma, GameGroupField.InstallStatus) == "已安装",
             "engine or install status grouping failed");
         Check(GameLibraryQuery.EngineIconName("Unity IL2CPP") == "unity" &&
               GameLibraryQuery.EngineIconName("Unreal Engine") == "unreal" &&
-              GameLibraryQuery.EngineIconName("Godot") == "godot",
+              GameLibraryQuery.EngineIconName("Godot") == "godot" &&
+              GameLibraryQuery.EngineIconName("未识别").Length == 0,
             "real engine icon selection failed");
+        Check(GameLibraryQuery.SourceIconName(GameSource.Steam) == "steam" &&
+              GameLibraryQuery.SourceIconName(GameSource.Manual) == "import" &&
+              GameLibraryQuery.SourceIconName(GameSource.Epic) == "epic" &&
+              GameLibraryQuery.SourceIconName(GameSource.Uplay) == "uplay",
+            "game source icon selection failed");
         Check(GameLibraryQuery.GroupName(gamma, GameGroupField.InstallStatus) == "已安装" &&
               GameLibraryQuery.GroupName(alpha, GameGroupField.InstallStatus) == "未安装",
             "installed or uninstalled grouping failed");

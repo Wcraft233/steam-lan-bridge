@@ -21,7 +21,7 @@ internal sealed class ToastForm : Form
         Font = Theme.Ui(9F);
         Cursor = Cursors.Default;
 
-        _accent = new Panel { BackColor = Color.FromArgb(88, 148, 255) };
+        _accent = new Panel { BackColor = Theme.Accent };
         _titleLabel = new Label
         {
             AutoSize = false,

@@ -353,7 +353,7 @@ internal sealed class ConfigEditorForm : Form
         button.FlatAppearance.BorderSize = 1;
         button.FlatAppearance.BorderColor = primary ? Theme.Accent : Theme.Border;
         button.FlatAppearance.MouseOverBackColor = primary ? Theme.AccentHover : Theme.Hover;
-        button.FlatAppearance.MouseDownBackColor = primary ? Theme.AccentPressed : Color.FromArgb(225, 229, 235);
+        button.FlatAppearance.MouseDownBackColor = primary ? Theme.AccentPressed : Theme.Pressed;
         return button;
     }
 

@@ -107,7 +107,7 @@ internal sealed class DetailsView : UserControl
         _nameLabel.Text = game.Name;
         _sourceLabel.Text = game.Source == GameSource.Steam
             ? $"Steam  ·  AppID {game.SteamAppId}"
-            : "手动添加";
+            : GameLibraryQuery.SourceLabel(game.Source);
         _bitnessBadge.Text = game.Bitness switch
         {
             GameBitness.X86 => "x86",
@@ -212,9 +212,11 @@ internal sealed class DetailsView : UserControl
     private void UpdateIcons()
     {
         _iconDpi = DeviceDpi;
-        SetPictureImage(_engineIcon, GameLibraryQuery.EngineIconName(_game?.EngineName));
+        string engineIconName = GameLibraryQuery.EngineIconName(_game?.EngineName);
+        _engineIcon.Visible = engineIconName.Length > 0;
+        if (engineIconName.Length > 0) SetPictureImage(_engineIcon, engineIconName);
         SetPictureImage(_versionIcon, "info_outline");
-        SetButtonImage(_primaryButton, _game?.IsInstalled == true ? "play_arrow" : "download");
+        SetButtonImage(_primaryButton, _game?.IsInstalled == true ? "play_arrow_white" : "download_white");
         SetButtonImage(_upgradeButton, "upload");
         SetButtonImage(_openFolderButton, "folder_open");
         SetButtonImage(_uninstallButton, "delete_outline");
@@ -234,9 +236,9 @@ internal sealed class DetailsView : UserControl
         badge = new Label
         {
             AutoSize = true,
-            BackColor = Theme.Hover,
-            ForeColor = Theme.Text,
-            BorderStyle = BorderStyle.FixedSingle,
+            BackColor = Theme.Badge,
+            ForeColor = Theme.Accent,
+            BorderStyle = BorderStyle.None,
             Font = Theme.Ui(8.5F, FontStyle.Bold),
             TextAlign = ContentAlignment.MiddleCenter,
             Padding = new Padding(6, 2, 6, 2),
@@ -343,7 +345,7 @@ internal sealed class DetailsView : UserControl
             button.ForeColor = Theme.Text;
             button.FlatAppearance.BorderColor = Theme.Border;
             button.FlatAppearance.MouseOverBackColor = Theme.Hover;
-            button.FlatAppearance.MouseDownBackColor = Color.FromArgb(225, 229, 235);
+            button.FlatAppearance.MouseDownBackColor = Theme.Pressed;
         }
         return button;
     }

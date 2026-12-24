@@ -10,7 +10,7 @@ public static class UiIcons
         "refresh", "add", "search", "arrow_upward", "arrow_downward", "check_circle",
         "add_circle_outline", "error_outline", "block", "memory", "videogame_asset",
         "download", "play_arrow", "folder_open", "delete_outline", "upload", "close", "info_outline",
-        "unity", "unreal", "godot",
+        "unity", "unreal", "godot", "steam", "epic", "uplay", "import", "download_white", "play_arrow_white",
     };
 
     public static Image Load(string name, int size)

@@ -23,6 +23,7 @@ public sealed class MainForm : Form
     private readonly System.Windows.Forms.Timer _activityTimer;
     private readonly Dictionary<string, bool> _activeStates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _iconImageIndexes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Image> _rowIconImages = new(StringComparer.Ordinal);
     private GuiState _state = new();
     private bool _scanning;
     private bool _sortDescending;
@@ -111,6 +112,7 @@ public sealed class MainForm : Form
             Font = Theme.Ui(9.25F),
             ShowGroups = true,
             ShowItemToolTips = true,
+            OwnerDraw = true,
             UseCompatibleStateImageBehavior = false,
             SmallImageList = _gameIconList,
             AccessibleName = "游戏列表",
@@ -118,6 +120,8 @@ public sealed class MainForm : Form
         _gameList.Columns.Add("游戏", 320);
         _gameList.SelectedIndexChanged += (_, _) => UpdateDetails();
         _gameList.ColumnClick += (_, _) => SortByColumn();
+        _gameList.DrawColumnHeader += (_, e) => e.DrawDefault = true;
+        _gameList.DrawSubItem += DrawGameSubItem;
         _gameList.Resize += (_, _) => ResizeListColumns();
         _searchBox.TextChanged += (_, _) => RefreshList();
         _sortComboBox.SelectedIndexChanged += (_, _) =>
@@ -138,7 +142,7 @@ public sealed class MainForm : Form
             Height = 46,
             ColumnCount = 4,
             RowCount = 1,
-            BackColor = Theme.Surface,
+            BackColor = Theme.SurfaceMuted,
             Padding = new Padding(10, 6, 10, 6),
             Margin = new Padding(0),
         };
@@ -429,7 +433,7 @@ public sealed class MainForm : Form
                 ListViewItem item = new(game.Name)
                 {
                     Tag = game,
-                    ToolTipText = $"{GameLibraryQuery.StatusLabel(game)} · {game.BitnessLabel} · {game.EngineLabel}\n{game.ExecutablePath}",
+                    ToolTipText = $"{GameLibraryQuery.SourceLabel(game.Source)} · {GameLibraryQuery.StatusLabel(game)} · {game.BitnessLabel} · {game.EngineLabel}\n{game.ExecutablePath}",
                     ImageIndex = _iconImageIndexes.TryGetValue(game.Id, out int iconIndex) ? iconIndex : -1,
                 };
 
@@ -483,10 +487,71 @@ public sealed class MainForm : Form
         }
     }
 
+    private void DrawGameSubItem(object? sender, DrawListViewSubItemEventArgs e)
+    {
+        if (e.Item?.Tag is not GameEntry game)
+        {
+            e.DrawDefault = true;
+            return;
+        }
+
+        Rectangle bounds = e.Bounds;
+        Color background = e.Item.Selected
+            ? Theme.Selection
+            : e.ItemIndex % 2 == 0
+                ? Theme.Surface
+                : Theme.RowAlternate;
+        using (SolidBrush brush = new(background)) e.Graphics.FillRectangle(brush, bounds);
+        int D(int value) => DpiScale.For(this, value);
+        int x = bounds.Left + D(4);
+        if (e.Item.ImageIndex >= 0 && e.Item.ImageIndex < _gameIconList.Images.Count)
+        {
+            Image gameIcon = _gameIconList.Images[e.Item.ImageIndex];
+            Rectangle target = new(x, bounds.Top + (bounds.Height - gameIcon.Height) / 2, gameIcon.Width, gameIcon.Height);
+            e.Graphics.DrawImage(gameIcon, target);
+            x += gameIcon.Width + D(4);
+        }
+
+        string engineIconName = GameLibraryQuery.EngineIconName(game.EngineName);
+        int trailingWidth = D(20) + (engineIconName.Length > 0 ? D(20) : 0);
+        int nameWidth = Math.Max(0, Math.Min(
+            TextRenderer.MeasureText(game.Name, e.Item.Font).Width,
+            bounds.Right - x - trailingWidth - D(4)));
+        Color textColor = e.Item.Selected ? Theme.SelectionText : Theme.Text;
+        if (nameWidth > 0)
+        {
+            TextRenderer.DrawText(
+                e.Graphics,
+                game.Name,
+                e.Item.Font,
+                new Rectangle(x, bounds.Top, nameWidth, bounds.Height),
+                textColor,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
+        x += nameWidth + D(4);
+
+        DrawRowIcon(e.Graphics, GameLibraryQuery.SourceIconName(game.Source), x, bounds);
+        x += D(20);
+        if (engineIconName.Length > 0) DrawRowIcon(e.Graphics, engineIconName, x, bounds);
+    }
+
+    private void DrawRowIcon(Graphics graphics, string name, int x, Rectangle bounds)
+    {
+        if (!_rowIconImages.TryGetValue(name, out Image? icon))
+        {
+            icon = UiIcons.Load(name, DpiScale.For(this, 16));
+            _rowIconImages.Add(name, icon);
+        }
+        Rectangle target = new(x, bounds.Top + (bounds.Height - icon.Height) / 2, icon.Width, icon.Height);
+        graphics.DrawImage(icon, target);
+    }
+
     private void ReloadGameIcons()
     {
         _iconImageIndexes.Clear();
         _gameIconList.Images.Clear();
+        foreach (Image icon in _rowIconImages.Values) icon.Dispose();
+        _rowIconImages.Clear();
         int size = DpiScale.For(this, GameIconService.IconWidth);
         _gameIconList.ImageSize = new Size(size, size);
     }
@@ -725,7 +790,7 @@ public sealed class MainForm : Form
         button.FlatAppearance.BorderSize = 1;
         button.FlatAppearance.BorderColor = Theme.Border;
         button.FlatAppearance.MouseOverBackColor = Theme.Hover;
-        button.FlatAppearance.MouseDownBackColor = Color.FromArgb(225, 229, 235);
+        button.FlatAppearance.MouseDownBackColor = Theme.Pressed;
         return button;
     }
 

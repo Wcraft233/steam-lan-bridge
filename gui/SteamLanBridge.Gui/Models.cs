@@ -7,6 +7,8 @@ public enum GameSource
 {
     Steam,
     Manual,
+    Epic,
+    Uplay,
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
