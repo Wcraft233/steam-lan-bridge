@@ -34,7 +34,7 @@ internal sealed class DetailsView : UserControl
         DoubleBuffered = true;
         BackColor = Theme.Surface;
         AutoScaleDimensions = new SizeF(96F, 96F);
-        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleMode = AutoScaleMode.Inherit;
         Padding = new Padding(24, 20, 24, 20);
         TabStop = false;
 

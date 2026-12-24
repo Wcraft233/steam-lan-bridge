@@ -28,6 +28,7 @@ public sealed class MainForm : Form
     private bool _scanning;
     private bool _sortDescending;
     private string _sortDirectionImageKey = string.Empty;
+    private bool _initialWindowLayoutApplied;
 
     private sealed record EnumOption<T>(T Value, string Text)
     {
@@ -62,7 +63,7 @@ public sealed class MainForm : Form
             Margin = new Padding(0, 4, 6, 4),
             AccessibleName = "搜索游戏",
         };
-        _sortComboBox = CreateToolComboBox<GameSortField>("排序方式", 94);
+        _sortComboBox = CreateToolComboBox<GameSortField>("排序方式", 108);
         _sortComboBox.Items.AddRange(new object[]
         {
             new EnumOption<GameSortField>(GameSortField.Name, "按名称"),
@@ -78,7 +79,7 @@ public sealed class MainForm : Form
         _sortDirectionButton.Padding = new Padding(0);
         _sortDirectionButton.Margin = new Padding(4, 0, 6, 0);
         _sortDirectionButton.AccessibleName = "升序";
-        _groupComboBox = CreateToolComboBox<GameGroupField>("分组方式", 100);
+        _groupComboBox = CreateToolComboBox<GameGroupField>("分组方式", 116);
         _groupComboBox.Items.AddRange(new object[]
         {
             new EnumOption<GameGroupField>(GameGroupField.None, "不分组"),
@@ -181,7 +182,7 @@ public sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             BackColor = Theme.Window,
-            Padding = new Padding(18, 16, 18, 12),
+            Padding = new Padding(18, 10, 18, 8),
         };
         mainHost.Controls.Add(_split);
 
@@ -200,7 +201,7 @@ public sealed class MainForm : Form
         TableLayoutPanel header = new()
         {
             Dock = DockStyle.Fill,
-            Height = 60,
+            Height = 50,
             ColumnCount = 3,
             RowCount = 1,
             BackColor = Theme.Surface,
@@ -249,6 +250,24 @@ public sealed class MainForm : Form
             _toast.Dispose();
             _toolTip.Dispose();
         };
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        if (_initialWindowLayoutApplied) return;
+        _initialWindowLayoutApplied = true;
+
+        // AutoScaleMode.Dpi can run before the handle (and therefore the real
+        // monitor DPI) exists in a hand-written form constructor. Re-apply it
+        // once the handle has the final DPI, then use the reference window
+        // size of 850x480 device-independent pixels.
+        PerformAutoScale();
+        int width = (int)Math.Round(850.0 * DeviceDpi / 96.0);
+        int height = (int)Math.Round(480.0 * DeviceDpi / 96.0);
+        Size = new Size(width, height);
+        MinimumSize = Size;
+        UpdateToolbarIcons();
     }
 
     private async Task OnShownAsync()

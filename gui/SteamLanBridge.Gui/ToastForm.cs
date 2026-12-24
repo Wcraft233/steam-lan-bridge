@@ -62,6 +62,18 @@ internal sealed class ToastForm : Form
         Scale(new SizeF(0.75F, 0.75F));
     }
 
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        PerformAutoScale();
+        if (_closeLabel is not null)
+        {
+            Image? previous = _closeLabel.Image;
+            _closeLabel.Image = UiIcons.Load("close", DpiScale.For(this, 18));
+            previous?.Dispose();
+        }
+    }
+
     protected override bool ShowWithoutActivation => true;
 
     protected override CreateParams CreateParams

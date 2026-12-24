@@ -111,6 +111,12 @@ internal sealed class ConfigEditorForm : Form
         Scale(new SizeF(0.75F, 0.75F));
     }
 
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        PerformAutoScale();
+    }
+
     private Control BuildRoleSection()
     {
         TableLayoutPanel layout = new()
