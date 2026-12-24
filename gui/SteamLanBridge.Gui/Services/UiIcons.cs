@@ -17,6 +17,15 @@ public static class UiIcons
     {
         if (!Names.Contains(name)) throw new ArgumentException("未知界面图标。", nameof(name));
         string path = Path.Combine(AppContext.BaseDirectory, "Assets", "Icons", name + ".png");
+        if (!File.Exists(path))
+        {
+            Bitmap fallback = new(size, size, PixelFormat.Format32bppArgb);
+            using Graphics graphics = Graphics.FromImage(fallback);
+            graphics.Clear(Color.Transparent);
+            using Icon icon = new(SystemIcons.Application, new Size(size, size));
+            graphics.DrawIcon(icon, new Rectangle(0, 0, size, size));
+            return fallback;
+        }
         using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         using Image source = Image.FromStream(stream, useEmbeddedColorManagement: true, validateImageData: true);
         Bitmap result = new(size, size, PixelFormat.Format32bppArgb);

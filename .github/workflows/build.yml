@@ -241,6 +241,13 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item "dist/gui-publish/SteamLanBridge.Gui.exe" "dist/gui-release/"
+          if (-not (Test-Path "dist/gui-publish/Assets/Icons/close.png")) {
+            throw "dotnet publish output is missing Assets/Icons"
+          }
+          Copy-Item "dist/gui-publish/Assets" "dist/gui-release/Assets" -Recurse -Force
+          if (-not (Test-Path "dist/gui-release/Assets/Icons/close.png")) {
+            throw "GUI release packaging is missing Assets/Icons"
+          }
           Compress-Archive -Path "dist/gui-release/*" -DestinationPath "dist/SteamLanBridge-Gui-win-x64.zip" -Force
           Get-FileHash "dist/SteamLanBridge-Gui-win-x64.zip" -Algorithm SHA256 | ForEach-Object {
             "$($_.Hash)  SteamLanBridge-Gui-win-x64.zip" | Out-File -Encoding ascii "dist/SteamLanBridge-Gui-win-x64.zip.sha256"
