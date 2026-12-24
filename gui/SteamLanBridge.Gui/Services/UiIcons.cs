@@ -20,10 +20,10 @@ public static class UiIcons
         if (!File.Exists(path))
         {
             Bitmap fallback = new(size, size, PixelFormat.Format32bppArgb);
-            using Graphics graphics = Graphics.FromImage(fallback);
-            graphics.Clear(Color.Transparent);
+            using Graphics placeholderGraphics = Graphics.FromImage(fallback);
+            placeholderGraphics.Clear(Color.Transparent);
             using Icon icon = new(SystemIcons.Application, new Size(size, size));
-            graphics.DrawIcon(icon, new Rectangle(0, 0, size, size));
+            placeholderGraphics.DrawIcon(icon, new Rectangle(0, 0, size, size));
             return fallback;
         }
         using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
