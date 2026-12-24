@@ -31,6 +31,7 @@ public sealed class GameEntry
     public string? InstallDir { get; set; }
     public DateTimeOffset? InstalledAtUtc { get; set; }
     public string? InstallArch { get; set; }
+    public string? InstalledVersion { get; set; }
     public string LoaderName { get; set; } = string.Empty;
 
     [JsonIgnore]

@@ -33,6 +33,7 @@ endfunction()
 add_library(slb_core STATIC
     src/config.cpp
     src/detector.cpp
+    src/dpi.cpp
     src/log.cpp
     src/net.cpp
     src/notify.cpp

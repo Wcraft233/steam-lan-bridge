@@ -39,8 +39,9 @@ internal sealed class ConfigEditorForm : Form
         ShowInTaskbar = false;
         BackColor = Theme.Window;
         Font = Theme.Ui(9.25F);
-        ClientSize = new Size(640, 620);
+        AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
+        ClientSize = new Size(640, 620);
 
         _roleCombo = new ComboBox
         {
@@ -107,6 +108,7 @@ internal sealed class ConfigEditorForm : Form
         _udpTargetPort.Value = Math.Clamp(_settings.Udp.TargetPort, 0, 65535);
         _udpIdleTimeout.Value = Math.Clamp(_settings.Udp.IdleTimeoutSec, 1, 86400);
         UpdateRoleHint();
+        Scale(new SizeF(0.75F, 0.75F));
     }
 
     private Control BuildRoleSection()
@@ -206,6 +208,12 @@ internal sealed class ConfigEditorForm : Form
         buttons.Controls.Add(cancel);
         buttons.Controls.Add(save);
         return buttons;
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        if (_roleHint is not null) _roleHint.MaximumSize = new Size(DpiScale.For(this, 560), 0);
     }
 
     private void UpdateRoleHint()

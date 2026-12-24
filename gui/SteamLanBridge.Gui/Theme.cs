@@ -17,6 +17,6 @@ internal static class Theme
     public static readonly Color Danger = Color.FromArgb(176, 42, 32);
 
     public static Font Ui(float size, FontStyle style = FontStyle.Regular) =>
-        new("Segoe UI", size, style, GraphicsUnit.Point);
+        new("Segoe UI", size * 0.75F, style, GraphicsUnit.Point);
 }
 

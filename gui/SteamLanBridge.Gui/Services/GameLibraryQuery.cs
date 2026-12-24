@@ -55,7 +55,11 @@ public static class GameLibraryQuery
 
     public static string GroupName(GameEntry game, GameGroupField field) => field switch
     {
-        GameGroupField.InstallStatus => StatusLabel(game),
+        GameGroupField.InstallStatus => !game.IsInstalled
+            ? "未安装"
+            : ModVersioning.IsUpgradeAvailable(game)
+                ? "有更新"
+                : "已安装",
         GameGroupField.Source => game.Source == GameSource.Steam ? "Steam" : "手动添加",
         GameGroupField.Engine => game.EngineLabel,
         _ => "全部游戏",
@@ -69,13 +73,13 @@ public static class GameLibraryQuery
                 ? "不支持"
                 : "未安装";
 
-    public static string StatusIcon(GameEntry game) => game.IsInstalled
-        ? "✓"
-        : !game.IsAvailable
-            ? "!"
-            : !game.CanInstall
-                ? "×"
-                : "＋";
+    public static string EngineIconName(string? engineName)
+    {
+        if (engineName?.StartsWith("Unity", StringComparison.OrdinalIgnoreCase) == true) return "unity";
+        if (string.Equals(engineName, "Unreal Engine", StringComparison.OrdinalIgnoreCase)) return "unreal";
+        if (string.Equals(engineName, "Godot", StringComparison.OrdinalIgnoreCase)) return "godot";
+        return "videogame_asset";
+    }
 
     private static bool Matches(GameEntry game, string query)
     {
@@ -90,11 +94,9 @@ public static class GameLibraryQuery
         }.Any(value => value?.Contains(query, StringComparison.CurrentCultureIgnoreCase) == true);
     }
 
-    private static int StatusRank(GameEntry game) => game.IsInstalled
-        ? 0
-        : !game.IsAvailable
+    private static int StatusRank(GameEntry game) => !game.IsInstalled
+        ? 2
+        : ModVersioning.IsUpgradeAvailable(game)
             ? 1
-            : !game.CanInstall
-                ? 2
-                : 3;
+            : 0;
 }

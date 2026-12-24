@@ -15,6 +15,8 @@ internal sealed class ToastForm : Form
         StartPosition = FormStartPosition.Manual;
         TopMost = true;
         BackColor = Color.FromArgb(32, 37, 43);
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
         Size = new Size(380, 94);
         Font = Theme.Ui(9F);
         Cursor = Cursors.Default;
@@ -41,11 +43,11 @@ internal sealed class ToastForm : Form
         _closeLabel = new Label
         {
             AutoSize = false,
-            BackColor = Color.Transparent,
+            BackColor = Color.FromArgb(218, 225, 235),
             ForeColor = Color.FromArgb(180, 190, 203),
             Font = Theme.Ui(12F),
-            Text = "×",
-            TextAlign = ContentAlignment.MiddleCenter,
+            Image = UiIcons.Load("close", DpiScale.For(96, 18)),
+            ImageAlign = ContentAlignment.MiddleCenter,
             Cursor = Cursors.Hand,
             AccessibleName = "关闭提示",
         };
@@ -57,6 +59,7 @@ internal sealed class ToastForm : Form
         _bodyLabel.Click += (_, _) => HideToast();
         _closeLabel.Click += (_, _) => HideToast();
         Controls.AddRange(new Control[] { _accent, _titleLabel, _bodyLabel, _closeLabel });
+        Scale(new SizeF(0.75F, 0.75F));
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -77,7 +80,8 @@ internal sealed class ToastForm : Form
         _titleLabel.Text = title;
         _bodyLabel.Text = body;
         Rectangle area = Screen.FromControl(owner).WorkingArea;
-        Location = new Point(area.Right - Width - 18, area.Top + 18);
+        int margin = DpiScale.For(this, 18);
+        Location = new Point(area.Right - Width - margin, area.Top + margin);
         _hideTimer.Stop();
         _hideTimer.Start();
         if (!Visible) Show(owner);
@@ -90,14 +94,24 @@ internal sealed class ToastForm : Form
         if (Visible) Hide();
     }
 
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        if (_closeLabel is null) return;
+        Image? previous = _closeLabel.Image;
+        _closeLabel.Image = UiIcons.Load("close", DpiScale.For(this, 18));
+        previous?.Dispose();
+    }
+
     protected override void OnLayout(LayoutEventArgs e)
     {
         base.OnLayout(e);
         if (_titleLabel is null || _bodyLabel is null || _closeLabel is null || _accent is null) return;
-        _accent.SetBounds(0, 0, 4, ClientSize.Height);
-        _closeLabel.SetBounds(ClientSize.Width - 32, 8, 24, 24);
-        _titleLabel.SetBounds(18, 12, ClientSize.Width - 52, 24);
-        _bodyLabel.SetBounds(18, 37, ClientSize.Width - 36, ClientSize.Height - 46);
+        int D(int value) => DpiScale.For(this, value);
+        _accent.SetBounds(0, 0, D(4), ClientSize.Height);
+        _closeLabel.SetBounds(ClientSize.Width - D(32), D(8), D(24), D(24));
+        _titleLabel.SetBounds(D(18), D(12), ClientSize.Width - D(52), D(24));
+        _bodyLabel.SetBounds(D(18), D(37), ClientSize.Width - D(36), ClientSize.Height - D(46));
     }
 
     protected override void Dispose(bool disposing)

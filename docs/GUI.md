@@ -11,7 +11,7 @@ GUI 从发布包 `SteamLanBridge-Gui-win-x64.zip` 运行，自包含 .NET 运行
 - **扫描 Steam 游戏**：启动时自动执行一次，也可手动刷新。
 - **添加游戏**：选择一个 `.exe`，用于非 Steam 游戏或 Steam 自动选错主程序的情况。
 
-中间列表每行在游戏名前显示本地 Steam 缓存中的 32×32 方形图标（没有 Steam 缓存图时回退到可执行文件图标），只保留游戏名和紧凑状态图标两列。列表上方可以按名称、AppID、路径、引擎或加载器搜索，按名称、状态、来源或引擎排序和分组；点击“游戏”或“状态”表头也可切换对应排序。Steam 游戏名优先使用 `appcache/appinfo` 中按当前 Steam 语言保存的翻译；没有翻译时回退到清单里的名称。底部显示最近一次操作结果、筛选结果及游戏库数量。右侧显示所选游戏的 x64 / Win32 版本、引擎、完整路径和可用操作。
+界面逻辑尺寸、控件和字体按初始版本的 75% 显示，主窗口客户区为 840×525。中间列表每行在游戏名前显示本地 Steam 缓存中的小图标（没有 Steam 缓存图时回退到可执行文件图标），清除与边缘相连的近黑色背景，只保留游戏名一列，默认按“已安装、有更新、未安装”分组。列表上方可以按名称、AppID、路径、引擎或加载器搜索，按名称、状态、来源或引擎排序和分组；点击“游戏”表头可切换名称排序。Steam 游戏名优先使用 `appcache/appinfo` 中按当前 Steam 语言保存的翻译；没有翻译时回退到清单里的名称。右侧用 x64／x86 气泡显示架构，用真实 Unity、Unreal、Godot 图标显示引擎，悬浮可查看名称，同时显示完整路径、模组版本和可用操作；旧版或版本未知的安装提供升级按钮。界面图标使用随程序打包的 PNG 资源。主窗口、详情面板和通知使用 PerMonitorV2，移动到不同 DPI 的显示器时会重排手写布局并重新生成对应尺寸的游戏图标。
 
 ## 联机时设置与临时配置
 
@@ -36,6 +36,8 @@ Steam / EOS P2P 接管与加入弹窗始终启用，没有关闭开关。P2P 接
 
 Unity / Unreal 游戏（`ui.mode=overlay`）在 D3D11 / D3D12 Present、OpenGL `wglSwapBuffers` 或 Vulkan `vkQueuePresentKHR` 上绘制 ImGui 覆盖层：主机/加入设置弹窗和模组加载提示都画在游戏画面里，独占全屏下也可见；覆盖层接管鼠标键盘输入，弹出时游戏输入暂停。其他引擎（`ui.mode=popup`）或初始化失败时回退到外部置顶弹窗；这种情况下独占全屏可能遮住窗口。
 
+覆盖层按游戏窗口当前 DPI 缩放样式、输入框、按钮和通知边距，DPI 变化时按新像素尺寸重建字体及渲染后端字体纹理。原生回退弹窗和通知使用线程级 PerMonitorV2，不修改游戏进程的全局 DPI 感知设置，并响应 `WM_DPICHANGED` 重排控件和缩放字体。
+
 ## 扫描 Steam
 
 程序按以下顺序定位 Steam：
@@ -50,7 +52,7 @@ Unity / Unreal 游戏（`ui.mode=overlay`）在 D3D11 / D3D12 Present、OpenGL `
 
 ## x64 / Win32 识别
 
-右侧详情的“版本”来自所选 exe 的 PE COFF Machine 字段：
+右侧架构气泡及其悬浮提示来自所选 exe 的 PE COFF Machine 字段：
 
 - `Win32`：0x014C；
 - `x64`：0x8664；
@@ -65,9 +67,9 @@ Unity / Unreal 游戏（`ui.mode=overlay`）在 D3D11 / D3D12 Present、OpenGL `
 
 - 同目录有 `UnityPlayer.dll`：显示 `Unity`，同时有 `GameAssembly.dll` 时显示 `Unity IL2CPP`；
 - 可执行文件名包含 `-Win64-Shipping` / `-Win32-Shipping`，或向上几层存在 `Engine\Binaries`：显示 `Unreal Engine`；
-- exe 同目录有 `.pck` 文件：显示 `Godot`。
+- exe 同目录有 `.pck` 文件或 `.godot` 目录，版本信息包含 Godot，或程序头尾包含 `Godot Engine` 标记：显示 `Godot`，支持内嵌 PCK 的导出游戏。
 
-后续引擎适配通过 `IEngineProbe` 接口加入 `EngineDetector`，无需修改列表、安装或卸载逻辑。当前界面只显示识别结果，尚未根据引擎自动套用专属参数。
+后续引擎适配通过 `IEngineProbe` 接口加入 `EngineDetector`，无需修改列表、安装或卸载逻辑。识别结果显示在引擎图标的悬浮提示中，尚未根据引擎自动套用专属参数。
 
 ## 安装与卸载
 
@@ -110,6 +112,8 @@ Unity / Unreal 游戏（`ui.mode=overlay`）在 D3D11 / D3D12 Present、OpenGL `
 - Unity、Unreal、Godot 探测与未知结果；
 - VDF 库目录和 ACF 清单解析、主 exe 选择、Steam 图标发现；
 - 分片 appinfo 的本地翻译读取，以及游戏搜索、排序和分组；
+- 75% 界面缩放、96–192 DPI 换算、舍入和缩放图标尺寸；
+- 模组版本记录、升级可用性判断和状态持久化；
 - 安装文件生成、默认配置、卸载和越界路径拒绝；
 - 状态 JSON 读写；
 - 配置编辑的 INI 读写与校验、桥状态解析。
