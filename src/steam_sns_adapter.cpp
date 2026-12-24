@@ -1538,30 +1538,51 @@ struct SteamSnsAdapter::Impl {
 
     void InstallSteamLobbyHook(HMODULE module) {
         if (steam_lobby_hook_installed) return;
-        FARPROC proc = GetProcAddress(module, "SteamAPI_ISteamMatchmaking_CreateLobby");
-        if (proc == nullptr) {
+        const char* accessors[] = {
+            "SteamAPI_SteamMatchmaking_v010", "SteamAPI_SteamMatchmaking_v009",
+            "SteamAPI_SteamMatchmaking_v008", "SteamAPI_SteamMatchmaking",
+        };
+        void* interface_pointer = nullptr;
+        const char* accessor_name = nullptr;
+        using FnSteamMatchmakingAccessor = void* (__cdecl*)();
+        for (const char* name : accessors) {
+            FARPROC proc = GetProcAddress(module, name);
+            if (proc == nullptr) continue;
+            interface_pointer = reinterpret_cast<FnSteamMatchmakingAccessor>(proc)();
+            if (interface_pointer != nullptr) {
+                accessor_name = name;
+                break;
+            }
+        }
+        if (interface_pointer == nullptr) {
             steam_lobby_hook_installed = true;
-            SLB_LOG_INFO("Steam Matchmaking CreateLobby export not present; lobby hook skipped");
+            SLB_LOG_INFO("Steam Matchmaking interface not available; lobby hook skipped");
             return;
         }
-        const MH_STATUS init_status = MH_Initialize();
-        if (init_status != MH_OK && init_status != MH_ERROR_ALREADY_INITIALIZED) {
-            SLB_LOG_WARN("MinHook initialize failed for lobby hook: %s", MH_StatusToString(init_status));
+        // steam_api64.dll reuses the same flat-API thunk address for several
+        // interface methods (CreateLobby and RemoteStorage.FileExists both go
+        // through vtable slot 13). Hooking the export would hijack all of them.
+        void** vtable = *reinterpret_cast<void***>(interface_pointer);
+        if (vtable == nullptr || vtable[13] == nullptr) {
+            steam_lobby_hook_installed = true;
+            SLB_LOG_INFO("Steam Matchmaking vtable has no CreateLobby slot; lobby hook skipped");
             return;
         }
-        LPVOID original = nullptr;
-        const MH_STATUS status = MH_CreateHook(reinterpret_cast<LPVOID>(proc),
-                                               reinterpret_cast<LPVOID>(&HookSteamCreateLobby), &original);
-        if (status != MH_OK) {
-            SLB_LOG_WARN("Steam CreateLobby hook failed: %s", MH_StatusToString(status));
+        if (vtable[13] == reinterpret_cast<void*>(&HookSteamCreateLobby)) {
             steam_lobby_hook_installed = true;
             return;
         }
-        steam_create_lobby_original = reinterpret_cast<FnSteamCreateLobby>(original);
-        const MH_STATUS enable_status = MH_EnableHook(reinterpret_cast<LPVOID>(proc));
+        steam_create_lobby_original = reinterpret_cast<FnSteamCreateLobby>(vtable[13]);
+        DWORD old_protect = 0;
+        if (!VirtualProtect(&vtable[13], sizeof(void*), PAGE_READWRITE, &old_protect)) {
+            SLB_LOG_WARN("could not make Steam Matchmaking vtable writable: %lu", GetLastError());
+            return;
+        }
+        vtable[13] = reinterpret_cast<void*>(&HookSteamCreateLobby);
+        DWORD ignored_protect = 0;
+        VirtualProtect(&vtable[13], sizeof(void*), old_protect, &ignored_protect);
         steam_lobby_hook_installed = true;
-        SLB_LOG_INFO("Steam Matchmaking CreateLobby hook installed via MinHook: %s",
-                     MH_StatusToString(enable_status));
+        SLB_LOG_INFO("Steam Matchmaking CreateLobby vtable patched via %s", accessor_name);
     }
 
     void InstallEosHooks(HMODULE module) {
@@ -1734,7 +1755,6 @@ struct SteamSnsAdapter::Impl {
             HMODULE steam_module = GetModuleHandleW(L"steam_api64.dll");
             if (steam_module != nullptr) {
                 if (!callback_hooks_installed) InstallCallbackHooks(steam_module);
-                if (!steam_lobby_hook_installed) InstallSteamLobbyHook(steam_module);
                 // Interface accessors such as SteamAPI_SteamNetworking_v006 cache
                 // the interface pointer on first use. Calling them before the
                 // game finishes SteamAPI_Init can poison that cache with null
@@ -1744,6 +1764,7 @@ struct SteamSnsAdapter::Impl {
                     logged_steam_ready = true;
                     SLB_LOG_INFO("Steam API initialized; resolving networking interfaces");
                 }
+                if (steam_ready && !steam_lobby_hook_installed) InstallSteamLobbyHook(steam_module);
                 if (steam_ready && !vtable_patched) {
                     void* interface_pointer = ResolveSnsInterface(steam_module);
                     if (interface_pointer != nullptr) {
