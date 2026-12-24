@@ -63,9 +63,9 @@ internal sealed class DetailsView : UserControl
         _installHeader = CreateFieldHeader("安装位置");
         _pathText = CreatePathBox("可执行文件路径");
         _installText = CreatePathBox("安装位置路径");
-        _primaryButton = CreateButton("安装模组", primary: true);
-        _openFolderButton = CreateButton("打开安装目录");
-        _uninstallButton = CreateButton("卸载模组");
+        _primaryButton = CreateButton("＋  安装模组", primary: true);
+        _openFolderButton = CreateButton("▱  打开安装目录");
+        _uninstallButton = CreateButton("×  卸载模组");
         _uninstallButton.ForeColor = Theme.Danger;
         _uninstallButton.TextAlign = ContentAlignment.MiddleLeft;
         _uninstallButton.FlatAppearance.BorderSize = 0;
@@ -118,13 +118,13 @@ internal sealed class DetailsView : UserControl
 
         if (game.IsInstalled)
         {
-            _primaryButton.Text = "启动游戏";
+            _primaryButton.Text = "▶  启动游戏";
             _primaryButton.Enabled = game.IsAvailable && File.Exists(game.LauncherPath);
             _openFolderButton.Enabled = Directory.Exists(game.InstallDir);
         }
         else
         {
-            _primaryButton.Text = "安装模组";
+            _primaryButton.Text = "＋  安装模组";
             _primaryButton.Enabled = game.CanInstall;
         }
         _primaryButton.AccessibleName = _primaryButton.Text;

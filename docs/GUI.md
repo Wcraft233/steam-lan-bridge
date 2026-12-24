@@ -9,9 +9,9 @@ GUI 从发布包 `SteamLanBridge-Gui-win-x64.zip` 运行，自包含 .NET 运行
 顶部有两个按钮：
 
 - **扫描 Steam 游戏**：启动时自动执行一次，也可手动刷新。
-- **添加游戏…**：选择一个 `.exe`，用于非 Steam 游戏或 Steam 自动选错主程序的情况。
+- **添加游戏**：选择一个 `.exe`，用于非 Steam 游戏或 Steam 自动选错主程序的情况。
 
-中间列表每行在游戏名前显示本地 Steam 缓存中的 logo（没有 Steam 缓存图时回退到可执行文件图标），并显示游戏名、版本（x64 / Win32）、引擎、安装状态和可执行文件路径。Steam 游戏名优先使用 `appcache/appinfo` 中按当前 Steam 语言保存的翻译；没有翻译时回退到清单里的名称。底部显示最近一次操作结果及游戏库数量。右侧显示所选游戏的 x64 / Win32 版本、引擎、路径和可用操作。
+中间列表每行在游戏名前显示本地 Steam 缓存中的 32×32 方形图标（没有 Steam 缓存图时回退到可执行文件图标），只保留游戏名和紧凑状态图标两列。列表上方可以按名称、AppID、路径、引擎或加载器搜索，按名称、状态、来源或引擎排序和分组；点击“游戏”或“状态”表头也可切换对应排序。Steam 游戏名优先使用 `appcache/appinfo` 中按当前 Steam 语言保存的翻译；没有翻译时回退到清单里的名称。底部显示最近一次操作结果、筛选结果及游戏库数量。右侧显示所选游戏的 x64 / Win32 版本、引擎、完整路径和可用操作。
 
 ## 联机时设置与临时配置
 
@@ -50,7 +50,7 @@ Unity / Unreal 游戏（`ui.mode=overlay`）在 D3D11 / D3D12 Present、OpenGL `
 
 ## x64 / Win32 识别
 
-列表中的“版本”来自所选 exe 的 PE COFF Machine 字段：
+右侧详情的“版本”来自所选 exe 的 PE COFF Machine 字段：
 
 - `Win32`：0x014C；
 - `x64`：0x8664；
@@ -61,7 +61,7 @@ Unity / Unreal 游戏（`ui.mode=overlay`）在 D3D11 / D3D12 Present、OpenGL `
 
 ## 引擎识别
 
-引擎列现在做基础探测，结果为“未识别”时不影响安装：
+引擎信息来自基础探测，结果为“未识别”时不影响安装：
 
 - 同目录有 `UnityPlayer.dll`：显示 `Unity`，同时有 `GameAssembly.dll` 时显示 `Unity IL2CPP`；
 - 可执行文件名包含 `-Win64-Shipping` / `-Win32-Shipping`，或向上几层存在 `Engine\Binaries`：显示 `Unreal Engine`；
@@ -108,7 +108,8 @@ Unity / Unreal 游戏（`ui.mode=overlay`）在 D3D11 / D3D12 Present、OpenGL `
 
 - PE 头 x86/x64/ARM64/无效文件识别；
 - Unity、Unreal、Godot 探测与未知结果；
-- VDF 库目录和 ACF 清单解析、主 exe 选择；
+- VDF 库目录和 ACF 清单解析、主 exe 选择、Steam 图标发现；
+- 分片 appinfo 的本地翻译读取，以及游戏搜索、排序和分组；
 - 安装文件生成、默认配置、卸载和越界路径拒绝；
-- 状态 JSON 读写。
+- 状态 JSON 读写；
 - 配置编辑的 INI 读写与校验、桥状态解析。

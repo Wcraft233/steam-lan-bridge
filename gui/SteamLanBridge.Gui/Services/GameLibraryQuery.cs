@@ -1,0 +1,100 @@
+namespace SteamLanBridge.Gui;
+
+public enum GameSortField
+{
+    Name,
+    InstallStatus,
+    Source,
+    Engine,
+}
+
+public enum GameGroupField
+{
+    None,
+    InstallStatus,
+    Source,
+    Engine,
+}
+
+public static class GameLibraryQuery
+{
+    public static List<GameEntry> Apply(
+        IEnumerable<GameEntry> games,
+        string? search,
+        GameSortField sortField,
+        bool descending)
+    {
+        string query = search?.Trim() ?? string.Empty;
+        IEnumerable<GameEntry> filtered = games.Where(game => Matches(game, query));
+        IOrderedEnumerable<GameEntry> ordered;
+        if (descending)
+        {
+            ordered = sortField switch
+            {
+                GameSortField.InstallStatus => filtered.OrderByDescending(StatusRank),
+                GameSortField.Source => filtered.OrderByDescending(game => game.Source),
+                GameSortField.Engine => filtered.OrderByDescending(game => game.EngineLabel, StringComparer.CurrentCultureIgnoreCase),
+                _ => filtered.OrderByDescending(game => game.Name, StringComparer.CurrentCultureIgnoreCase),
+            };
+        }
+        else
+        {
+            ordered = sortField switch
+            {
+                GameSortField.InstallStatus => filtered.OrderBy(StatusRank),
+                GameSortField.Source => filtered.OrderBy(game => game.Source),
+                GameSortField.Engine => filtered.OrderBy(game => game.EngineLabel, StringComparer.CurrentCultureIgnoreCase),
+                _ => filtered.OrderBy(game => game.Name, StringComparer.CurrentCultureIgnoreCase),
+            };
+        }
+        return ordered
+            .ThenBy(game => game.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(game => game.Id, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    public static string GroupName(GameEntry game, GameGroupField field) => field switch
+    {
+        GameGroupField.InstallStatus => StatusLabel(game),
+        GameGroupField.Source => game.Source == GameSource.Steam ? "Steam" : "手动添加",
+        GameGroupField.Engine => game.EngineLabel,
+        _ => "全部游戏",
+    };
+
+    public static string StatusLabel(GameEntry game) => game.IsInstalled
+        ? "已安装"
+        : !game.IsAvailable
+            ? "文件缺失"
+            : !game.CanInstall
+                ? "不支持"
+                : "未安装";
+
+    public static string StatusIcon(GameEntry game) => game.IsInstalled
+        ? "✓"
+        : !game.IsAvailable
+            ? "!"
+            : !game.CanInstall
+                ? "×"
+                : "＋";
+
+    private static bool Matches(GameEntry game, string query)
+    {
+        if (query.Length == 0) return true;
+        return new[]
+        {
+            game.Name,
+            game.ExecutablePath,
+            game.SteamAppId,
+            game.EngineName,
+            game.LoaderName,
+        }.Any(value => value?.Contains(query, StringComparison.CurrentCultureIgnoreCase) == true);
+    }
+
+    private static int StatusRank(GameEntry game) => game.IsInstalled
+        ? 0
+        : !game.IsAvailable
+            ? 1
+            : !game.CanInstall
+                ? 2
+                : 3;
+}

@@ -150,6 +150,7 @@ public static class SteamLocalMetadata
         KVSerializer deserializer = KVSerializer.Create(KVSerializationFormat.KeyValues1Binary);
         KVSerializerOptions options = new() { StringTable = stringTable };
 
+        stream.Position = indexOffset;
         for (uint i = 0; i < appCount; ++i)
         {
             uint appId = reader.ReadUInt32();
@@ -231,8 +232,7 @@ public static class SteamLocalMetadata
 
     private static string? ExtractLocalizedName(KVObject root, string language)
     {
-        KVObject? common = root.Children.FirstOrDefault(child =>
-            string.Equals(child.Name, "common", StringComparison.OrdinalIgnoreCase));
+        KVObject? common = FindCommon(root);
         if (common is null) return null;
 
         KVObject? localized = common.Children.FirstOrDefault(child =>
@@ -249,6 +249,19 @@ public static class SteamLocalMetadata
             string.Equals(child.Name, "name", StringComparison.OrdinalIgnoreCase));
         string? fallback = plain?.Value?.ToString();
         return string.IsNullOrWhiteSpace(fallback) || fallback == "[Collection]" ? null : fallback.Trim();
+    }
+
+    private static KVObject? FindCommon(KVObject root)
+    {
+        Queue<KVObject> pending = new();
+        pending.Enqueue(root);
+        while (pending.Count > 0)
+        {
+            KVObject current = pending.Dequeue();
+            if (string.Equals(current.Name, "common", StringComparison.OrdinalIgnoreCase)) return current;
+            foreach (KVObject child in current.Children) pending.Enqueue(child);
+        }
+        return null;
     }
 
     private static StringTable ReadStringTable(Stream stream, int count)

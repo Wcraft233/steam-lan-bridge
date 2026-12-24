@@ -3,25 +3,20 @@ using System.Drawing.Imaging;
 
 namespace SteamLanBridge.Gui;
 
-/// <summary>
-/// Loads a game's logo from the local Steam library cache. If Steam has not
-/// cached a logo yet, falls back to the executable's associated icon.
-/// </summary>
-public static class GameLogoService
+public static class GameIconService
 {
-    public const int LogoWidth = 52;
-    public const int LogoHeight = 30;
+    public const int IconWidth = 32;
+    public const int IconHeight = 32;
 
-    private static readonly Color TileColor = Color.FromArgb(29, 35, 44);
-
-    public static string? FindSteamLogo(string? steamRoot, string? appId)
+    public static string? FindSteamIcon(string? steamRoot, string? appId)
     {
         if (string.IsNullOrWhiteSpace(steamRoot) || string.IsNullOrWhiteSpace(appId)) return null;
         string appCache = Path.Combine(steamRoot, "appcache", "librarycache", appId);
         if (!Directory.Exists(appCache)) return null;
         try
         {
-            return Directory.EnumerateFiles(appCache, "logo.png", SearchOption.AllDirectories)
+            return Directory.EnumerateFiles(appCache, "*.*", SearchOption.TopDirectoryOnly)
+                .Where(path => IsIconFile(path, appId))
                 .Select(path => new FileInfo(path))
                 .OrderByDescending(info => info.LastWriteTimeUtc)
                 .ThenByDescending(info => info.Length)
@@ -34,15 +29,34 @@ public static class GameLogoService
         }
     }
 
-    public static Image? CreateLogoImage(string? steamRoot, string? appId, string executablePath)
+    public static Image? CreateIconImage(string? steamRoot, string? appId, string executablePath)
     {
-        using Image? source = LoadSteamLogo(steamRoot, appId) ?? LoadExecutableIcon(executablePath);
-        return source is null ? null : ComposeLogo(source);
+        using Image? source = LoadSteamIcon(steamRoot, appId) ?? LoadExecutableIcon(executablePath);
+        return source is null ? null : ComposeIcon(source);
     }
 
-    private static Image? LoadSteamLogo(string? steamRoot, string? appId)
+    private static bool IsIconFile(string path, string appId)
     {
-        string? path = FindSteamLogo(steamRoot, appId);
+        string extension = Path.GetExtension(path);
+        if (!extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase) &&
+            !extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase) &&
+            !extension.Equals(".png", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        string name = Path.GetFileNameWithoutExtension(path);
+        if (name.Equals("icon", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals(appId + "_icon", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        return name.Length == 40 && name.All(Uri.IsHexDigit);
+    }
+
+    private static Image? LoadSteamIcon(string? steamRoot, string? appId)
+    {
+        string? path = FindSteamIcon(steamRoot, appId);
         if (path is null) return null;
         try
         {
@@ -70,39 +84,20 @@ public static class GameLogoService
         }
     }
 
-    private static Image ComposeLogo(Image source)
+    private static Image ComposeIcon(Image source)
     {
-        Bitmap result = new(LogoWidth, LogoHeight, PixelFormat.Format32bppArgb);
+        Bitmap result = new(IconWidth, IconHeight, PixelFormat.Format32bppArgb);
         using Graphics graphics = Graphics.FromImage(result);
         graphics.Clear(Color.Transparent);
-        graphics.SmoothingMode = SmoothingMode.AntiAlias;
         graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
         graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
         graphics.CompositingQuality = CompositingQuality.HighQuality;
 
-        RectangleF bounds = new(0, 0, LogoWidth, LogoHeight);
-        using GraphicsPath tile = RoundedRectangle(bounds, 4);
-        using SolidBrush tileBrush = new(TileColor);
-        graphics.FillPath(tileBrush, tile);
-
-        const float padding = 3f;
-        float scale = Math.Min((LogoWidth - padding * 2) / source.Width, (LogoHeight - padding * 2) / source.Height);
+        float scale = Math.Min((float)IconWidth / source.Width, (float)IconHeight / source.Height);
         float width = source.Width * scale;
         float height = source.Height * scale;
-        RectangleF target = new((LogoWidth - width) / 2f, (LogoHeight - height) / 2f, width, height);
+        RectangleF target = new((IconWidth - width) / 2f, (IconHeight - height) / 2f, width, height);
         graphics.DrawImage(source, target);
         return result;
-    }
-
-    private static GraphicsPath RoundedRectangle(RectangleF bounds, float radius)
-    {
-        float diameter = radius * 2;
-        GraphicsPath path = new();
-        path.AddArc(bounds.Left, bounds.Top, diameter, diameter, 180, 90);
-        path.AddArc(bounds.Right - diameter, bounds.Top, diameter, diameter, 270, 90);
-        path.AddArc(bounds.Right - diameter, bounds.Bottom - diameter, diameter, diameter, 0, 90);
-        path.AddArc(bounds.Left, bounds.Bottom - diameter, diameter, diameter, 90, 90);
-        path.CloseFigure();
-        return path;
     }
 }
