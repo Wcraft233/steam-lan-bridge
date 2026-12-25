@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cctype>
 #include <cstdlib>
@@ -310,10 +311,6 @@ bool LoadConfigFile(const std::wstring& path, BridgeConfig& out, std::string& er
     out.log_file = JoinPathUtf8(out.config_dir, get("bridge.log_file", "slb.log"));
     out.status_file = JoinPathUtf8(out.config_dir, get("bridge.status_file", "slb_status.txt"));
 
-    if (!out.tcp.enabled && !out.udp.enabled && !out.detection.enabled) {
-        error = "nothing to do: enable tcp, udp or detect";
-        return false;
-    }
     const bool steam_enabled_explicit = values.find("steam.enabled") != values.end();
     if (!ParseBool(get("steam.enabled", "true"), out.steam_enabled)) {
         error = "steam.enabled must be true/false";
@@ -334,29 +331,42 @@ bool LoadConfigFile(const std::wstring& path, BridgeConfig& out, std::string& er
         error = "ui.mode must be overlay or popup";
         return false;
     }
-    if (out.steam_enabled && !out.tcp.enabled) {
-        const bool join_with_address_prompt = out.role == Role::Join && out.steam_prompt_on_join;
-        if (!join_with_address_prompt) {
-            if (steam_enabled_explicit) {
-                error = "steam.enabled requires tcp.enabled=true";
-                return false;
-            }
-            // Steam takeover is on by default when TCP is available. A config
-            // that deliberately disables TCP (for example detect-only) keeps it off.
-            out.steam_enabled = false;
-            out.steam_prompt_on_join = false;
+    const bool join_with_address_prompt = out.steam_enabled && out.role == Role::Join && out.steam_prompt_on_join;
+    if (!out.tcp.enabled && !out.udp.enabled && !out.detection.enabled && !join_with_address_prompt) {
+        error = "nothing to do: enable tcp, udp, detect or the Steam join prompt";
+        return false;
+    }
+    if (out.steam_enabled && !out.tcp.enabled && !join_with_address_prompt) {
+        if (steam_enabled_explicit) {
+            error = "steam.enabled requires tcp.enabled=true";
+            return false;
         }
+        // Detect-only and UDP-only hosts do not use the default Steam adapter.
+        out.steam_enabled = false;
+        out.steam_prompt_on_join = false;
     }
     return true;
 }
 
+bool WriteTextFileAtomically(const std::wstring& path, const std::string& text) {
+    if (path.empty() || text.size() > MAXDWORD) return false;
+    static std::atomic<uint64_t> sequence{0};
+    const auto temporary = path + L"." + std::to_wstring(GetCurrentProcessId()) + L"." +
+                           std::to_wstring(sequence.fetch_add(1)) + L".tmp";
+    HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    const bool complete = WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) &&
+                          written == text.size();
+    const BOOL closed = CloseHandle(file);
+    if (complete && closed && MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
+    DeleteFileW(temporary.c_str());
+    return false;
+}
+
 bool SaveConfigFile(const std::string& path, const BridgeConfig& config, std::string& error) {
     error.clear();
-    std::ofstream output(std::filesystem::path(Utf8ToWide(path)), std::ios::binary | std::ios::out | std::ios::trunc);
-    if (!output) {
-        error = "cannot write config file: " + path;
-        return false;
-    }
+    std::ostringstream output;
     const auto bool_text = [](bool value) { return value ? "true" : "false"; };
     const auto write_endpoint = [&](const char* name, const BridgeEndpointConfig& endpoint) {
         output << "[" << name << "]\n";
@@ -371,8 +381,8 @@ bool SaveConfigFile(const std::string& path, const BridgeConfig& config, std::st
     output << "[bridge]\n";
     output << "role=" << RoleName(config.role) << "\n";
     output << "log_level=" << config.log_level << "\n";
-    output << "log_file=" << config.log_file << "\n";
-    output << "status_file=" << config.status_file << "\n";
+    output << "log_file=\"" << config.log_file << "\"\n";
+    output << "status_file=\"" << config.status_file << "\"\n";
     write_endpoint("tcp", config.tcp);
     write_endpoint("udp", config.udp);
     output << "[steam]\n";
@@ -395,8 +405,7 @@ bool SaveConfigFile(const std::string& path, const BridgeConfig& config, std::st
         }
         output << "\n";
     }
-    output.flush();
-    if (!output) {
+    if (!output || !WriteTextFileAtomically(Utf8ToWide(path), output.str())) {
         error = "could not finish writing config file: " + path;
         return false;
     }

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Text;
 
@@ -104,24 +105,44 @@ public sealed class EngineDetector
             }
 
             using FileStream stream = new(executablePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            if (ContainsGodotMarker(stream, 0)) return "Godot";
             const int rangeSize = 4 * 1024 * 1024;
-            return stream.Length > rangeSize && ContainsGodotMarker(stream, stream.Length - rangeSize) ? "Godot" : null;
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+            try
+            {
+                long length = stream.Length;
+                if (length <= 2 * rangeSize) return ContainsGodotMarker(stream, (int)length, buffer) ? "Godot" : null;
+                if (ContainsGodotMarker(stream, rangeSize, buffer)) return "Godot";
+                stream.Position = length - rangeSize;
+                return ContainsGodotMarker(stream, rangeSize, buffer) ? "Godot" : null;
+            }
+            finally { ArrayPool<byte>.Shared.Return(buffer); }
         }
 
-        private static bool ContainsGodotMarker(Stream stream, long offset)
+        private static bool ContainsGodotMarker(Stream stream, int remaining, Span<byte> buffer)
         {
-            const int rangeSize = 4 * 1024 * 1024;
-            byte[] buffer = new byte[rangeSize];
-            stream.Position = offset;
-            int total = 0;
-            while (total < buffer.Length)
+            ReadOnlySpan<byte> marker = "Godot Engine"u8;
+            int carry = 0;
+            while (remaining > 0)
             {
-                int read = stream.Read(buffer, total, buffer.Length - total);
+                int read = stream.Read(buffer.Slice(carry, Math.Min(remaining, buffer.Length - carry)));
                 if (read == 0) break;
-                total += read;
+                remaining -= read;
+                var data = buffer[..(carry + read)];
+                int offset = 0;
+                while (data.Length - offset >= marker.Length)
+                {
+                    int found = data[offset..].IndexOfAny((byte)'G', (byte)'g');
+                    if (found < 0) break;
+                    offset += found;
+                    if (data.Length - offset < marker.Length) break;
+                    if (Ascii.EqualsIgnoreCase(data.Slice(offset, marker.Length), marker)) return true;
+                    ++offset;
+                }
+                // Keep a possible marker prefix split across two reads.
+                carry = Math.Min(marker.Length - 1, data.Length);
+                data[^carry..].CopyTo(buffer);
             }
-            return Encoding.ASCII.GetString(buffer, 0, total).Contains("Godot Engine", StringComparison.OrdinalIgnoreCase);
+            return false;
         }
     }
 

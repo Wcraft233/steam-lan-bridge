@@ -1,6 +1,6 @@
 # Architecture
 
-## Scope of v0.22.4
+## Scope of v0.22.5
 
 SteamLanBridge is a **direct-IP transport bridge**. The host exposes a local
 game port, and the join side connects through a configured IP/domain and port.
@@ -61,12 +61,14 @@ client is handed to a worker thread that:
 
 1. Resolves the target (IPv4 / A record) and connects with a timeout.
 2. Uses `select` with a 200 ms wake-up to watch both sockets.
-3. Copies bytes in both directions, counting them for status.
-4. Closes both sockets when either direction ends or shutdown is requested.
+3. Copies bytes in both directions and counts each successful send for status.
+4. Forwards a clean EOF with `shutdown(SD_SEND)` and continues relaying the
+   opposite direction. Both sockets close when both directions end, a relay
+   error occurs, or shutdown is requested.
 
-Each connection has a blocking worker; a game LAN/co-op session usually has a
-handful of connections, and this keeps error behaviour easy to inspect.
-Shutdown waits at most the configured send/connect timeout.
+The accept thread joins completed workers during normal operation. Shutdown
+joins the remaining workers. DNS resolution is synchronous and can outlast
+the TCP connect timeout.
 
 ## UDP relay
 
@@ -81,7 +83,9 @@ local/game peer ◄── bridge listener ◄── connected UDP socket ◄─�
 
 Sessions are keyed by the upstream socket and store the peer endpoint and last
 activity. Replies are sent back to the peer through the listener socket.
-Sessions idle longer than `idle_timeout_sec` are closed. The number of
+Empty datagrams are forwarded in both directions and count as one datagram
+with zero payload bytes. The loop checks for idle sessions periodically and
+closes sessions idle for at least `idle_timeout_sec`. The number of
 sessions is capped by the configured limit and Windows `FD_SETSIZE`.
 
 This mapping lets a host-side UDP relay serve multiple joiners while keeping
@@ -103,7 +107,10 @@ game sockets may appear. Real forwarded bytes (`tcp.bytes_forwarded`,
 confirmation that traffic is going through the bridge.
 
 The status thread writes the text snapshot every `interval_ms` to
-`status_file`, including the `direct.tcp` / `direct.udp` display lines. The
+`status_file`, including the `direct.tcp` / `direct.udp` display lines.
+It writes a sibling temporary file and replaces the snapshot after the write
+completes. The GUI opens snapshots with delete sharing so replacement can
+proceed while it reads the previous snapshot. The
 logger writes to `log_file` with timestamps and levels; it also mirrors to the
 debugger via `OutputDebugStringW`.
 

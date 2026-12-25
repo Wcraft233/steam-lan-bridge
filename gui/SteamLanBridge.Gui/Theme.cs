@@ -26,5 +26,8 @@ internal static class Theme
     public static readonly Color DangerSurfacePressed = Color.FromArgb(102, 18, 18);
 
     public static Font Ui(float size, FontStyle style = FontStyle.Regular) =>
-        new("Segoe UI", size * 0.875F, style, GraphicsUnit.Point);
+        new("Microsoft YaHei UI", size, style, GraphicsUnit.Point);
+
+    public static int ButtonHeight(Control button, int minimum = 34) =>
+        Math.Max(DpiScale.Dip(button.DeviceDpi, minimum), button.Font.Height + DpiScale.Dip(button.DeviceDpi, 12));
 }

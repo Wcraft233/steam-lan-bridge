@@ -25,7 +25,9 @@ public static class BridgeStatusReader
             if (!File.Exists(statusPath)) return new BridgeActivitySnapshot(0, 0, 0, 0);
             Dictionary<string, string> values = new(StringComparer.OrdinalIgnoreCase);
             string version = string.Empty;
-            foreach (string line in File.ReadLines(statusPath))
+            using FileStream stream = new(statusPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using StreamReader reader = new(stream);
+            while (reader.ReadLine() is string line)
             {
                 if (version.Length == 0 && line.StartsWith("SteamLanBridge ", StringComparison.Ordinal))
                 {

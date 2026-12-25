@@ -287,13 +287,16 @@ void DrawPrompt(PromptResult& result, bool& submitted) {
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     const ImVec2 center(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
                         viewport->WorkPos.y + viewport->WorkSize.y * 0.5f);
+    const float width = std::clamp(viewport->WorkSize.x - Dip(24.0f), 1.0f, Dip(464.0f));
+    const float max_height = std::max(1.0f, viewport->WorkSize.y - Dip(24.0f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.0f), ImVec2(width, max_height));
     ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowFocus();
+    if (g_ui_focus_first) ImGui::SetNextWindowFocus();
     ImGui::SetNextWindowBgAlpha(0.97f);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize |
                                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove;
     bool open = true;
-    if (!ImGui::Begin(T("SteamLanBridge 联机设置", "SteamLanBridge Connection Settings"), &open, flags)) {
+    if (!ImGui::Begin(T("联机设置###slb_prompt", "Connection settings###slb_prompt"), &open, flags)) {
         ImGui::End();
         if (!open) {
             result = PromptResult{};
@@ -302,39 +305,37 @@ void DrawPrompt(PromptResult& result, bool& submitted) {
         return;
     }
 
-    ImGui::TextUnformatted(T("此设置直接作用于本次联机；保存后在下次启动继续使用。",
-                             "These settings apply to this session and are remembered for the next launch."));
+    ImGui::TextWrapped("%s", T("设置立即生效，下次启动时保留。",
+                               "Settings apply now and are saved for next time."));
     ImGui::Spacing();
 
     const char* roles[] = {T("主机端", "Host"), T("加入端", "Join")};
     int role_index = g_ui_host_role ? 0 : 1;
-    ImGui::SetNextItemWidth(Dip(260.0f));
-    if (ImGui::Combo(T("角色", "Role"), &role_index, roles, 2)) {
+    ImGui::TextUnformatted(T("角色", "Role"));
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::Combo("##slb_role", &role_index, roles, 2)) {
         g_ui_host_role = role_index == 0;
         g_ui_error.clear();
     }
 
-    if (g_ui_focus_first) {
-        ImGui::SetKeyboardFocusHere();
-        g_ui_focus_first = false;
-    }
+    ImGui::TextWrapped("%s", g_ui_host_role ? T("主机监听端口（TCP）", "Host listen port (TCP)")
+                                           : T("对方直连地址（IP 或域名）", "Peer address (IP or domain)"));
+    if (g_ui_focus_first) ImGui::SetKeyboardFocusHere();
+    g_ui_focus_first = false;
+    ImGui::SetNextItemWidth(-1.0f);
     if (g_ui_host_role) {
-        ImGui::TextUnformatted(T("主机监听端口（TCP）", "Host listen port (TCP)"));
-        ImGui::SetNextItemWidth(Dip(180.0f));
         ImGui::InputText("##slb_host_port", g_ui_host_port, sizeof(g_ui_host_port),
                          ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_AutoSelectAll);
-        ImGui::TextWrapped(T("填主机对外监听端口，范围 1–65535；朋友或 FRP 连接到这个端口。",
+        ImGui::TextWrapped("%s", T("端口范围为 1–65535。朋友或 FRP 将连接到这个 TCP 端口。",
                              "The host's public TCP port (1-65535). Friends or FRP connect to this port."));
     } else {
-        ImGui::TextUnformatted(T("对方直连地址（IP 或域名）", "Peer address (IP or domain)"));
-        ImGui::SetNextItemWidth(Dip(420.0f));
         ImGui::InputText("##slb_join_host", g_ui_join_host, sizeof(g_ui_join_host),
                          ImGuiInputTextFlags_AutoSelectAll);
         ImGui::TextUnformatted(T("端口", "Port"));
-        ImGui::SetNextItemWidth(Dip(180.0f));
+        ImGui::SetNextItemWidth(-1.0f);
         ImGui::InputText("##slb_join_port", g_ui_join_port, sizeof(g_ui_join_port),
                          ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_AutoSelectAll);
-        ImGui::TextWrapped(T("跨公网时填 FRP 等端口映射后的主机域名或 IP 和端口。",
+        ImGui::TextWrapped("%s", T("使用 FRP 等端口映射时，请填写映射后的域名或 IP 和端口。",
                              "For internet play, enter the host IP/domain and the mapped FRP port."));
     }
 
@@ -345,9 +346,13 @@ void DrawPrompt(PromptResult& result, bool& submitted) {
     }
     ImGui::Spacing();
 
-    bool submit = ImGui::Button(T("确定", "OK"), ImVec2(Dip(110.0f), 0.0f));
-    ImGui::SameLine();
-    bool cancel = ImGui::Button(T("取消", "Cancel"), ImVec2(Dip(110.0f), 0.0f));
+    const float available = ImGui::GetContentRegionAvail().x;
+    const bool stack = available < Dip(190.0f);
+    const float button_width = stack ? available : (available - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+    const ImVec2 button_size(button_width, std::max(ImGui::GetFrameHeight(), Dip(34.0f)));
+    bool submit = ImGui::Button(T("确定", "OK"), button_size);
+    if (!stack) ImGui::SameLine();
+    bool cancel = ImGui::Button(T("取消", "Cancel"), button_size);
     if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) submit = true;
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) cancel = true;
 
@@ -386,17 +391,20 @@ void DrawPrompt(PromptResult& result, bool& submitted) {
 
 void DrawToast(bool& closed) {
     ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - Dip(24.0f),
-                                   viewport->WorkPos.y + Dip(24.0f)),
+    const float margin = Dip(12.0f);
+    const float width = std::clamp(viewport->WorkSize.x - margin * 2, 1.0f, Dip(396.0f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.0f), ImVec2(width, std::max(1.0f, viewport->WorkSize.y - margin * 2)));
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - margin,
+                                   viewport->WorkPos.y + margin),
                             ImGuiCond_Always, ImVec2(1.0f, 0.0f));
     ImGui::SetNextWindowBgAlpha(0.94f);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
                                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav;
     if (ImGui::Begin("##slb_loaded_toast", nullptr, flags)) {
-        ImGui::Text(T("SteamLanBridge %s 已加载（按任意键或点击关闭）", "SteamLanBridge %s loaded (press any key or close)"),
-                    g_toast_version.c_str());
-        ImGui::SameLine();
+        ImGui::TextWrapped(T("SteamLanBridge %s 已加载", "SteamLanBridge %s loaded"), g_toast_version.c_str());
         if (ImGui::Button(T("关闭", "Close"))) closed = true;
+        ImGui::SameLine();
+        ImGui::TextWrapped("%s", T("或按任意键关闭", "or press any key"));
     }
     ImGui::End();
 }

@@ -46,6 +46,15 @@ internal sealed class SearchBox : UserControl
         set => _input.Text = value;
     }
 
+    public void FocusInput()
+    {
+        _input.Focus();
+        _input.SelectAll();
+    }
+
+    public override Size GetPreferredSize(Size proposedSize) =>
+        new(0, Math.Max(DpiScale.Dip(DeviceDpi, 34), (_input?.PreferredHeight ?? Font.Height) + DpiScale.Dip(DeviceDpi, 12)));
+
     protected override void OnLayout(LayoutEventArgs e)
     {
         base.OnLayout(e);
@@ -54,12 +63,12 @@ internal sealed class SearchBox : UserControl
         {
             _iconDpi = DeviceDpi;
             Image? previous = _icon.Image;
-            _icon.Image = UiIcons.Load("search", DpiScale.For(this, 14));
+            _icon.Image = UiIcons.Load("search", DpiScale.Dip(DeviceDpi, 16));
             previous?.Dispose();
         }
-        int iconSize = DpiScale.For(this, 14);
-        int padding = DpiScale.For(this, 9);
-        int gap = DpiScale.For(this, 6);
+        int iconSize = DpiScale.Dip(DeviceDpi, 16);
+        int padding = DpiScale.Dip(DeviceDpi, 10);
+        int gap = DpiScale.Dip(DeviceDpi, 7);
         _icon.SetBounds(padding, Math.Max(0, (Height - iconSize) / 2), iconSize, iconSize);
         int textLeft = _icon.Right + gap;
         int inputHeight = _input.PreferredHeight;

@@ -14,7 +14,6 @@
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
-#include <fstream>
 #include <sstream>
 #include <thread>
 #include <vector>
@@ -134,11 +133,6 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
         return false;
     }
 
-    std::vector<uint16_t> exclude = config_.detection.exclude_ports;
-    if (config_.tcp.enabled) exclude.push_back(config_.tcp.listen_port);
-    if (config_.udp.enabled) exclude.push_back(config_.udp.listen_port);
-    detector_ = std::make_unique<SocketDetector>(exclude, config_.detection.min_port, config_.detection.max_port);
-
     auto stop_sns = [this]() {
         if (sns_adapter_) {
             sns_adapter_->Stop();
@@ -230,6 +224,7 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
         SLB_LOG_INFO("UDP bridge ready: %s -> %s", udp_bridge_->ListenText().c_str(), udp_bridge_->TargetText().c_str());
     }
 
+    RefreshDetector();
     started_at_ = std::chrono::steady_clock::now();
     running_.store(true);
     status_stop_.store(false);
@@ -285,6 +280,16 @@ void BridgeRuntime::Stop() {
         WSACleanup();
         wsa_started_ = false;
     }
+}
+
+void BridgeRuntime::RefreshDetector() {
+    detector_.reset();
+    if (!config_.detection.enabled) return;
+    auto exclude = config_.detection.exclude_ports;
+    if (tcp_bridge_) exclude.push_back(tcp_bridge_->BoundPort());
+    if (udp_bridge_) exclude.push_back(udp_bridge_->BoundPort());
+    if (sns_host_port_ != 0) exclude.push_back(sns_host_port_);
+    detector_ = std::make_unique<SocketDetector>(std::move(exclude), config_.detection.min_port, config_.detection.max_port);
 }
 
 std::string BridgeRuntime::BuildStatus(const DetectionSnapshot& snapshot) const {
@@ -373,13 +378,9 @@ void BridgeRuntime::WriteStatusFile(const DetectionSnapshot& snapshot) {
     const std::filesystem::path path(Utf8ToWide(config_.status_file));
     std::error_code ec;
     if (!path.parent_path().empty()) std::filesystem::create_directories(path.parent_path(), ec);
-    std::ofstream output(path, std::ios::binary | std::ios::out | std::ios::trunc);
-    if (!output) {
+    if (!WriteTextFileAtomically(path.wstring(), BuildStatus(snapshot))) {
         SLB_LOG_WARN("cannot write status file: %s", config_.status_file.c_str());
-        return;
     }
-    output << BuildStatus(snapshot);
-    output.flush();
 }
 
 void BridgeRuntime::StatusLoop() {
@@ -421,6 +422,7 @@ void BridgeRuntime::StatusLoop() {
                     tcp_bridge_->Stop();
                     tcp_bridge_ = std::move(new_bridge);
                     config_.tcp.listen_port = port;
+                    RefreshDetector();
                     std::string save_error;
                     if (!SaveConfigFile(config_.config_path, config_, save_error)) {
                         SLB_LOG_WARN("could not save host listen port: %s", save_error.c_str());

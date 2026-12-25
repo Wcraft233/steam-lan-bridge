@@ -10,6 +10,7 @@ public sealed class MainForm : Form
     private readonly Button _scanButton;
     private readonly Button _addButton;
     private readonly SearchBox _searchBox;
+    private readonly TableLayoutPanel _toolbar;
     private readonly ToolTip _toolTip = new();
     private readonly ListView _gameList;
     private readonly ImageList _gameIconList;
@@ -20,13 +21,14 @@ public sealed class MainForm : Form
     private readonly System.Windows.Forms.Timer _activityTimer;
     private readonly Dictionary<string, bool> _activeStates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _iconImageIndexes = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, Image> _rowIconImages = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Image?> _rowIconImages = new(StringComparer.Ordinal);
     private readonly Dictionary<int, RowHitLayout> _rowLayouts = new();
     private readonly ContextMenuStrip _gameContextMenu;
     private readonly ToolStripMenuItem _openFileLocationItem;
     private GuiState _state = new();
     private bool _scanning;
     private bool _initialWindowLayoutApplied;
+    private bool _columnResizePending;
     private string? _hoverTipKey;
 
     private readonly record struct RowHitLayout(
@@ -42,8 +44,7 @@ public sealed class MainForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(1120, 700);
-        MinimumSize = new Size(920, 560);
+        ClientSize = new Size(850, 520);
         BackColor = Theme.Window;
         Font = Theme.Ui(9.25F);
 
@@ -63,7 +64,7 @@ public sealed class MainForm : Form
         _openFileLocationItem.Click += (_, _) => OpenFileLocationForSelected();
         _gameContextMenu = new ContextMenuStrip();
         _gameContextMenu.Items.Add(_openFileLocationItem);
-        _toolTip.SetToolTip(_searchBox, "搜索名称、AppID、路径、引擎或加载器");
+        _toolTip.SetToolTip(_searchBox, "搜索名称、AppID、路径、引擎或加载器（Ctrl+F）");
         _toolTip.SetToolTip(_scanButton, "重新扫描 Steam 游戏库");
         _toolTip.SetToolTip(_addButton, "选择本地游戏的可执行文件");
 
@@ -95,29 +96,28 @@ public sealed class MainForm : Form
         _gameList.Columns.Add("游戏", 320);
         _gameList.SelectedIndexChanged += (_, _) => UpdateDetails();
         _gameList.DrawSubItem += DrawGameSubItem;
-        _gameList.Resize += (_, _) => ResizeListColumns();
+        _gameList.ClientSizeChanged += (_, _) => QueueColumnResize();
         _gameList.MouseMove += OnGameListMouseMove;
         _gameList.MouseLeave += (_, _) => HideRowToolTip();
         _gameList.MouseUp += OnGameListMouseUp;
         _searchBox.TextChanged += (_, _) => RefreshList();
 
-        TableLayoutPanel topBar = new()
+        _toolbar = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = 46,
             ColumnCount = 3,
             RowCount = 1,
             BackColor = Theme.Window,
-            Padding = new Padding(0, 6, 0, 6),
+            Padding = new Padding(0, 0, 0, 10),
             Margin = new Padding(0),
         };
-        topBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        topBar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        topBar.Controls.Add(_searchBox, 0, 0);
-        topBar.Controls.Add(_scanButton, 1, 0);
-        topBar.Controls.Add(_addButton, 2, 0);
+        _toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        _toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _toolbar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _toolbar.Controls.Add(_searchBox, 0, 0);
+        _toolbar.Controls.Add(_scanButton, 1, 0);
+        _toolbar.Controls.Add(_addButton, 2, 0);
 
         Panel listHost = new() { Dock = DockStyle.Fill, BackColor = Theme.Surface };
         listHost.Controls.Add(_gameList);
@@ -144,15 +144,13 @@ public sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             BackColor = Theme.Window,
-            Padding = new Padding(18, 10, 18, 8),
+            Padding = new Padding(14, 12, 14, 12),
         };
         mainHost.Controls.Add(_split);
-        mainHost.Controls.Add(topBar);
+        mainHost.Controls.Add(_toolbar);
 
         _statusLabel = new Label { Visible = false };
         Controls.Add(mainHost);
-        Scale(new SizeF(0.75F, 0.75F));
-        MinimumSize = new Size(690, 420);
         UpdateToolbarIcons();
         Diagnostics.Trace("MainForm ctor controls ready");
 
@@ -162,6 +160,7 @@ public sealed class MainForm : Form
         FormClosed += (_, _) =>
         {
             _activityTimer.Stop();
+            ClearRowIcons();
             _toast.HideToast();
             _toast.Dispose();
             _toolTip.Dispose();
@@ -175,15 +174,10 @@ public sealed class MainForm : Form
         if (_initialWindowLayoutApplied) return;
         _initialWindowLayoutApplied = true;
 
-        // AutoScaleMode.Dpi can run before the handle (and therefore the real
-        // monitor DPI) exists in a hand-written form constructor. Re-apply it
-        // once the handle has the final DPI, then use the reference window
-        // size of 850x480 device-independent pixels.
         PerformAutoScale();
-        int width = (int)Math.Round(850.0 * DeviceDpi / 96.0);
-        int height = (int)Math.Round(480.0 * DeviceDpi / 96.0);
-        Size = new Size(width, height);
-        MinimumSize = Size;
+        Size available = Screen.FromHandle(Handle).WorkingArea.Size;
+        MinimumSize = DpiScale.Fit(DeviceDpi, new Size(640, 380), available);
+        Size = DpiScale.Fit(DeviceDpi, new Size(850, 520), available);
         UpdateToolbarIcons();
     }
 
@@ -194,11 +188,11 @@ public sealed class MainForm : Form
         try
         {
             int splitWidth = _split.ClientSize.Width;
-            if (splitWidth > DpiScale.For(this, 800))
+            if (splitWidth > DpiScale.Dip(DeviceDpi, 510))
             {
-                _split.SplitterDistance = Math.Max(DpiScale.For(this, 480), splitWidth - DpiScale.For(this, 360));
-                _split.Panel1MinSize = DpiScale.For(this, 480);
-                _split.Panel2MinSize = DpiScale.For(this, 300);
+                _split.SplitterDistance = Math.Max(DpiScale.Dip(DeviceDpi, 240), splitWidth - DpiScale.Dip(DeviceDpi, 316));
+                _split.Panel1MinSize = DpiScale.Dip(DeviceDpi, 240);
+                _split.Panel2MinSize = DpiScale.Dip(DeviceDpi, 265);
             }
             Diagnostics.Trace("splitter set " + _split.SplitterDistance);
         }
@@ -210,11 +204,25 @@ public sealed class MainForm : Form
         LoadState();
         Diagnostics.Trace("state loaded");
         RefreshList();
-        ResizeListColumns();
         _activityTimer.Start();
         Diagnostics.Trace("list refreshed");
         await ScanSteamAsync();
         Diagnostics.Trace("OnShownAsync done");
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == (Keys.Control | Keys.F))
+        {
+            _searchBox.FocusInput();
+            return true;
+        }
+        if (keyData == Keys.Escape && _searchBox.ContainsFocus && _searchBox.Text.Length > 0)
+        {
+            _searchBox.Text = string.Empty;
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     private void LoadState()
@@ -260,11 +268,17 @@ public sealed class MainForm : Form
         Diagnostics.Trace("ScanSteamAsync begin");
         try
         {
-            SteamScanResult result = await Task.Run(() => _scanner.ScanAll());
+            var (result, scanned) = await Task.Run(() =>
+            {
+                SteamScanResult scan = _scanner.ScanAll();
+                return (scan, GameLibrary.InspectSteam(scan.Games, _engineDetector));
+            });
             Diagnostics.Trace("ScanSteamAsync scan returned; disposed=" + IsDisposed);
             if (IsDisposed) return;
-            GameLibrary.MergeSteam(_state, result.Games, _engineDetector);
+            GameLibrary.MergeSteam(_state, scanned);
             SaveState();
+            // A temporarily locked icon may be available again after a refresh.
+            if (_rowIconImages.ContainsValue(null)) ClearRowIcons();
             RefreshList();
             if (result.SteamRoot is null)
             {
@@ -402,6 +416,7 @@ public sealed class MainForm : Form
         finally
         {
             _gameList.EndUpdate();
+            ResizeListColumns();
         }
         UpdateDetails();
     }
@@ -439,6 +454,10 @@ public sealed class MainForm : Form
             return;
         }
 
+        // Resolve optional images before painting. A failed owner draw can cause
+        // ListView to paint its native label over an already drawn title.
+        Image? sourceIcon = GetRowIcon(GameLibraryQuery.SourceIconName(game.Source));
+        Image? engineIcon = GetRowIcon(GameLibraryQuery.EngineIconName(game.EngineName));
         Rectangle bounds = e.Bounds;
         Color background = e.Item.Selected
             ? Theme.Selection
@@ -451,55 +470,48 @@ public sealed class MainForm : Form
         Rectangle gameIconBounds = Rectangle.Empty;
         if (e.Item.ImageIndex >= 0 && e.Item.ImageIndex < _gameIconList.Images.Count)
         {
-            Image gameIcon = _gameIconList.Images[e.Item.ImageIndex];
+            using Image gameIcon = _gameIconList.Images[e.Item.ImageIndex];
             Rectangle target = new(x, bounds.Top + (bounds.Height - gameIcon.Height) / 2, gameIcon.Width, gameIcon.Height);
             e.Graphics.DrawImage(gameIcon, target);
             gameIconBounds = target;
             x += gameIcon.Width + D(4);
         }
 
-        string engineIconName = GameLibraryQuery.EngineIconName(game.EngineName);
-        int trailingWidth = D(20) + (engineIconName.Length > 0 ? D(20) : 0);
+        const TextFormatFlags titleFlags = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix |
+                                           TextFormatFlags.VerticalCenter | TextFormatFlags.Left;
+        int trailingWidth = (sourceIcon is null ? 0 : D(20)) + (engineIcon is null ? 0 : D(20));
         int nameWidth = Math.Max(0, Math.Min(
-            TextRenderer.MeasureText(game.Name, e.Item.Font).Width,
+            TextRenderer.MeasureText(e.Graphics, game.Name, e.Item.Font, Size.Empty, titleFlags).Width,
             bounds.Right - x - trailingWidth - D(4)));
         Color textColor = e.Item.Selected ? Theme.SelectionText : Theme.Text;
         Rectangle nameBounds = new(x, bounds.Top, nameWidth, bounds.Height);
-        if (nameWidth > 0)
-        {
-            TextRenderer.DrawText(
-                e.Graphics,
-                game.Name,
-                e.Item.Font,
-                new Rectangle(x, bounds.Top, nameWidth, bounds.Height),
-                textColor,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-        }
         x += nameWidth + D(4);
 
-        int iconSize = D(16);
-        int iconTop = bounds.Top + (bounds.Height - iconSize) / 2;
-        Rectangle sourceIconBounds = new(x, iconTop, iconSize, iconSize);
-        DrawRowIcon(e.Graphics, GameLibraryQuery.SourceIconName(game.Source), x, bounds);
-        x += D(20);
-        Rectangle engineIconBounds = Rectangle.Empty;
-        if (engineIconName.Length > 0)
+        Rectangle DrawIcon(Image? icon)
         {
-            engineIconBounds = new Rectangle(x, iconTop, iconSize, iconSize);
-            DrawRowIcon(e.Graphics, engineIconName, x, bounds);
+            if (icon is null) return Rectangle.Empty;
+            Rectangle target = new(x, bounds.Top + (bounds.Height - icon.Height) / 2, icon.Width, icon.Height);
+            e.Graphics.DrawImage(icon, target);
+            x += D(20);
+            return target;
         }
+        Rectangle sourceIconBounds = DrawIcon(sourceIcon);
+        Rectangle engineIconBounds = DrawIcon(engineIcon);
         _rowLayouts[e.ItemIndex] = new RowHitLayout(gameIconBounds, nameBounds, sourceIconBounds, engineIconBounds);
+        if (nameWidth > 0)
+            TextRenderer.DrawText(e.Graphics, game.Name, e.Item.Font, nameBounds, textColor,
+                titleFlags | TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsClipping);
     }
 
-    private void DrawRowIcon(Graphics graphics, string name, int x, Rectangle bounds)
+    private Image? GetRowIcon(string name)
     {
+        if (name.Length == 0) return null;
         if (!_rowIconImages.TryGetValue(name, out Image? icon))
         {
-            icon = UiIcons.Load(name, DpiScale.For(this, 16));
+            icon = UiIcons.TryLoad(name, DpiScale.For(this, 16));
             _rowIconImages.Add(name, icon);
         }
-        Rectangle target = new(x, bounds.Top + (bounds.Height - icon.Height) / 2, icon.Width, icon.Height);
-        graphics.DrawImage(icon, target);
+        return icon;
     }
 
     private void OnGameListMouseMove(object? sender, MouseEventArgs e)
@@ -567,12 +579,17 @@ public sealed class MainForm : Form
         _gameContextMenu.Show(_gameList, e.Location);
     }
 
+    private void ClearRowIcons()
+    {
+        foreach (Image? icon in _rowIconImages.Values) icon?.Dispose();
+        _rowIconImages.Clear();
+    }
+
     private void ReloadGameIcons()
     {
         _iconImageIndexes.Clear();
         _gameIconList.Images.Clear();
-        foreach (Image icon in _rowIconImages.Values) icon.Dispose();
-        _rowIconImages.Clear();
+        ClearRowIcons();
         int iconSize = DpiScale.For(this, GameIconService.IconWidth);
         int rowHeight = DpiScale.For(this, GameIconService.IconWidth + 12);
         _gameIconList.ImageSize = new Size(iconSize, rowHeight);
@@ -584,15 +601,26 @@ public sealed class MainForm : Form
         if (_gameList is null || _gameIconList is null || _details is null) return;
         ReloadGameIcons();
         UpdateToolbarIcons();
-        ResizeListColumns();
         RefreshList();
+    }
+
+    private void QueueColumnResize()
+    {
+        // Wait until the native ListView finishes updating its scrollbars for WM_SIZE.
+        if (_columnResizePending || !_gameList.IsHandleCreated) return;
+        _columnResizePending = true;
+        _gameList.BeginInvoke(() =>
+        {
+            _columnResizePending = false;
+            ResizeListColumns();
+        });
     }
 
     private void ResizeListColumns()
     {
         int width = _gameList.ClientSize.Width;
-        if (width <= 0) return;
-        _gameList.Columns[0].Width = Math.Max(DpiScale.For(this, 160), width);
+        if (width > 1 && _gameList.Columns[0].Width != width - 1)
+            _gameList.Columns[0].Width = width - 1;
     }
 
     private GameGroupField SelectedGroup => GameGroupField.InstallStatus;
@@ -601,12 +629,23 @@ public sealed class MainForm : Form
     {
         SetButtonImage(_scanButton, "refresh");
         SetButtonImage(_addButton, "add");
+        int height = Math.Max(Theme.ButtonHeight(_scanButton, 36), Theme.ButtonHeight(_addButton, 36));
+        foreach (Button button in new[] { _scanButton, _addButton })
+        {
+            int content = TextRenderer.MeasureText(button.Text, button.Font).Width +
+                          (button.Image?.Width ?? 0) + DpiScale.Dip(DeviceDpi, 30);
+            button.MinimumSize = new Size(content, height);
+        }
+        _searchBox.MinimumSize = new Size(0, height);
+        _toolbar.Padding = new Padding(0, 0, 0, DpiScale.Dip(DeviceDpi, 10));
+        _searchBox.Margin = _scanButton.Margin = new Padding(0, 0, DpiScale.Dip(DeviceDpi, 8), 0);
+        _toolbar.Height = Math.Max(height, _searchBox.PreferredSize.Height) + _toolbar.Padding.Vertical;
     }
 
     private static void SetButtonImage(Button button, string iconName)
     {
         Image? previous = button.Image;
-        button.Image = UiIcons.Load(iconName, DpiScale.For(button, 18));
+        button.Image = UiIcons.Load(iconName, DpiScale.Dip(button.DeviceDpi, 16));
         previous?.Dispose();
     }
 
@@ -615,7 +654,8 @@ public sealed class MainForm : Form
 
     private void UpdateDetails()
     {
-        _details.ShowGame(SelectedGame);
+        bool noMatches = _gameList.Items.Count == 0 && !string.IsNullOrWhiteSpace(_searchBox.Text);
+        _details.ShowGame(SelectedGame, noMatches);
     }
 
     private void PollBridgeActivity()
@@ -763,7 +803,7 @@ public sealed class MainForm : Form
         if (game is null || !game.IsInstalled) return;
         DialogResult confirmation = MessageBox.Show(
             this,
-            $"卸载“{game.Name}”的模组？\n\n将删除安装目录中的模组、配置和状态文件；游戏本体不受影响。",
+            $"卸载“{game.Name}”的模组？\n\n将删除模组、日志和状态文件。保留联机设置、游戏本体和存档。",
             "卸载模组",
             MessageBoxButtons.YesNo,
             MessageBoxIcon.Warning,
@@ -791,10 +831,9 @@ public sealed class MainForm : Form
             Text = text,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(0, 34),
-            Padding = new Padding(12, 0, 12, 0),
+            Padding = new Padding(8, 2, 8, 2),
             Margin = new Padding(8, 0, 0, 0),
-            Anchor = AnchorStyles.None,
+            Dock = DockStyle.Fill,
             FlatStyle = FlatStyle.Flat,
             BackColor = Theme.Surface,
             ForeColor = Theme.Text,
@@ -802,8 +841,8 @@ public sealed class MainForm : Form
             Cursor = Cursors.Hand,
             UseVisualStyleBackColor = false,
             TextImageRelation = TextImageRelation.ImageBeforeText,
-            ImageAlign = ContentAlignment.MiddleLeft,
-            TextAlign = ContentAlignment.MiddleLeft,
+            ImageAlign = ContentAlignment.MiddleCenter,
+            TextAlign = ContentAlignment.MiddleCenter,
             TabStop = true,
             AccessibleName = text,
         };

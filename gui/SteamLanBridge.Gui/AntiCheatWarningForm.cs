@@ -4,8 +4,12 @@ internal sealed class AntiCheatWarningForm : Form
 {
     private readonly Button _continueButton;
     private readonly Button _cancelButton;
+    private readonly Label _title;
+    private readonly Label _body;
+    private readonly Panel _message;
+    private const string ConfirmText = "我已了解风险，继续安装";
     private readonly System.Windows.Forms.Timer _countdownTimer = new() { Interval = 100 };
-    private DateTime _deadlineUtc;
+    private long _deadline;
 
     public AntiCheatWarningForm(string gameName, string antiCheatName)
     {
@@ -20,9 +24,9 @@ internal sealed class AntiCheatWarningForm : Form
         Font = Theme.Ui(9.25F);
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(620, 340);
+        ClientSize = new Size(460, 280);
 
-        Label title = new()
+        _title = new()
         {
             AutoSize = true,
             Text = "检测到反作弊组件",
@@ -31,92 +35,99 @@ internal sealed class AntiCheatWarningForm : Form
             Margin = new Padding(0, 0, 0, 10),
             UseMnemonic = false,
         };
-        Label body = new()
+        _body = new()
         {
-            AutoSize = false,
-            Dock = DockStyle.Fill,
-            Text = $"“{gameName}” 的文件名包含反作弊组件：{antiCheatName}。\n\n" +
-                   "安装或升级模组会修改游戏目录，可能被反作弊检测，导致无法联机、封禁或账号限制。\n\n" +
-                   "继续操作即表示你已了解上述风险。",
+            AutoSize = true,
+            Text = $"在《{gameName}》的目录中检测到 {antiCheatName}。\n\n" +
+                   "安装或升级模组会修改游戏目录，可能触发反作弊检测，导致无法联机、账号受限或封禁。\n\n" +
+                   "请确认游戏规则允许使用模组。继续操作表示你已了解上述风险。",
             ForeColor = Theme.Text,
             Margin = new Padding(0),
             UseMnemonic = false,
         };
         _cancelButton = CreateButton("取消", primary: false);
-        _cancelButton.Size = new Size(96, 34);
         _cancelButton.DialogResult = DialogResult.Cancel;
         _continueButton = CreateButton("请阅读警告（5 秒）", primary: true);
-        _continueButton.Size = new Size(250, 34);
         _continueButton.Enabled = false;
+        _continueButton.BackColor = Theme.Surface;
+        _continueButton.FlatAppearance.BorderColor = Theme.Border;
         _continueButton.Click += (_, _) =>
         {
             if (_continueButton.Enabled) DialogResult = DialogResult.OK;
         };
 
-        FlowLayoutPanel buttons = new()
-        {
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Anchor = AnchorStyles.Right,
-            FlowDirection = FlowDirection.RightToLeft,
-            WrapContents = false,
-            BackColor = Theme.Window,
-            Margin = new Padding(0),
-            Padding = new Padding(0),
-        };
-        buttons.Controls.Add(_continueButton);
-        buttons.Controls.Add(_cancelButton);
-
-        TableLayoutPanel root = new()
-        {
-            Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 3,
-            BackColor = Theme.Window,
-            Padding = new Padding(22, 20, 22, 18),
-            Margin = new Padding(0),
-        };
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.Controls.Add(title, 0, 0);
-        root.Controls.Add(body, 0, 1);
-        root.Controls.Add(buttons, 0, 2);
-        Controls.Add(root);
+        _message = new Panel { AutoScroll = true };
+        _message.Controls.Add(_body);
+        Controls.AddRange([_title, _message, _cancelButton, _continueButton]);
 
         CancelButton = _cancelButton;
         ActiveControl = _cancelButton;
         _countdownTimer.Tick += (_, _) => UpdateCountdown();
         Shown += (_, _) =>
         {
-            _deadlineUtc = DateTime.UtcNow.AddSeconds(5);
+            _deadline = Environment.TickCount64 + 5000;
             UpdateCountdown();
             _countdownTimer.Start();
         };
         FormClosed += (_, _) => _countdownTimer.Dispose();
-
-        Scale(new SizeF(0.75F, 0.75F));
     }
 
-    protected override void OnHandleCreated(EventArgs e)
+    protected override void OnLoad(EventArgs e)
     {
-        base.OnHandleCreated(e);
-        PerformAutoScale();
+        base.OnLoad(e);
+        FitWarning();
+        DpiScale.CenterDialog(this);
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        FitWarning();
+    }
+
+    private void FitWarning()
+    {
+        int D(int value) => DpiScale.Dip(DeviceDpi, value);
+        int pad = D(20);
+        int gap = D(10);
+        Size available = Screen.FromControl(this).WorkingArea.Size - (Size - ClientSize);
+        int width = Math.Min(D(460), available.Width);
+        int content = width - 2 * pad;
+        int buttonHeight = Theme.ButtonHeight(_continueButton, 36);
+        int confirmWidth = Math.Min(content, Math.Max(D(190),
+            TextRenderer.MeasureText(ConfirmText, _continueButton.Font).Width + D(30)));
+        int cancelWidth = D(90);
+        bool stack = confirmWidth + gap + cancelWidth > content;
+        int footer = stack ? 2 * buttonHeight + gap : buttonHeight;
+        _title.Location = new Point(pad, pad);
+        int top = _title.Bottom + D(12);
+        _body.MaximumSize = new Size(content, 0);
+        int maxHeight = Math.Min(available.Height, D(520));
+        int height = Math.Min(maxHeight, top + _body.PreferredHeight + 2 * pad + footer);
+        ClientSize = new Size(width, height);
+        int buttonTop = height - pad - footer;
+        _message.SetBounds(pad, top, content, Math.Max(1, buttonTop - pad - top));
+        if (_body.PreferredHeight > _message.Height)
+            _body.MaximumSize = new Size(content - SystemInformation.VerticalScrollBarWidth, 0);
+        _continueButton.SetBounds(width - pad - confirmWidth, height - pad - buttonHeight, confirmWidth, buttonHeight);
+        _cancelButton.SetBounds(stack ? width - pad - cancelWidth : _continueButton.Left - gap - cancelWidth,
+            buttonTop, cancelWidth, buttonHeight);
     }
 
     private void UpdateCountdown()
     {
-        TimeSpan remaining = _deadlineUtc - DateTime.UtcNow;
-        if (remaining <= TimeSpan.Zero)
+        long remaining = _deadline - Environment.TickCount64;
+        if (remaining <= 0)
         {
             _countdownTimer.Stop();
+            _continueButton.BackColor = Theme.DangerSurface;
+            _continueButton.FlatAppearance.BorderColor = Theme.DangerSurface;
             _continueButton.Enabled = true;
-            _continueButton.Text = "我已了解风险，继续安装";
+            _continueButton.Text = ConfirmText;
             AcceptButton = _continueButton;
             return;
         }
-        int seconds = Math.Max(1, (int)Math.Ceiling(remaining.TotalSeconds));
+        int seconds = (int)((remaining + 999) / 1000);
         _continueButton.Text = $"请阅读警告（{seconds} 秒）";
     }
 

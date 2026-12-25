@@ -5,6 +5,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <array>
 #include <string>
 #include <thread>
@@ -46,7 +47,11 @@ LRESULT CALLBACK ToastWindowProc(HWND window, UINT message, WPARAM w_param, LPAR
             HGDIOBJ previous = SelectObject(dc, font);
             const wchar_t* text = state != nullptr ? state->text.c_str() : L"SteamLanBridge";
             RECT text_bounds{dpi::Scale(18, window_dpi), 0, bounds.right - dpi::Scale(92, window_dpi), bounds.bottom};
-            DrawTextW(dc, text, -1, &text_bounds, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            RECT measured = text_bounds;
+            constexpr UINT format = DT_LEFT | DT_WORDBREAK | DT_NOPREFIX;
+            DrawTextW(dc, text, -1, &measured, format | DT_CALCRECT);
+            text_bounds.top = std::max<LONG>(0, (bounds.bottom - measured.bottom) / 2);
+            DrawTextW(dc, text, -1, &text_bounds, format | DT_END_ELLIPSIS);
             RECT close_bounds{bounds.right - dpi::Scale(78, window_dpi), dpi::Scale(12, window_dpi),
                               bounds.right - dpi::Scale(12, window_dpi), bounds.bottom - dpi::Scale(12, window_dpi)};
             HBRUSH close_background = CreateSolidBrush(RGB(68, 79, 92));
@@ -108,19 +113,20 @@ void ShowToastThread(std::wstring text) {
     }
     dpi::ThreadAwarenessScope awareness;
     HWND reference_window = GetForegroundWindow();
-    state.dpi = dpi::ForWindow(reference_window);
-    const int width = dpi::Scale(460, state.dpi);
-    const int height = dpi::Scale(60, state.dpi);
     RECT work_area{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
     MONITORINFO monitor_info{sizeof(monitor_info)};
     HMONITOR monitor = MonitorFromWindow(reference_window, MONITOR_DEFAULTTOPRIMARY);
     if (GetMonitorInfoW(monitor, &monitor_info)) work_area = monitor_info.rcWork;
-    const int x = work_area.right - width - dpi::Scale(24, state.dpi);
-    const int y = work_area.top + dpi::Scale(24, state.dpi);
     HWND window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                                   window_class.lpszClassName, L"SteamLanBridge", WS_POPUP,
-                                  x, y, width, height, nullptr, nullptr, instance, &state);
+                                  work_area.left, work_area.top, 1, 1, nullptr, nullptr, instance, &state);
     if (window == nullptr) return;
+    state.dpi = dpi::ForWindow(window);
+    const int margin = dpi::Scale(16, state.dpi);
+    const int width = std::min<int>(dpi::Scale(460, state.dpi), work_area.right - work_area.left - 2 * margin);
+    const int height = dpi::Scale(60, state.dpi);
+    const int x = work_area.right - width - margin;
+    const int y = work_area.top + margin;
     SetWindowPos(window, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     ShowWindow(window, SW_SHOWNOACTIVATE);
     SetTimer(window, 1, 20, nullptr);

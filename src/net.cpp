@@ -132,7 +132,8 @@ bool SendAll(SOCKET socket_handle,
              const char* data,
              int length,
              const std::atomic<bool>& stop,
-             std::string& error) {
+             std::string& error,
+             std::atomic<uint64_t>* bytes_sent) {
     int sent_total = 0;
     while (sent_total < length) {
         if (stop.load()) {
@@ -142,6 +143,7 @@ bool SendAll(SOCKET socket_handle,
         const int sent = send(socket_handle, data + sent_total, length - sent_total, 0);
         if (sent > 0) {
             sent_total += sent;
+            if (bytes_sent) bytes_sent->fetch_add(static_cast<uint64_t>(sent), std::memory_order_relaxed);
             continue;
         }
         const int code = WSAGetLastError();

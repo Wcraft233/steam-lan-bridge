@@ -189,8 +189,7 @@ struct UdpBridge::Impl {
             }
             return;
         }
-        if (received == 0) return;
-
+        // A zero-length UDP reply is a complete datagram.
         const sockaddr_in peer = it->second.peer;
         const int sent = sendto(listen_socket, receive_buffer.data(), received, 0,
                                 reinterpret_cast<const sockaddr*>(&peer), sizeof(peer));
@@ -205,16 +204,19 @@ struct UdpBridge::Impl {
 
     void ReapIdleSessions() {
         const auto now = Clock::now();
-        std::vector<SOCKET> expired;
-        expired.reserve(sessions.size());
-        for (const auto& entry : sessions) {
-            const auto idle_for = std::chrono::duration_cast<std::chrono::seconds>(now - entry.second.last_active).count();
-            if (idle_for >= static_cast<long long>(options.idle_timeout_sec)) expired.push_back(entry.first);
+        for (auto it = sessions.begin(); it != sessions.end();) {
+            if (now - it->second.last_active >= std::chrono::seconds(options.idle_timeout_sec)) {
+                closesocket(it->first);
+                it = sessions.erase(it);
+            } else {
+                ++it;
+            }
         }
-        for (SOCKET socket_handle : expired) CloseSession(socket_handle);
+        active_sessions.store(static_cast<uint64_t>(sessions.size()), std::memory_order_relaxed);
     }
 
     void Loop() {
+        auto next_reap = Clock::now();
         while (!stop.load()) {
             fd_set read_set;
             FD_ZERO(&read_set);
@@ -231,16 +233,18 @@ struct UdpBridge::Impl {
                 continue;
             }
             if (selected > 0) {
-                if (FD_ISSET(listen_socket, &read_set)) HandleIncomingDatagram();
-
-                std::vector<SOCKET> ready_upstreams;
-                ready_upstreams.reserve(sessions.size());
-                for (const auto& entry : sessions) {
-                    if (FD_ISSET(entry.first, &read_set)) ready_upstreams.push_back(entry.first);
+                // Winsock returns a compact array of ready sockets independent of the session map.
+                for (u_int i = 0; i < read_set.fd_count; ++i) {
+                    const SOCKET ready = read_set.fd_array[i];
+                    if (ready == listen_socket) HandleIncomingDatagram();
+                    else HandleUpstreamDatagram(ready);
                 }
-                for (SOCKET upstream : ready_upstreams) HandleUpstreamDatagram(upstream);
             }
-            ReapIdleSessions();
+            const auto now = Clock::now();
+            if (now >= next_reap) {
+                ReapIdleSessions();
+                next_reap = now + std::chrono::milliseconds(200);
+            }
         }
     }
 };

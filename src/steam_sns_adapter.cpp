@@ -689,17 +689,19 @@ struct SteamSnsAdapter::Impl {
 
     static void ApplyPromptMode(HWND window, JoinPromptState* state) {
         if (state == nullptr) return;
+        SetWindowTextW(window, state->host_mode ? L"SteamLanBridge 主机设置" : L"SteamLanBridge 加入联机");
         SetWindowTextW(GetDlgItem(window, 1005),
                        state->host_mode ? L"主机监听端口（TCP）" : L"对方直连地址（IP 或域名）");
         ShowWindow(GetDlgItem(window, 1006), state->host_mode ? SW_HIDE : SW_SHOW);
         ShowWindow(GetDlgItem(window, 1002), state->host_mode ? SW_HIDE : SW_SHOW);
         SetWindowTextW(GetDlgItem(window, 1007),
-                       state->host_mode ? L"填主机对外监听端口，范围 1–65535；朋友或 FRP 连接到这个端口。"
-                                        : L"填主机的直连地址；跨公网时填 FRP 等端口映射后的域名或 IP 和端口。");
+                       state->host_mode ? L"端口范围为 1–65535。朋友或 FRP 将连接到这个 TCP 端口。"
+                                        : L"使用 FRP 等端口映射时，请填写映射后的域名或 IP 和端口。");
         SetWindowTextW(GetDlgItem(window, 1001),
                        state->host_mode ? state->host_port_default.c_str() : state->join_host_default.c_str());
         SetWindowTextW(GetDlgItem(window, 1002), state->host_mode ? L"" : state->join_port_default.c_str());
         SendDlgItemMessageW(window, 1004, CB_SETCURSEL, state->host_mode ? 0 : 1, 0);
+        LayoutPromptControls(window, state);
         SetFocus(GetDlgItem(window, 1001));
         SendDlgItemMessageW(window, 1001, EM_SETSEL, 0, -1);
     }
@@ -714,22 +716,32 @@ struct SteamSnsAdapter::Impl {
 
     static void LayoutPromptControls(HWND window, JoinPromptState* state) {
         if (state == nullptr) return;
+        RECT client{};
+        GetClientRect(window, &client);
+        if (client.right <= 0 || client.bottom <= 0) return;
+        const auto d = [&](int value) { return dpi::Scale(value, state->dpi); };
+        const int margin = d(18);
+        const int right = client.right - margin;
+        const int width = right - margin;
+        const int port_x = right - d(92);
+        const int actions_y = client.bottom - margin - d(34);
+        const int button_width = std::min(d(96), (width - d(10)) / 2);
         const auto place = [&](int id, int x, int y, int width, int height) {
             HWND control = GetDlgItem(window, id);
             if (control == nullptr) return;
-            SetWindowPos(control, nullptr, dpi::Scale(x, state->dpi), dpi::Scale(y, state->dpi),
-                         dpi::Scale(width, state->dpi), dpi::Scale(height, state->dpi),
+            SetWindowPos(control, nullptr, x, y, width, height,
                          SWP_NOZORDER | SWP_NOACTIVATE);
         };
-        place(1003, 16, 14, 40, 20);
-        place(1004, 60, 10, 150, 200);
-        place(1005, 16, 46, 360, 20);
-        place(1001, 16, 68, 360, 24);
-        place(1006, 16, 108, 40, 20);
-        place(1002, 60, 104, 100, 24);
-        place(IDOK, 190, 102, 90, 28);
-        place(IDCANCEL, 290, 102, 90, 28);
-        place(1007, 16, 148, 364, 44);
+        place(1003, margin, d(19), d(44), d(22));
+        place(1004, margin + d(48), d(16), std::min(d(170), width - d(48)), d(120));
+        const int address_width = state->host_mode ? width : port_x - d(12) - margin;
+        place(1005, margin, d(56), address_width, d(22));
+        place(1001, margin, d(80), address_width, d(28));
+        place(1006, port_x, d(56), d(92), d(22));
+        place(1002, port_x, d(80), d(92), d(28));
+        place(1007, margin, d(120), width, actions_y - d(126));
+        place(IDOK, right - 2 * button_width - d(10), actions_y, button_width, d(34));
+        place(IDCANCEL, right - button_width, actions_y, button_width, d(34));
     }
 
     static void UpdatePromptFont(HWND window, JoinPromptState* state) {
@@ -772,17 +784,14 @@ struct SteamSnsAdapter::Impl {
                 SendMessageW(role_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"主机端"));
                 SendMessageW(role_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"加入端"));
                 create_control(0, L"STATIC", L"对方直连地址（IP 或域名）", 0, 16, 46, 360, 20, 1005);
-                HWND host_edit = create_control(WS_EX_CLIENTEDGE, L"EDIT", L"",
+                create_control(WS_EX_CLIENTEDGE, L"EDIT", L"",
                                                WS_TABSTOP | ES_AUTOHSCROLL, 16, 68, 360, 24, host_id);
-                HWND port_label = create_control(0, L"STATIC", L"端口", 0, 16, 108, 40, 20, 1006);
-                HWND port_edit = create_control(WS_EX_CLIENTEDGE, L"EDIT", L"",
+                create_control(0, L"STATIC", L"端口", 0, 16, 108, 40, 20, 1006);
+                create_control(WS_EX_CLIENTEDGE, L"EDIT", L"",
                                                WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL, 60, 104, 100, 24, port_id);
                 create_control(0, L"BUTTON", L"确定", WS_TABSTOP | BS_DEFPUSHBUTTON, 190, 102, 90, 28, IDOK);
                 create_control(0, L"BUTTON", L"取消", WS_TABSTOP | BS_PUSHBUTTON, 290, 102, 90, 28, IDCANCEL);
-                HWND hint_label = create_control(0, L"STATIC",
-                               L"填主机的直连地址；跨公网时填 FRP 等端口映射后的域名或 IP 和端口。",
-                               SS_LEFT, 16, 148, 364, 44, 1007);
-                LayoutPromptControls(window, state);
+                create_control(0, L"STATIC", L"", SS_LEFT, 0, 0, 0, 0, 1007);
                 UpdatePromptFont(window, state);
                 if (state != nullptr) {
                     ApplyPromptMode(window, state);
@@ -797,8 +806,8 @@ struct SteamSnsAdapter::Impl {
                     SetWindowPos(window, nullptr, suggested->left, suggested->top,
                                  suggested->right - suggested->left, suggested->bottom - suggested->top,
                                  SWP_NOZORDER | SWP_NOACTIVATE);
-                    LayoutPromptControls(window, state);
                     UpdatePromptFont(window, state);
+                    LayoutPromptControls(window, state);
                 }
                 return 0;
             }
@@ -811,6 +820,15 @@ struct SteamSnsAdapter::Impl {
             case WM_COMMAND: {
                 if (state == nullptr) return 0;
                 if (LOWORD(w_param) == 1004 && HIWORD(w_param) == CBN_SELCHANGE) {
+                    // Preserve unfinished edits when switching between host and join.
+                    wchar_t address[512]{}, port[32]{};
+                    GetDlgItemTextW(window, 1001, address, 512);
+                    GetDlgItemTextW(window, 1002, port, 32);
+                    if (state->host_mode) state->host_port_default = address;
+                    else {
+                        state->join_host_default = address;
+                        state->join_port_default = port;
+                    }
                     state->host_mode = SendDlgItemMessageW(window, 1004, CB_GETCURSEL, 0, 0) == 0;
                     ApplyPromptMode(window, state);
                     return 0;
@@ -877,6 +895,40 @@ struct SteamSnsAdapter::Impl {
         }
     }
 
+    static HWND CreatePromptWindow(JoinPromptState& state) {
+        HINSTANCE instance = GetModuleHandleW(nullptr);
+        WNDCLASSW window_class{};
+        window_class.style = CS_HREDRAW | CS_VREDRAW;
+        window_class.lpfnWndProc = &Impl::JoinPromptWindowProc;
+        window_class.hInstance = instance;
+        window_class.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        window_class.hbrBackground = reinterpret_cast<HBRUSH>(static_cast<INT_PTR>(COLOR_WINDOW + 1));
+        window_class.lpszClassName = L"SteamLanBridgeJoinPrompt";
+        RegisterClassW(&window_class);
+
+        const DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
+        const DWORD ex_style = WS_EX_TOPMOST | WS_EX_CONTROLPARENT | WS_EX_DLGMODALFRAME;
+        MONITORINFO info{sizeof(info)};
+        info.rcWork = {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+        GetMonitorInfoW(MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY), &info);
+        const RECT work = info.rcWork;
+        const int available_width = work.right - work.left;
+        const int available_height = work.bottom - work.top;
+        const int cx = work.left + available_width / 2;
+        const int cy = work.top + available_height / 2;
+        // Measure the hidden dialog on the target monitor. The game itself may be DPI unaware.
+        HWND window = CreateWindowExW(ex_style, window_class.lpszClassName, L"SteamLanBridge", style,
+                                      cx, cy, 1, 1, nullptr, nullptr, instance, &state);
+        if (window == nullptr) return nullptr;
+        RECT frame{0, 0, dpi::Scale(424, state.dpi), dpi::Scale(228, state.dpi)};
+        AdjustWindowRectExForDpi(&frame, style, FALSE, ex_style, state.dpi);
+        const int width = std::min<int>(frame.right - frame.left, available_width);
+        const int height = std::min<int>(frame.bottom - frame.top, available_height);
+        SetWindowPos(window, nullptr, cx - width / 2, cy - height / 2, width, height, SWP_NOACTIVATE | SWP_NOZORDER);
+        LayoutPromptControls(window, &state);
+        return window;
+    }
+
     bool PromptForJoin(std::string& host, uint16_t& port) {
         std::lock_guard<std::mutex> prompt_lock(prompt_mutex);
         if (stop.load()) return false;
@@ -924,33 +976,8 @@ struct SteamSnsAdapter::Impl {
         state.host_port_default = std::to_wstring(options.host_listen_port != 0 ? options.host_listen_port : 30001);
         state.stop_flag = &stop;
 
-        HINSTANCE instance = GetModuleHandleW(nullptr);
-        WNDCLASSW window_class{};
-        window_class.style = CS_HREDRAW | CS_VREDRAW;
-        window_class.lpfnWndProc = &Impl::JoinPromptWindowProc;
-        window_class.hInstance = instance;
-        window_class.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        window_class.hbrBackground = reinterpret_cast<HBRUSH>(static_cast<INT_PTR>(COLOR_WINDOW + 1));
-        window_class.lpszClassName = L"SteamLanBridgeJoinPrompt";
-        RegisterClassW(&window_class);
-
-        const DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
-        const DWORD ex_style = WS_EX_TOPMOST | WS_EX_CONTROLPARENT | WS_EX_DLGMODALFRAME;
         dpi::ThreadAwarenessScope awareness;
-        HWND reference_window = GetForegroundWindow();
-        const UINT initial_dpi = dpi::ForWindow(reference_window);
-        RECT window_rect{0, 0, dpi::Scale(392, initial_dpi), dpi::Scale(214, initial_dpi)};
-        AdjustWindowRectExForDpi(&window_rect, style, FALSE, ex_style, initial_dpi);
-        const int width = window_rect.right - window_rect.left;
-        const int height = window_rect.bottom - window_rect.top;
-        RECT work_area{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
-        MONITORINFO monitor_info{sizeof(monitor_info)};
-        HMONITOR monitor = MonitorFromWindow(reference_window, MONITOR_DEFAULTTOPRIMARY);
-        if (GetMonitorInfoW(monitor, &monitor_info)) work_area = monitor_info.rcWork;
-        const int x = work_area.left + (work_area.right - work_area.left - width) / 2;
-        const int y = work_area.top + (work_area.bottom - work_area.top - height) / 2;
-        HWND window = CreateWindowExW(ex_style, window_class.lpszClassName, L"SteamLanBridge 加入联机", style, x, y,
-                                      width, height, nullptr, nullptr, instance, &state);
+        HWND window = CreatePromptWindow(state);
         if (window == nullptr) {
             SLB_LOG_WARN("Steam SNS join prompt window creation failed: %lu", GetLastError());
             return false;
@@ -1027,33 +1054,8 @@ struct SteamSnsAdapter::Impl {
             }
         }
 
-        HINSTANCE instance = GetModuleHandleW(nullptr);
-        WNDCLASSW window_class{};
-        window_class.style = CS_HREDRAW | CS_VREDRAW;
-        window_class.lpfnWndProc = &Impl::JoinPromptWindowProc;
-        window_class.hInstance = instance;
-        window_class.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        window_class.hbrBackground = reinterpret_cast<HBRUSH>(static_cast<INT_PTR>(COLOR_WINDOW + 1));
-        window_class.lpszClassName = L"SteamLanBridgeJoinPrompt";
-        RegisterClassW(&window_class);
-
-        const DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
-        const DWORD ex_style = WS_EX_TOPMOST | WS_EX_CONTROLPARENT | WS_EX_DLGMODALFRAME;
         dpi::ThreadAwarenessScope awareness;
-        HWND reference_window = GetForegroundWindow();
-        const UINT initial_dpi = dpi::ForWindow(reference_window);
-        RECT window_rect{0, 0, dpi::Scale(392, initial_dpi), dpi::Scale(214, initial_dpi)};
-        AdjustWindowRectExForDpi(&window_rect, style, FALSE, ex_style, initial_dpi);
-        const int width = window_rect.right - window_rect.left;
-        const int height = window_rect.bottom - window_rect.top;
-        RECT work_area{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
-        MONITORINFO monitor_info{sizeof(monitor_info)};
-        HMONITOR monitor = MonitorFromWindow(reference_window, MONITOR_DEFAULTTOPRIMARY);
-        if (GetMonitorInfoW(monitor, &monitor_info)) work_area = monitor_info.rcWork;
-        const int x = work_area.left + (work_area.right - work_area.left - width) / 2;
-        const int y = work_area.top + (work_area.bottom - work_area.top - height) / 2;
-        HWND window = CreateWindowExW(ex_style, window_class.lpszClassName, L"SteamLanBridge 主机设置", style, x, y,
-                                      width, height, nullptr, nullptr, instance, &state);
+        HWND window = CreatePromptWindow(state);
         if (window == nullptr) {
             SLB_LOG_WARN("Steam host prompt window creation failed: %lu", GetLastError());
             return false;

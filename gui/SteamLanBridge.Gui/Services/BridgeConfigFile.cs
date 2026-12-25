@@ -94,8 +94,10 @@ public static class BridgeConfigFile
         {
             errors.Add("检测端口范围无效。");
         }
-        if (settings.SteamEnabled && !settings.Tcp.Enabled &&
-            !(settings.Role == "join" && settings.SteamPromptOnJoin))
+        bool promptJoin = settings.SteamEnabled && settings.Role == "join" && settings.SteamPromptOnJoin;
+        if (!settings.Tcp.Enabled && !settings.Udp.Enabled && !settings.DetectEnabled && !promptJoin)
+            errors.Add("请至少启用 TCP、UDP、检测或加入端地址弹窗。");
+        if (settings.SteamEnabled && !settings.Tcp.Enabled && !promptJoin)
         {
             errors.Add("接管 Steam / EOS P2P 需要启用 TCP，加入端也可启用弹窗输入地址。");
         }
@@ -112,8 +114,8 @@ public static class BridgeConfigFile
         text.AppendLine("[bridge]");
         text.AppendLine("role=" + settings.Role);
         text.AppendLine("log_level=" + settings.LogLevel);
-        if (!string.IsNullOrWhiteSpace(settings.LogFile)) text.AppendLine("log_file=" + settings.LogFile);
-        if (!string.IsNullOrWhiteSpace(settings.StatusFile)) text.AppendLine("status_file=" + settings.StatusFile);
+        if (!string.IsNullOrWhiteSpace(settings.LogFile)) text.AppendLine($"log_file=\"{settings.LogFile}\"");
+        if (!string.IsNullOrWhiteSpace(settings.StatusFile)) text.AppendLine($"status_file=\"{settings.StatusFile}\"");
         AppendEndpoint(text, "tcp", settings.Tcp, includeIdle: true);
         AppendEndpoint(text, "udp", settings.Udp, includeIdle: true);
         text.AppendLine("[steam]");

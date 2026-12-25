@@ -24,14 +24,14 @@
 | `listen_port` | 无，启用时必填 | 1–65535。主机：向朋友开放的直连端口；加入端：游戏连接的本地端口 |
 | `target_host` | host：`127.0.0.1`；join：无，必填 | 直连 IPv4 或可解析为 A 记录的域名。主机通常填 `127.0.0.1`；加入端填对方的直连 IP/域名 |
 | `target_port` | 无，启用时必填 | 1–65535。主机：游戏自身的本地端口；加入端：对方的直连端口 |
-| `connect_timeout_ms` | `3000` | 100–60000；目标 TCP 连接/DNS 解析超时 |
+| `connect_timeout_ms` | `3000` | 100–60000 毫秒。仅限制 TCP 建连等待时间，域名解析耗时另计 |
 | `idle_timeout_sec` | `120` | 1–86400；UDP 会话空闲回收时间（TCP 忽略） |
 
 额外行为：
 
 - **TCP**：每个接入的客户端连接对应一个到目标的连接，双向字节流转发。数据在 `tcp.bytes_forwarded` 中累计；`tcp.total_connections` 是累计接入数，`tcp.active_connections` 是当前数量。
 - **UDP**：按来源 `IP:端口` 建立会话，每个会话有一个连接目标的临时 UDP 套接字；目标返回的数据按会话回送给来源。空闲会话会被回收。`udp.datagrams_forwarded` 是两个方向转发的数据报数量之和。
-- 当前 UDP 最大会话数受 Windows `FD_SETSIZE` 限制（默认 64）；超限的新来源会被丢弃并记 debug 日志。
+- UDP 双向转发零字节数据报。空包计入数据报数，字节数不变。默认最多保留 60 个会话，上限还受 Windows `FD_SETSIZE` 限制。超限的新来源会被丢弃并记 debug 日志。
 
 ## `[detect]`
 

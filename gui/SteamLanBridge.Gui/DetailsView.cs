@@ -3,8 +3,10 @@ namespace SteamLanBridge.Gui;
 internal sealed class DetailsView : UserControl
 {
     private readonly Label _emptyLabel;
+    private readonly Panel _scroll = new() { Dock = DockStyle.Fill, AutoScroll = true };
+    private readonly Panel _content = new() { Dock = DockStyle.Top };
+    private readonly Panel _actions = new() { Dock = DockStyle.Bottom };
     private readonly Label _nameLabel;
-    private readonly FlowLayoutPanel _sourcePanel;
     private readonly PictureBox _sourceIcon;
     private readonly Label _sourceLabel;
     private readonly FlowLayoutPanel _metaPanel;
@@ -38,7 +40,7 @@ internal sealed class DetailsView : UserControl
         BackColor = Theme.Surface;
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Inherit;
-        Padding = new Padding(24, 20, 24, 20);
+        Padding = Padding.Empty;
         TabStop = false;
 
         _emptyLabel = new Label
@@ -46,7 +48,6 @@ internal sealed class DetailsView : UserControl
             AutoSize = false,
             Font = Theme.Ui(10.25F),
             ForeColor = Theme.Muted,
-            Text = "从左侧列表选择游戏，或使用上方按钮刷新游戏库、添加本地可执行文件。",
             UseMnemonic = false,
         };
         _nameLabel = new Label
@@ -57,19 +58,20 @@ internal sealed class DetailsView : UserControl
             ForeColor = Theme.Text,
             UseMnemonic = false,
         };
-        _sourcePanel = CreateIconOnlyLine(out _sourceIcon);
+        _metaPanel = CreateBadgeLine(out _bitnessBadge);
+        _metaPanel.Controls.Add(CreateIconControl(out _engineIcon));
+        _metaPanel.Controls.Add(CreateIconControl(out _antiCheatIcon));
+        _metaPanel.Controls.Add(CreateIconControl(out _sourceIcon));
         _sourceLabel = new Label
         {
             AutoSize = true,
             Font = Theme.Ui(8.75F),
             ForeColor = Theme.Muted,
-            Margin = new Padding(0, 2, 12, 0),
+            Margin = new Padding(0, 2, 0, 0),
             UseMnemonic = false,
         };
-        _sourcePanel.Controls.Add(_sourceLabel);
-        _metaPanel = CreateBadgeLine(out _bitnessBadge);
-        _metaPanel.Controls.Add(CreateIconControl(out _engineIcon));
-        _metaPanel.Controls.Add(CreateIconControl(out _antiCheatIcon));
+        _metaPanel.Controls.Add(_sourceLabel);
+        _metaPanel.WrapContents = true;
         _versionPanel = CreateIconLine(out _versionIcon, out _versionLabel);
         _rule = new Panel { BackColor = Theme.Border, Height = 1 };
         _pathHeader = CreateFieldHeader("可执行文件");
@@ -81,7 +83,6 @@ internal sealed class DetailsView : UserControl
         _openFolderButton = CreateButton("打开安装目录");
         _uninstallButton = CreateButton("卸载模组");
         _uninstallButton.ForeColor = Theme.Danger;
-        _uninstallButton.TextAlign = ContentAlignment.MiddleLeft;
         _uninstallButton.FlatAppearance.BorderSize = 0;
         _uninstallButton.BackColor = Theme.Surface;
 
@@ -90,28 +91,39 @@ internal sealed class DetailsView : UserControl
         _openFolderButton.Click += (_, _) => OpenFolderRequested?.Invoke(this, EventArgs.Empty);
         _uninstallButton.Click += (_, _) => UninstallRequested?.Invoke(this, EventArgs.Empty);
 
-        Controls.AddRange(new Control[]
+        _content.Controls.AddRange(new Control[]
         {
-            _emptyLabel, _nameLabel, _sourcePanel, _metaPanel, _versionPanel, _rule, _pathHeader,
-            _installHeader, _pathText, _installText, _primaryButton, _upgradeButton, _openFolderButton,
-            _uninstallButton,
+            _emptyLabel, _nameLabel, _metaPanel, _versionPanel, _rule, _pathHeader,
+            _installHeader, _pathText, _installText,
         });
+        _actions.Controls.AddRange([_primaryButton, _upgradeButton, _openFolderButton, _uninstallButton]);
+        _scroll.Controls.Add(_content);
+        Controls.AddRange([_scroll, _actions]);
+        _content.Resize += (_, _) => LayoutInfo();
         ShowGame(null);
     }
 
-    public void ShowGame(GameEntry? game)
+    public void ShowGame(GameEntry? game, bool noMatches = false)
     {
+        SuspendLayout();
+        if (_game?.Id != game?.Id) _scroll.AutoScrollPosition = Point.Empty;
         _game = game;
         bool hasGame = game is not null;
         _emptyLabel.Visible = !hasGame;
-        foreach (Control control in Controls.Cast<Control>().Where(c => c != _emptyLabel)) control.Visible = hasGame;
+        _actions.Visible = hasGame;
+        foreach (Control control in _content.Controls.Cast<Control>().Where(c => c != _emptyLabel)) control.Visible = hasGame;
         if (game is null)
         {
+            _emptyLabel.Text = noMatches
+                ? "没有匹配的游戏。请更换关键词，或在搜索框中按 Esc 清空搜索。"
+                : "请从左侧选择游戏。也可以刷新游戏库，或点击“添加本地游戏”选择可执行文件。";
+            ResumeLayout(true);
             PerformLayout();
             return;
         }
 
         _nameLabel.Text = game.Name;
+        _toolTip.SetToolTip(_nameLabel, game.Name);
         _sourceLabel.Text = game.Source == GameSource.Steam
             ? string.IsNullOrWhiteSpace(game.SteamAppId) ? "Steam" : game.SteamAppId
             : GameLibraryQuery.SourceLabel(game.Source);
@@ -132,9 +144,11 @@ internal sealed class DetailsView : UserControl
         _upgradeButton.Text = $"升级到 {ModVersioning.Current}";
 
         _pathText.Text = game.ExecutablePath;
+        _toolTip.SetToolTip(_pathText, game.ExecutablePath);
         _installHeader.Visible = game.IsInstalled;
         _installText.Visible = game.IsInstalled;
         _installText.Text = game.InstallDir ?? string.Empty;
+        _toolTip.SetToolTip(_installText, _installText.Text);
         _openFolderButton.Visible = game.IsInstalled;
         _uninstallButton.Visible = game.IsInstalled;
 
@@ -151,6 +165,7 @@ internal sealed class DetailsView : UserControl
         }
         _primaryButton.AccessibleName = _primaryButton.Text;
         UpdateIcons();
+        ResumeLayout(true);
         PerformLayout();
     }
 
@@ -159,55 +174,80 @@ internal sealed class DetailsView : UserControl
         base.OnLayout(e);
         if (_emptyLabel is null) return;
         if (_iconDpi != DeviceDpi) UpdateIcons();
-        int x = Padding.Left;
-        int width = Math.Max(80, ClientSize.Width - Padding.Horizontal);
-        int y = Padding.Top;
+        LayoutInfo();
+        if (_game is null) return;
+        int D(int value) => DpiScale.Dip(DeviceDpi, value);
+        int x = D(16);
+        int width = Math.Max(1, ClientSize.Width - 2 * x);
+        int y = D(10);
+        int gap = D(8);
+        int height = Theme.ButtonHeight(_primaryButton, 38);
+        _primaryButton.SetBounds(x, y, width, height);
+        y += height;
+        if (_game.IsInstalled)
+        {
+            height = Theme.ButtonHeight(_openFolderButton, 36);
+            if (ModVersioning.IsUpgradeAvailable(_game))
+            {
+                _upgradeButton.SetBounds(x, y + gap, width, height);
+                y += gap + height;
+            }
+            int uninstallWidth = TextRenderer.MeasureText(_uninstallButton.Text, _uninstallButton.Font).Width + D(36);
+            int folderWidth = width - uninstallWidth - gap;
+            if (folderWidth < TextRenderer.MeasureText(_openFolderButton.Text, _openFolderButton.Font).Width + D(32))
+            {
+                _openFolderButton.SetBounds(x, y + gap, width, height);
+                y += gap + height;
+                _uninstallButton.SetBounds(x, y + gap, width, height);
+            }
+            else
+            {
+                _openFolderButton.SetBounds(x, y + gap, folderWidth, height);
+                _uninstallButton.SetBounds(x + folderWidth + gap, y + gap, uninstallWidth, height);
+            }
+            y += gap + height;
+        }
+        _actions.Height = y + D(14);
+    }
+
+    private void LayoutInfo()
+    {
+        int D(int value) => DpiScale.Dip(DeviceDpi, value);
+        int x = D(16);
+        int width = Math.Max(1, _content.ClientSize.Width - 2 * x);
+        int y = x;
+
+        void Place(Control control, int height, int gap)
+        {
+            control.SetBounds(x, y, width, height);
+            y += height + D(gap);
+        }
+
+        void PlacePath(Label header, TextBox path)
+        {
+            Place(header, header.Font.Height + D(2), 3);
+            path.Width = width;
+            int lines = path.GetLineFromCharIndex(path.TextLength) + 1;
+            Place(path, Math.Max(1, lines) * path.Font.Height + D(3), 14);
+        }
 
         if (_game is null)
         {
-            _emptyLabel.Bounds = new Rectangle(x, y, width, Math.Max(80, ClientSize.Height - Padding.Vertical));
-            return;
+            Place(_emptyLabel, _emptyLabel.GetPreferredSize(new Size(width, 0)).Height + D(8), 0);
         }
+        else
+        {
+            int titleHeight = _nameLabel.GetPreferredSize(new Size(width, 0)).Height;
+            Place(_nameLabel, Math.Clamp(titleHeight, _nameLabel.Font.Height, _nameLabel.Font.Height * 2) + D(4), 7);
+            Place(_metaPanel, _metaPanel.GetPreferredSize(new Size(width, 0)).Height + D(2), 8);
+            if (_game.IsInstalled)
+                Place(_versionPanel, _versionPanel.GetPreferredSize(new Size(width, 0)).Height + D(2), 8);
 
-        int D(int value) => DpiScale.For(this, value);
-
-        _nameLabel.SetBounds(x, y, width, D(45));
-        y += D(48);
-        _sourcePanel.SetBounds(x, y, width, D(24));
-        y += D(27);
-        _metaPanel.SetBounds(x, y, width, D(31));
-        y += D(35);
-        if (_game.IsInstalled)
-        {
-            _versionPanel.SetBounds(x, y, width, D(27));
-            y += D(31);
+            Place(_rule, D(1), 13);
+            PlacePath(_pathHeader, _pathText);
+            if (_game.IsInstalled) PlacePath(_installHeader, _installText);
         }
-        _rule.SetBounds(x, y, width, D(1));
-        y += D(21);
-        _pathHeader.SetBounds(x, y, width, D(21));
-        y += D(23);
-        _pathText.SetBounds(x, y, width, D(46));
-        y += D(58);
-        if (_game.IsInstalled)
-        {
-            _installHeader.SetBounds(x, y, width, D(21));
-            y += D(23);
-            _installText.SetBounds(x, y, width, D(46));
-            y += D(58);
-        }
-        _primaryButton.SetBounds(x, y, width, D(42));
-        y += D(50);
-        if (_upgradeButton.Visible)
-        {
-            _upgradeButton.SetBounds(x, y, width, D(35));
-            y += D(43);
-        }
-        if (_game.IsInstalled)
-        {
-            _openFolderButton.SetBounds(x, y, width, D(35));
-            y += D(43);
-            _uninstallButton.SetBounds(x, y, width, D(31));
-        }
+        _content.Height = y;
     }
 
     protected override void Dispose(bool disposing)
@@ -246,7 +286,7 @@ internal sealed class DetailsView : UserControl
 
     private void StylePrimaryButton(bool riskyInstall)
     {
-        Color background = riskyInstall ? Theme.DangerSurface : Theme.Accent;
+        Color background = !_primaryButton.Enabled ? Theme.Badge : riskyInstall ? Theme.DangerSurface : Theme.Accent;
         _primaryButton.BackColor = background;
         _primaryButton.ForeColor = Theme.AccentText;
         _primaryButton.FlatAppearance.BorderColor = background;
@@ -357,8 +397,8 @@ internal sealed class DetailsView : UserControl
             Cursor = Cursors.Hand,
             UseVisualStyleBackColor = false,
             TextImageRelation = TextImageRelation.ImageBeforeText,
-            ImageAlign = ContentAlignment.MiddleLeft,
-            TextAlign = ContentAlignment.MiddleLeft,
+            ImageAlign = ContentAlignment.MiddleCenter,
+            TextAlign = ContentAlignment.MiddleCenter,
             TabStop = true,
             AccessibleName = text,
         };
@@ -385,7 +425,7 @@ internal sealed class DetailsView : UserControl
     private static void SetPictureImage(PictureBox picture, string name)
     {
         Image? previous = picture.Image;
-        int size = DpiScale.For(picture, 18);
+        int size = DpiScale.Dip(picture.DeviceDpi, 16);
         picture.Size = new Size(size, size);
         picture.Image = UiIcons.Load(name, size);
         previous?.Dispose();
@@ -394,7 +434,7 @@ internal sealed class DetailsView : UserControl
     private static void SetButtonImage(Button button, string name)
     {
         Image? previous = button.Image;
-        button.Image = UiIcons.Load(name, DpiScale.For(button, 18));
+        button.Image = UiIcons.Load(name, DpiScale.Dip(button.DeviceDpi, 16));
         previous?.Dispose();
     }
 }

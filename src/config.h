@@ -54,6 +54,7 @@ struct BridgeConfig {
 // non-UTF-8 characters that cannot be represented losslessly in a narrow path.
 bool LoadConfigFile(const std::wstring& path, BridgeConfig& out, std::string& error);
 bool SaveConfigFile(const std::string& path, const BridgeConfig& config, std::string& error);
+bool WriteTextFileAtomically(const std::wstring& path, const std::string& text);
 
 const char* RoleName(Role role);
 

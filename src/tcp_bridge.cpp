@@ -6,11 +6,9 @@
 
 #include <atomic>
 #include <chrono>
-#include <cstring>
-#include <mutex>
+#include <list>
 #include <thread>
 #include <utility>
-#include <vector>
 
 namespace slb {
 namespace {
@@ -44,8 +42,20 @@ struct TcpBridge::Impl {
     std::string listen_text;
     std::string target_text;
     std::thread accept_thread;
-    std::mutex workers_mutex;
-    std::vector<std::thread> workers;
+    // Only the accept thread mutates this list until Stop joins it. Nodes stay
+    // at a stable address while their thread publishes completion.
+    struct Worker {
+        std::atomic<bool> done{false};
+        std::thread thread;
+
+        Worker(Impl& bridge, SOCKET client, sockaddr_in peer)
+            : thread([this, &bridge, client, peer] {
+                  bridge.HandleClient(client, peer);
+                  done.store(true);
+              }) {}
+        ~Worker() { thread.join(); }
+    };
+    std::list<Worker> workers;
 
     bool Start(std::string& error) {
         if (started.load()) {
@@ -99,13 +109,7 @@ struct TcpBridge::Impl {
         if (!started.exchange(false)) return;
         stop.store(true);
         if (accept_thread.joinable()) accept_thread.join();
-        {
-            std::lock_guard<std::mutex> lock(workers_mutex);
-            for (std::thread& worker : workers) {
-                if (worker.joinable()) worker.join();
-            }
-            workers.clear();
-        }
+        workers.clear();
         if (listen_socket != INVALID_SOCKET) {
             closesocket(listen_socket);
             listen_socket = INVALID_SOCKET;
@@ -114,6 +118,7 @@ struct TcpBridge::Impl {
 
     void AcceptLoop() {
         while (!stop.load()) {
+            workers.remove_if([](const Worker& worker) { return worker.done.load(); });
             fd_set read_set;
             FD_ZERO(&read_set);
             FD_SET(listen_socket, &read_set);
@@ -145,8 +150,7 @@ struct TcpBridge::Impl {
             setsockopt(client, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&no_delay), sizeof(no_delay));
             accepted_connections.fetch_add(1, std::memory_order_relaxed);
             try {
-                std::lock_guard<std::mutex> lock(workers_mutex);
-                workers.emplace_back([this, client, peer] { HandleClient(client, peer); });
+                workers.emplace_back(*this, client, peer);
             } catch (...) {
                 SLB_LOG_ERROR("TCP could not create worker thread; closing connection");
                 closesocket(client);
@@ -187,11 +191,25 @@ struct TcpBridge::Impl {
         SLB_LOG_DEBUG("TCP connected %s -> %s", peer_text.c_str(), target_text.c_str());
 
         char buffer[kRelayBufferSize];
-        while (!stop.load()) {
+        const auto relay = [&](SOCKET source, SOCKET destination, bool& reading) {
+            const int received = recv(source, buffer, sizeof(buffer), 0);
+            if (received == SOCKET_ERROR) return WSAGetLastError() == WSAEINTR;
+            if (received == 0) {
+                // Propagate EOF but keep reading replies from the opposite direction.
+                reading = false;
+                return shutdown(destination, SD_SEND) == 0;
+            }
+            if (SendAll(destination, buffer, received, stop, error, &bytes_forwarded)) return true;
+            SLB_LOG_DEBUG("TCP relay send for %s failed: %s", peer_text.c_str(), error.c_str());
+            return false;
+        };
+        bool read_client = true;
+        bool read_upstream = true;
+        while (!stop.load() && (read_client || read_upstream)) {
             fd_set read_set;
             FD_ZERO(&read_set);
-            FD_SET(client, &read_set);
-            FD_SET(upstream, &read_set);
+            if (read_client) FD_SET(client, &read_set);
+            if (read_upstream) FD_SET(upstream, &read_set);
             timeval timeout{0, 200 * 1000};
             const int selected = select(0, &read_set, nullptr, nullptr, &timeout);
             if (selected == SOCKET_ERROR) {
@@ -202,32 +220,8 @@ struct TcpBridge::Impl {
             }
             if (selected == 0) continue;
 
-            bool relay_ok = true;
-            if (FD_ISSET(client, &read_set)) {
-                const int received = recv(client, buffer, sizeof(buffer), 0);
-                if (received <= 0) {
-                    relay_ok = false;
-                } else {
-                    bytes_forwarded.fetch_add(static_cast<uint64_t>(received), std::memory_order_relaxed);
-                    if (!SendAll(upstream, buffer, received, stop, error)) {
-                        SLB_LOG_DEBUG("TCP client->upstream for %s failed: %s", peer_text.c_str(), error.c_str());
-                        relay_ok = false;
-                    }
-                }
-            }
-            if (relay_ok && FD_ISSET(upstream, &read_set)) {
-                const int received = recv(upstream, buffer, sizeof(buffer), 0);
-                if (received <= 0) {
-                    relay_ok = false;
-                } else {
-                    bytes_forwarded.fetch_add(static_cast<uint64_t>(received), std::memory_order_relaxed);
-                    if (!SendAll(client, buffer, received, stop, error)) {
-                        SLB_LOG_DEBUG("TCP upstream->client for %s failed: %s", peer_text.c_str(), error.c_str());
-                        relay_ok = false;
-                    }
-                }
-            }
-            if (!relay_ok) break;
+            if (FD_ISSET(client, &read_set) && !relay(client, upstream, read_client)) break;
+            if (FD_ISSET(upstream, &read_set) && !relay(upstream, client, read_upstream)) break;
         }
 
         SLB_LOG_DEBUG("TCP connection closed: %s", peer_text.c_str());

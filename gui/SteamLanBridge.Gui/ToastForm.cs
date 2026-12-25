@@ -17,7 +17,7 @@ internal sealed class ToastForm : Form
         BackColor = Color.FromArgb(32, 37, 43);
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
-        Size = new Size(380, 94);
+        Size = new Size(360, 100);
         Font = Theme.Ui(9F);
         Cursor = Cursors.Default;
 
@@ -25,6 +25,7 @@ internal sealed class ToastForm : Form
         _titleLabel = new Label
         {
             AutoSize = false,
+            AutoEllipsis = true,
             BackColor = Color.Transparent,
             ForeColor = Color.White,
             Font = Theme.Ui(10.5F, FontStyle.Bold),
@@ -34,6 +35,7 @@ internal sealed class ToastForm : Form
         _bodyLabel = new Label
         {
             AutoSize = false,
+            AutoEllipsis = true,
             BackColor = Color.Transparent,
             ForeColor = Color.FromArgb(218, 225, 235),
             Font = Theme.Ui(9F),
@@ -59,7 +61,6 @@ internal sealed class ToastForm : Form
         _bodyLabel.Click += (_, _) => HideToast();
         _closeLabel.Click += (_, _) => HideToast();
         Controls.AddRange(new Control[] { _accent, _titleLabel, _bodyLabel, _closeLabel });
-        Scale(new SizeF(0.75F, 0.75F));
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -91,13 +92,24 @@ internal sealed class ToastForm : Form
     {
         _titleLabel.Text = title;
         _bodyLabel.Text = body;
-        Rectangle area = Screen.FromControl(owner).WorkingArea;
-        int margin = DpiScale.For(this, 18);
-        Location = new Point(area.Right - Width - margin, area.Top + margin);
+        PositionToast(Screen.FromControl(owner).WorkingArea, owner.DeviceDpi);
         _hideTimer.Stop();
         _hideTimer.Start();
         if (!Visible) Show(owner);
+        PositionToast(Screen.FromControl(owner).WorkingArea, DeviceDpi);
         BringToFront();
+    }
+
+    private void PositionToast(Rectangle area, int dpi)
+    {
+        int D(int value) => DpiScale.Dip(dpi, value);
+        int margin = D(14);
+        int width = Math.Min(D(360), area.Width - margin * 2);
+        int titleHeight = Math.Max(D(24), _titleLabel.Font.Height);
+        int bodyHeight = _bodyLabel.GetPreferredSize(new Size(width - D(36), 0)).Height;
+        int height = Math.Min(area.Height - 2 * margin,
+            D(32) + titleHeight + Math.Clamp(bodyHeight, _bodyLabel.Font.Height * 2, _bodyLabel.Font.Height * 6));
+        Bounds = new Rectangle(area.Right - width - margin, area.Top + margin, width, height);
     }
 
     public void HideToast()
@@ -113,22 +125,28 @@ internal sealed class ToastForm : Form
         Image? previous = _closeLabel.Image;
         _closeLabel.Image = UiIcons.Load("close", DpiScale.For(this, 18));
         previous?.Dispose();
+        if (Visible) PositionToast(Screen.FromControl(this).WorkingArea, DeviceDpi);
     }
 
     protected override void OnLayout(LayoutEventArgs e)
     {
         base.OnLayout(e);
         if (_titleLabel is null || _bodyLabel is null || _closeLabel is null || _accent is null) return;
-        int D(int value) => DpiScale.For(this, value);
+        int D(int value) => DpiScale.Dip(DeviceDpi, value);
         _accent.SetBounds(0, 0, D(4), ClientSize.Height);
-        _closeLabel.SetBounds(ClientSize.Width - D(32), D(8), D(24), D(24));
-        _titleLabel.SetBounds(D(18), D(12), ClientSize.Width - D(52), D(24));
-        _bodyLabel.SetBounds(D(18), D(37), ClientSize.Width - D(36), ClientSize.Height - D(46));
+        _closeLabel.SetBounds(ClientSize.Width - D(36), D(9), D(26), D(26));
+        _titleLabel.SetBounds(D(18), D(10), ClientSize.Width - D(60), Math.Max(D(24), _titleLabel.Font.Height));
+        int bodyTop = _titleLabel.Bottom + D(6);
+        _bodyLabel.SetBounds(D(18), bodyTop, ClientSize.Width - D(36), ClientSize.Height - bodyTop - D(12));
     }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _hideTimer.Dispose();
+        if (disposing)
+        {
+            _hideTimer.Dispose();
+            _closeLabel.Image?.Dispose();
+        }
         base.Dispose(disposing);
     }
 }

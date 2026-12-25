@@ -28,6 +28,7 @@ public:
     void Stop();
 
 private:
+    void RefreshDetector();
     void StatusLoop();
     bool RequestHostListenPort(uint16_t port);
     void RememberJoinTarget(const std::string& host, uint16_t port);

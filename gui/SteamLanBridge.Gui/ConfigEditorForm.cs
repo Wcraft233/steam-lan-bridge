@@ -41,7 +41,7 @@ internal sealed class ConfigEditorForm : Form
         Font = Theme.Ui(9.25F);
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(640, 620);
+        ClientSize = new Size(580, 520);
 
         _roleCombo = new ComboBox
         {
@@ -73,6 +73,7 @@ internal sealed class ConfigEditorForm : Form
         TableLayoutPanel root = new()
         {
             Dock = DockStyle.Fill,
+            AutoScroll = true,
             ColumnCount = 1,
             RowCount = 4,
             BackColor = Theme.Window,
@@ -108,13 +109,13 @@ internal sealed class ConfigEditorForm : Form
         _udpTargetPort.Value = Math.Clamp(_settings.Udp.TargetPort, 0, 65535);
         _udpIdleTimeout.Value = Math.Clamp(_settings.Udp.IdleTimeoutSec, 1, 86400);
         UpdateRoleHint();
-        Scale(new SizeF(0.75F, 0.75F));
     }
 
-    protected override void OnHandleCreated(EventArgs e)
+    protected override void OnLoad(EventArgs e)
     {
-        base.OnHandleCreated(e);
-        PerformAutoScale();
+        base.OnLoad(e);
+        FitEditor();
+        DpiScale.CenterDialog(this);
     }
 
     private Control BuildRoleSection()
@@ -196,6 +197,7 @@ internal sealed class ConfigEditorForm : Form
     {
         Button save = CreateButton("保存", primary: true);
         Button cancel = CreateButton("取消", primary: false);
+        save.Margin = new Padding(0);
         save.Click += (_, _) => SaveAndClose();
         cancel.Click += (_, _) =>
         {
@@ -219,14 +221,27 @@ internal sealed class ConfigEditorForm : Form
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
         base.OnDpiChanged(e);
-        if (_roleHint is not null) _roleHint.MaximumSize = new Size(DpiScale.For(this, 560), 0);
+        if (_roleHint is not null) FitEditor();
+    }
+
+    private void FitEditor()
+    {
+        Size available = Screen.FromControl(this).WorkingArea.Size - (Size - ClientSize);
+        int D(int value) => DpiScale.Dip(DeviceDpi, value);
+        foreach (Button button in new[] { (Button)AcceptButton!, (Button)CancelButton! })
+            button.Size = new Size(D(96), Theme.ButtonHeight(button, 36));
+        _roleCombo.Width = D(180);
+        ClientSize = DpiScale.Fit(DeviceDpi, new Size(580, 520), available);
+        _roleHint.MaximumSize = new Size(Math.Max(1, ClientSize.Width - DpiScale.Dip(DeviceDpi, 64)), 0);
+        int contentHeight = Controls[0].GetPreferredSize(new Size(ClientSize.Width, 0)).Height;
+        ClientSize = new Size(ClientSize.Width, Math.Min(available.Height, contentHeight + D(8)));
     }
 
     private void UpdateRoleHint()
     {
         _roleHint.Text = _roleCombo.SelectedIndex == 1
-            ? "加入端：本机游戏连接监听端口，再把流量发往对方的直连 IP 或域名和端口。"
-            : "主机端：监听端口供朋友连接，再转发到本机游戏监听的端口。目标地址通常为 127.0.0.1。";
+            ? "加入端将本地游戏的流量转发到主机的 IP 或域名和端口。"
+            : "主机端将朋友的连接转发到本地游戏端口。目标地址通常为 127.0.0.1。";
     }
 
     private void ApplyRoleDefaults()

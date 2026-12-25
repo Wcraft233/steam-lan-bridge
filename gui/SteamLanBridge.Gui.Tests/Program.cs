@@ -17,8 +17,11 @@ internal static class Program
         Run("sharded appinfo localization", TestShardedAppInfoLocalization);
         Run("library search, sort and grouping", TestLibraryQuery);
         Run("DPI scaling", TestDpiScaling);
+        Run("engine and anti-cheat icon rendering", TestGameIcons);
+        Run("unavailable row icons", TestUnavailableRowIcons);
         Run("installed version upgrades", TestModVersioning);
         Run("mod install and uninstall", TestInstallAndUninstall);
+        Run("failed uninstall rollback", TestFailedUninstall);
         Run("loader detection and loader install", TestLoaderInstall);
         Run("state round-trip", TestStateRoundTrip);
         Run("config editor round-trip", TestConfigRoundTrip);
@@ -150,10 +153,24 @@ internal static class Program
             WritePe(godotExe, 0x8664);
             File.WriteAllText(Path.Combine(godotDir, "Game.pck"), "stub");
             Check(detector.Detect(godotExe) == "Godot", "Godot probe failed");
-            string embeddedGodotExe = Path.Combine(root, "godot", "Embedded.exe");
+            string embeddedGodotExe = Path.Combine(root, "embedded", "Embedded.exe");
             WritePe(embeddedGodotExe, 0x8664);
-            File.AppendAllText(embeddedGodotExe, "\0Godot Engine\0");
-            Check(detector.Detect(embeddedGodotExe) == "Godot", "embedded Godot probe failed");
+            using (FileStream file = File.OpenWrite(embeddedGodotExe))
+            {
+                file.Position = 64 * 1024 - 5;
+                file.Write("gOdOt EnGiNe"u8);
+            }
+            Check(detector.Detect(embeddedGodotExe) == "Godot", "Godot marker spanning two reads was missed");
+            WritePe(embeddedGodotExe, 0x8664);
+            using (FileStream file = File.OpenWrite(embeddedGodotExe))
+            {
+                file.Position = 9 * 1024 * 1024;
+                file.Write("Godot Engine"u8);
+            }
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            Check(detector.Detect(embeddedGodotExe) == "Godot", "Godot marker at the end of a large file was missed");
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Check(allocated < 1024 * 1024, $"Godot scan allocated {allocated} bytes");
 
             string unknownExe = Path.Combine(root, "unknown", "Game.exe");
             WritePe(unknownExe, 0x8664);
@@ -238,6 +255,14 @@ internal static class Program
             Check(string.Equals(Path.GetFileName(games[0].ExecutablePath), "Test Game.exe", StringComparison.OrdinalIgnoreCase),
                 "top-level game exe was not selected");
             Check(games[0].DisplayName == "Test Game", "manifest display name fallback missing");
+            var scanned = GameLibrary.InspectSteam(games, new EngineDetector());
+            GameEntry existing = new() { Id = "steam:42", InstalledVersion = "0.1", InstallDir = "original" };
+            GuiState state = new() { Games = [existing] };
+            GameLibrary.MergeSteam(state, scanned);
+            Check(state.Games.Count == 1 && existing.Name == "Test Game" && existing.Bitness == GameBitness.X64,
+                "scan merge did not refresh metadata");
+            Check(existing.InstalledVersion == "0.1" && existing.InstallDir == "original",
+                "scan merge overwrote installation state");
             Check(SteamLocalMetadata.ShardIndex(1599600) == 0xE0 && SteamLocalMetadata.ShardIndex(3527290) == 0x09,
                 "Steam appinfo shard index incorrect");
             Dictionary<string, string> localized = SteamLocalMetadata.ReadLocalizedNames(steamRoot, "schinese", new[] { "42" });
@@ -395,6 +420,15 @@ internal static class Program
 
     private static void TestDpiScaling()
     {
+        foreach (int dpi in new[] { 96, 120, 144, 192 })
+        {
+            Check(DpiScale.Dip(dpi, 36) == 36 * dpi / 96, $"toolbar height at {dpi} DPI");
+        }
+        var window = new Size(850, 520);
+        Check(DpiScale.Fit(144, window, new Size(1920, 1080)) == new Size(1275, 780), "scaled window size");
+        Check(DpiScale.Fit(144, window, new Size(1366, 728)) == new Size(1275, 728), "height limited by taskbar");
+        Check(DpiScale.Fit(192, window, new Size(1280, 720)) == new Size(1280, 720), "fit small work area");
+        Check(DpiScale.Dip(0, 36) == 36, "unknown window DPI should use 96 DPI");
         Check(DpiScale.For(96, 18) == 14, "75% interface scaling failed at 96 DPI");
         Check(DpiScale.For(144, 18) == 20, "75% interface scaling failed at 144 DPI");
         Check(DpiScale.For(192, 24) == 36, "75% interface scaling failed at 192 DPI");
@@ -409,6 +443,49 @@ internal static class Program
             Check(icon.Width == 24 && icon.Height == 24, "downloaded UI icon was not scaled");
             Check(icon.GetPixel(0, 0).A == 0, "UI icon should have a transparent background");
         }
+    }
+
+    private static void TestGameIcons()
+    {
+        string[] names =
+        [
+            GameLibraryQuery.EngineIconName("Electron"),
+            GameLibraryQuery.EngineIconName("Java"),
+            AntiCheatDetector.IconNameFor("EasyAntiCheat"),
+            AntiCheatDetector.IconNameFor("BattlEye"),
+            AntiCheatDetector.IconNameFor("Riot Vanguard"),
+            AntiCheatDetector.IconNameFor("PunkBuster"),
+        ];
+        foreach (string name in names)
+        {
+            Check(File.Exists(Path.Combine(AppContext.BaseDirectory, "Assets", "Icons", name + ".png")),
+                $"missing packaged icon: {name}");
+            foreach (int size in new[] { DpiScale.For(96, 16), DpiScale.For(96, 18) })
+            {
+                using Bitmap icon = UiIcons.TryLoad(name, size) as Bitmap ??
+                    throw new InvalidOperationException($"cannot load icon: {name}");
+                Check(icon.Width == size && icon.Height == size, $"incorrect icon size: {name}");
+                Check(Enumerable.Range(0, size * size).Any(i => icon.GetPixel(i % size, i / size).A > 128),
+                    $"empty icon: {name}");
+            }
+        }
+    }
+
+    private static void TestUnavailableRowIcons()
+    {
+        int size = DpiScale.For(96, 16);
+        Check(UiIcons.TryLoad(GameLibraryQuery.EngineIconName("未识别"), size) is null,
+            "unrecognized engines must not reserve an icon");
+        Check(UiIcons.TryLoad("unregistered-engine", size) is null,
+            "an unregistered icon should not interrupt row drawing");
+        string name = GameLibraryQuery.EngineIconName("Electron");
+        string path = Path.Combine(AppContext.BaseDirectory, "Assets", "Icons", name + ".png");
+        using (FileStream locked = new(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Check(UiIcons.TryLoad(name, size) is null, "unreadable icons should be skipped");
+        }
+        using Image? restored = UiIcons.TryLoad(name, size);
+        Check(restored is not null, "icon should load again after the file is released");
     }
 
     private static void TestModVersioning()
@@ -479,6 +556,25 @@ internal static class Program
             Check(prepared.StatusFile == Path.Combine(installDir, "slb_status.txt"), "status path should stay in install directory");
             Check(prepared.UiMode == "popup", "non-Unity/non-Unreal runtime config should use external popups");
 
+            GameEntry other = new()
+            {
+                Id = "steam:43", ExecutablePath = exePath, Bitness = GameBitness.X64,
+                InstallDir = ModInstaller.InstallDirectoryFor(installsRoot, "steam:43"),
+            };
+            Check(!ModInstaller.IsAutoInjectReady(other), "another game claimed the same installation");
+            bool conflict = false;
+            try { ModInstaller.Install(other, payloadRoot, installsRoot); }
+            catch (InvalidOperationException) { conflict = true; }
+            Check(conflict && File.ReadAllText(ModInstaller.AutoInjectPointerPath(game)) == pointer,
+                "conflicting install replaced another game's pointer");
+            ModInstaller.Uninstall(other, installsRoot);
+            Check(ModInstaller.IsAutoInjectReady(game), "another game removed this game's proxy");
+            other.InstallDir = installDir;
+            bool wrongGameRefused = false;
+            try { ModInstaller.Uninstall(other, installsRoot); }
+            catch (InvalidOperationException) { wrongGameRefused = true; }
+            Check(wrongGameRefused && File.Exists(game.LauncherPath), "uninstall accepted another game's directory");
+
             ModInstaller.Uninstall(game, installsRoot);
             Check(!game.IsInstalled, "uninstall did not clear state");
             Check(game.InstalledVersion is null, "uninstall did not clear the installed version");
@@ -503,6 +599,38 @@ internal static class Program
         {
             Directory.Delete(root, true);
         }
+    }
+
+    private static void TestFailedUninstall()
+    {
+        string root = NewTempDirectory();
+        try
+        {
+            string payload = Path.Combine(root, "payload");
+            string arch = Directory.CreateDirectory(Path.Combine(payload, "x64")).FullName;
+            string installs = Path.Combine(root, "installs");
+            string exe = Path.Combine(root, "Game.exe");
+            WritePe(exe, 0x8664);
+            GameEntry game = new() { Id = "steam:44", ExecutablePath = exe, Bitness = GameBitness.X64 };
+            string dll = Path.Combine(arch, ModInstaller.DllFileName);
+            File.WriteAllText(dll, "original");
+            File.WriteAllText(Path.Combine(arch, ModInstaller.LauncherFileName), "launcher");
+            File.WriteAllText(Path.Combine(arch, ModInstaller.ProxyFileName), "proxy");
+            ModInstaller.Install(game, payload, installs);
+            string config = game.ConfigPath;
+            bool failed = false;
+            using (FileStream locked = File.OpenRead(game.LauncherPath))
+            {
+                try { ModInstaller.Uninstall(game, installs); }
+                catch (IOException) { failed = true; }
+            }
+            Check(failed && game.IsInstalled && ModInstaller.IsAutoInjectReady(game),
+                "failed uninstall should restore removed files and keep the installation");
+            ModInstaller.Uninstall(game, installs);
+            Check(File.Exists(config) && !Directory.EnumerateFiles(root, "*.bak", SearchOption.AllDirectories).Any(),
+                "successful retry lost the config or left backups behind");
+        }
+        finally { Directory.Delete(root, true); }
     }
 
     private static void TestLoaderInstall()
@@ -559,8 +687,13 @@ internal static class Program
             BridgeSettings settings = BridgeConfigFile.Load(game.ConfigPath);
             Check(settings.UiMode == "overlay", "Unity loader game should use the in-game overlay UI");
 
+            string notes = Path.Combine(pluginDirectory, "notes.txt");
+            File.WriteAllText(notes, "user file");
+            File.Delete(exePath);
             ModInstaller.Uninstall(game, installsRoot);
-            Check(!Directory.Exists(pluginDirectory), "uninstall left the loader plugin behind");
+            Check(File.Exists(notes), "uninstall deleted an unrelated loader file");
+            Check(!File.Exists(Path.Combine(pluginDirectory, ModInstaller.BepInExPluginFileName)),
+                "uninstall left the loader plugin behind");
             Check(Directory.Exists(Path.Combine(gameDirectory, "BepInEx")), "uninstall removed the loader itself");
             Check(game.LoaderName.Length == 0, "uninstall did not clear loader name");
 
@@ -574,6 +707,12 @@ internal static class Program
             Directory.CreateDirectory(Path.Combine(ueDirectoryRoot, "ue4ss", "Mods"));
             ModLoaderInfo? ue = ModLoaderDetector.Detect(Path.Combine(ueDirectoryRoot, "Game.exe"));
             Check(ue?.Kind == ModLoaderKind.UE4SS, "UE4SS detection failed");
+            game.ExecutablePath = Path.Combine(ueDirectoryRoot, "Game.exe");
+            WritePe(game.ExecutablePath, 0x8664);
+            ModInstaller.Install(game, payloadRoot, installsRoot);
+            Check(ModInstaller.IsLoaderFormReady(game), "UE4SS files were not installed");
+            ModInstaller.Uninstall(game, installsRoot);
+            Check(!Directory.Exists(ue!.PluginDirectory), "empty UE4SS plugin directory was left behind");
         }
         finally
         {
@@ -648,6 +787,7 @@ internal static class Program
 
             BridgeSettings promptJoin = BridgeSettings.CreateDefault();
             promptJoin.Role = "join";
+            promptJoin.DetectEnabled = false;
             promptJoin.Tcp.Enabled = false;
             promptJoin.Udp.Enabled = false;
             promptJoin.Tcp.TargetHost = string.Empty;
@@ -659,6 +799,14 @@ internal static class Program
             BridgeSettings blankReloaded = BridgeConfigFile.Load(path);
             Check(blankReloaded.Tcp.TargetHost == string.Empty && blankReloaded.Tcp.TargetPort == 0, "join target should stay empty");
             Check(blankReloaded.Udp.TargetHost == string.Empty && blankReloaded.Udp.TargetPort == 0, "UDP join target should stay empty");
+            promptJoin.SteamEnabled = false;
+            Check(BridgeConfigFile.Validate(promptJoin).Count > 0, "a completely inactive configuration must be rejected");
+
+            initial.LogFile = Path.Combine(root, "my #1 game", "slb.log");
+            initial.StatusFile = Path.Combine(root, "test ; game", "status.txt");
+            BridgeConfigFile.Save(path, initial);
+            loaded = BridgeConfigFile.Load(path);
+            Check(loaded.LogFile == initial.LogFile && loaded.StatusFile == initial.StatusFile, "paths truncated at comment markers");
 
             BridgeSettings invalid = BridgeSettings.CreateDefault();
             invalid.Role = "join";

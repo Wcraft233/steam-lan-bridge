@@ -39,24 +39,49 @@ public static class GameLibrary
         return entry;
     }
 
-    public static void MergeSteam(GuiState state, IEnumerable<SteamGameCandidate> candidates, EngineDetector engineDetector)
+    public static List<GameEntry> InspectSteam(IEnumerable<SteamGameCandidate> candidates, EngineDetector engineDetector)
     {
+        List<GameEntry> entries = new();
         foreach (SteamGameCandidate candidate in candidates)
         {
-            string id = "steam:" + candidate.AppId;
-            GameEntry? entry = state.Games.FirstOrDefault(game => string.Equals(game.Id, id, StringComparison.Ordinal));
-            if (entry is null)
+            string path = Path.GetFullPath(candidate.ExecutablePath);
+            entries.Add(new GameEntry
             {
-                entry = new GameEntry { Id = id, Source = GameSource.Steam };
-                state.Games.Add(entry);
+                Id = "steam:" + candidate.AppId,
+                Name = string.IsNullOrWhiteSpace(candidate.DisplayName) ? candidate.Name : candidate.DisplayName,
+                Source = GameSource.Steam,
+                SteamAppId = candidate.AppId,
+                ExecutablePath = path,
+                Bitness = PeInspector.Inspect(path),
+                EngineName = engineDetector.Detect(path),
+            });
+        }
+        return entries;
+    }
+
+    public static void MergeSteam(GuiState state, IEnumerable<SteamGameCandidate> candidates, EngineDetector engineDetector) =>
+        MergeSteam(state, InspectSteam(candidates, engineDetector));
+
+    public static void MergeSteam(GuiState state, IEnumerable<GameEntry> scanned)
+    {
+        Dictionary<string, GameEntry> byId = new(StringComparer.Ordinal);
+        foreach (GameEntry game in state.Games) byId.TryAdd(game.Id, game);
+        foreach (GameEntry update in scanned)
+        {
+            if (!byId.TryGetValue(update.Id, out GameEntry? entry))
+            {
+                state.Games.Add(update);
+                byId.Add(update.Id, update);
+                continue;
             }
 
-            entry.Name = string.IsNullOrWhiteSpace(candidate.DisplayName) ? candidate.Name : candidate.DisplayName;
+            // Installation state can change on the UI thread while scanning.
+            entry.Name = update.Name;
             entry.Source = GameSource.Steam;
-            entry.SteamAppId = candidate.AppId;
-            entry.ExecutablePath = Path.GetFullPath(candidate.ExecutablePath);
-            entry.Bitness = PeInspector.Inspect(entry.ExecutablePath);
-            entry.EngineName = engineDetector.Detect(entry.ExecutablePath);
+            entry.SteamAppId = update.SteamAppId;
+            entry.ExecutablePath = update.ExecutablePath;
+            entry.Bitness = update.Bitness;
+            entry.EngineName = update.EngineName;
         }
     }
 
