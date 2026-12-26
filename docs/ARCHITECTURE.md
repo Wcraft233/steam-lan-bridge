@@ -35,6 +35,8 @@
 | 文件 | 写入方 | 读取方式 |
 | --- | --- | --- |
 | `state.json` | 管理器 | 启动时恢复游戏库、版本和安装路径 |
+| `settings.json` | 管理器 | 启动时读取配色、更新策略和全局启动选项 |
+| `updates.json`、`games.json` | 管理器 | 程序更新代理、最近一次有效的兼容性清单 |
 | 游戏 INI | 管理器或手动安装用户，运行时回写联机选择 | 游戏启动时读取 |
 | `ui-language.txt` | 管理器或手动安装用户 | 管理器即时切换，原生核心在启动时读取 |
 | `slb_status.txt` | 状态线程 | 管理器约每 700 毫秒读取一次，按 PID 和会话数显示通知 |
@@ -66,6 +68,8 @@ dotnet run --project gui/SteamLanBridge.Gui.Tests -c Release
 ```
 
 原生输出在 `build-x64/bin/Release` 和 `build-x86/bin/Release`，包含 `SteamLanBridge.dll`、`slb_launch.exe` 和 `version.dll`。默认启用 `SLB_BUILD_TESTS`。回环测试覆盖普通请求拒绝、端口切换和绑定失败后保留原监听。
+
+仅验证设置持久化、重置范围和模拟更新时，运行 `dotnet run --project gui/SteamLanBridge.Gui.Tests -c Release -- --settings-only`。该命令使用临时数据目录，无需打开窗口。
 
 GUI 服务测试使用本地模拟的发布清单和 ZIP 检查更新流程，验证诊断导出，并用三个 UDP 回环端点检查 Photon PUN 配对、转发和心跳超时。
 

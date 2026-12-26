@@ -5,7 +5,7 @@
 [PEAK 官方问答](https://landfall.se/peak-faq)介绍了游戏使用的 Photon 服务。PEAK 通过通用 PUN 2 插件实现实验性房主直连，保留原大厅和房间。
 
 1. 安装 BepInEx 5，在管理器中选中 `PEAK.exe`（Steam AppID `3527290`），安装或升级模组。使用 v0.24.0 安装失败的玩家可在 v0.24.1 重新安装。
-2. 点击 **设置 → 游戏设置**，勾选 **Photon PUN 2 房主直连**。房主留空地址，好友填写房主 IPv4 地址或域名。
+2. 点击 **设置 → 通用 → 游戏设置**，勾选 **Photon PUN 2 房主直连**。房主留空地址，好友填写房主 IPv4 地址或域名。
 3. 所有玩家确认 UDP 端口和配对事件编号一致。默认值分别为 `30001` 和 `191`。保存后重启游戏，使用原大厅或邀请加入房间。
 4. 在 `BepInEx\LogOutput.log` 中查看 `Photon PUN snapshots: host UDP`。出现该记录表示全员已配对。RPC、可靠消息和不符合条件的同步仍由 Photon 处理。
 

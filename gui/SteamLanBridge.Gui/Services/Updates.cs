@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
@@ -36,7 +37,9 @@ public sealed record UpdateProxy(string Mode = "system", string Address = "")
     }
 }
 
-public sealed record GuiRelease(Version Version, string Tag, string? Digest);
+public sealed record GuiRelease(Version Version, string Tag, string? Digest, long Size);
+public enum UpdateStage { Download, Verify, Install, Complete }
+public readonly record struct TransferProgress(UpdateStage Stage, long Bytes, long Total, double BytesPerSecond);
 
 public sealed class Updates : IDisposable
 {
@@ -45,9 +48,9 @@ public sealed class Updates : IDisposable
     private const int MaxArchive = 180 * 1024 * 1024;
     private readonly HttpClient _client;
 
-    public Updates(HttpMessageHandler? handler = null)
+    public Updates(HttpMessageHandler? handler = null, UpdateProxy? proxy = null)
     {
-        _client = new HttpClient(handler ?? UpdateProxy.Load().Handler()) { Timeout = TimeSpan.FromSeconds(90) };
+        _client = new HttpClient(handler ?? (proxy ?? UpdateProxy.Load()).Handler()) { Timeout = TimeSpan.FromSeconds(90) };
         _client.DefaultRequestHeaders.UserAgent.ParseAdd("SteamLanBridge/" + ModVersioning.Current);
     }
 
@@ -74,45 +77,91 @@ public sealed class Updates : IDisposable
             root.GetProperty("draft").GetBoolean() || root.GetProperty("prerelease").GetBoolean()) throw Invalid();
         var files = root.GetProperty("assets").EnumerateArray().ToDictionary(a => a.GetProperty("name").GetString()!);
         if (!files.TryGetValue(Archive, out var archive) || !files.ContainsKey(Archive + ".sha256")) throw Invalid();
-        return new GuiRelease(version, tag, archive.TryGetProperty("digest", out var digest) ? digest.GetString() : null);
+        if (!archive.TryGetProperty("size", out var size) || !size.TryGetInt64(out long length) ||
+            length is <= 0 or > MaxArchive) throw Invalid();
+        return new GuiRelease(version, tag, archive.TryGetProperty("digest", out var digest) ? digest.GetString() : null, length);
     }
 
-    public async Task<string> Install(GuiRelease release, string root, CancellationToken ct)
+    public async Task<string> Install(GuiRelease release, string root, CancellationToken ct,
+        IProgress<TransferProgress>? progress = null)
     {
-        if (release.Tag != "v" + release.Version || release.Version <= Version.Parse(ModVersioning.Current)) throw Invalid();
+        if (release.Tag != "v" + release.Version || release.Version <= Version.Parse(ModVersioning.Current)
+            || release.Size is <= 0 or > MaxArchive) throw Invalid();
         string baseUrl = $"https://github.com/{Repo}/releases/download/{release.Tag}/{Archive}";
-        var checksum = Encoding.ASCII.GetString(await Read(baseUrl + ".sha256", 512, ct)).Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var checksum = Encoding.ASCII.GetString(await Read(baseUrl + ".sha256", 512, ct).ConfigureAwait(false))
+            .Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (checksum.Length != 2 || checksum[1] != Archive || checksum[0].Length != 64) throw Invalid();
-        byte[] content = await Read(baseUrl, MaxArchive, ct);
-        ct.ThrowIfCancellationRequested();
-        return await Task.Run(() => {
-            string hash = Convert.ToHexString(SHA256.HashData(content));
+        string stage = Path.Combine(root, ".stage-" + Guid.NewGuid().ToString("N"));
+        string dest = Path.Combine(root, release.Tag);
+        string unpack = Path.Combine(stage, "unpacked");
+        Directory.CreateDirectory(stage);
+        try
+        {
+            await using var file = new FileStream(Path.Combine(stage, Archive), FileMode.CreateNew, FileAccess.ReadWrite,
+                FileShare.None, 81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            await Download(baseUrl, file, release.Size, progress, ct).ConfigureAwait(false);
+            progress?.Report(new(UpdateStage.Verify, file.Length, release.Size, 0));
+            file.Position = 0;
+            string hash = Convert.ToHexString(await SHA256.HashDataAsync(file, ct).ConfigureAwait(false));
             if (!hash.Equals(checksum[0], StringComparison.OrdinalIgnoreCase) ||
                 (release.Digest != null && !("sha256:" + hash).Equals(release.Digest, StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidDataException(I18n.Get("ChecksumMismatch"));
-            string stage = Path.Combine(root, ".stage-" + Guid.NewGuid().ToString("N"));
-            string dest = Path.Combine(root, release.Tag);
-            Directory.CreateDirectory(stage);
-            try
-            {
-                using var zip = new ZipArchive(new MemoryStream(content, writable: false), ZipArchiveMode.Read);
+
+            progress?.Report(new(UpdateStage.Install, file.Length, release.Size, 0));
+            file.Position = 0;
+            string path = await Task.Run(() => {
+                using var zip = new ZipArchive(file, ZipArchiveMode.Read, leaveOpen: true);
                 if (zip.Entries.Count > 4096 || zip.Entries.Sum(e => e.Length) > 600L * 1024 * 1024 ||
                     zip.Entries.Any(e => e.FullName.Contains(':'))) throw Invalid();
-                zip.ExtractToDirectory(stage);
+                zip.ExtractToDirectory(unpack);
                 const string exe = "SteamLanBridge.Gui.exe";
-                if (!File.Exists(Path.Combine(stage, exe)) || !File.Exists(Path.Combine(stage, "Assets/Icons/close.png")))
+                if (!File.Exists(Path.Combine(unpack, exe)) || !File.Exists(Path.Combine(unpack, "Assets/Icons/close.png")))
                     throw Invalid();
                 foreach (var arch in new[] { "x86", "x64" })
-                    foreach (var file in new[] { "SteamLanBridge.dll", "slb_launch.exe", "version.dll",
+                    foreach (var name in new[] { "SteamLanBridge.dll", "slb_launch.exe", "version.dll",
                         "loaders/SteamLanBridge.BepInEx5.dll", "loaders/SteamLanBridge.MelonLoader.dll" })
-                        if (!File.Exists(Path.Combine(stage, "payload", arch, file))) throw Invalid();
+                        if (!File.Exists(Path.Combine(unpack, "payload", arch, name))) throw Invalid();
                 ct.ThrowIfCancellationRequested();
                 if (Directory.Exists(dest)) dest += "-" + Guid.NewGuid().ToString("N")[..8];
-                Directory.Move(stage, dest);
+                Directory.Move(unpack, dest);
                 return Path.Combine(dest, exe);
+            }, ct).ConfigureAwait(false);
+            progress?.Report(new(UpdateStage.Complete, release.Size, release.Size, 0));
+            return path;
+        }
+        finally { if (Directory.Exists(stage)) Directory.Delete(stage, true); }
+    }
+
+    private async Task Download(string url, FileStream destination, long size,
+        IProgress<TransferProgress>? progress, CancellationToken ct)
+    {
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        idle.CancelAfter(TimeSpan.FromSeconds(90));
+        using var response = await _client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, idle.Token).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        if (response.Content.Headers.ContentLength is long length && length != size) throw Invalid();
+        await using var input = await response.Content.ReadAsStreamAsync(idle.Token).ConfigureAwait(false);
+        var watch = Stopwatch.StartNew();
+        long received = 0, previous = 0;
+        byte[] buffer = new byte[81920];
+        progress?.Report(new(UpdateStage.Download, 0, size, 0));
+        while (true)
+        {
+            idle.CancelAfter(TimeSpan.FromSeconds(90));
+            int read = await input.ReadAsync(buffer, idle.Token).ConfigureAwait(false);
+            if (read == 0) break;
+            received += read;
+            if (received > size) throw Invalid();
+            await destination.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+            if (watch.ElapsedMilliseconds >= 250 || received == size) {
+                double speed = (received - previous) / Math.Max(watch.Elapsed.TotalSeconds, .001);
+                progress?.Report(new(UpdateStage.Download, received, size, speed));
+                previous = received;
+                watch.Restart();
             }
-            finally { if (Directory.Exists(stage)) Directory.Delete(stage, true); }
-        }, ct);
+        }
+        if (received != size) throw Invalid();
+        await destination.FlushAsync(ct).ConfigureAwait(false);
     }
 
     private static InvalidDataException Invalid() => new(I18n.Get("InvalidUpdate"));

@@ -95,6 +95,69 @@ internal static partial class Program
         } finally { Directory.Delete(root, true); }
     }
 
+    private static void TestPreferences()
+    {
+        var defaults = ManagerPreferences.Load();
+        Check(defaults.CheckProgram && defaults.CheckProfiles && !defaults.UpdateMods &&
+            !defaults.SkipCompatibility && !defaults.DiagnosticsOnly, "first run settings");
+        var user = defaults with {
+            Palette = "dark", CheckProgram = false, CheckProfiles = false, UpdateMods = true,
+            DiagnosticsOnly = true, SkipCompatibility = true
+        };
+        user.Save();
+        Check(ManagerPreferences.Load() == user, "preference round trip");
+        Check(user.Resolve(default) == new LaunchOptions(true, true) &&
+            defaults.Resolve(new LaunchOptions(true, false)) == new LaunchOptions(true, false), "launch precedence");
+
+        var game = new GameEntry {
+            Id = "steam:42", Name = "Preferences", InstallDir = ModInstaller.InstallDirectoryFor(AppPaths.InstallsRoot, "steam:42"),
+            Bitness = GameBitness.X64, InstalledVersion = "0.0.1", PhotonDirect = true, PhotonAddress = "example.net",
+            PhotonPort = 33002, PhotonPairEvent = 110
+        };
+        Check(!defaults.ShouldUpgrade(game) && user.ShouldUpgrade(game), "optional upgrade");
+        game.InstalledVersion = ModVersioning.Current;
+        Check(!user.ShouldUpgrade(game), "no reinstall of current version");
+        Directory.CreateDirectory(game.InstallDir);
+        Check(ModConfiguration.LogDirectory(game) == game.InstallDir, "selected log folder");
+        string log = Path.Combine(game.InstallDir, "slb.log");
+        File.WriteAllText(log, "keep");
+        var state = new GuiState { Games = [game, new GameEntry { Id = "old", PhotonDirect = true }] };
+        var store = new StateStore();
+        store.Save(state);
+        BridgeConfigFile.Save(game.ConfigPath, new BridgeSettings { ListenPort = 33333, LastJoinHost = "example.net" });
+        File.WriteAllText(game.LaunchConfigPath, "pending");
+        string runtime = Path.GetDirectoryName(game.ConfigPath)!;
+        string foreign = Path.Combine(runtime, "private.ini");
+        File.WriteAllText(AppPaths.LanguageFile, "en");
+        File.WriteAllText(foreign, "keep");
+        File.WriteAllText(Path.Combine(runtime, "old.ini"), "retained settings from uninstall");
+        try {
+            // A directory in place of the state file forces a save error after reset.
+            ModConfiguration.Reset(state, new StateStore(runtime));
+            throw new Exception("invalid state destination accepted");
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException) { }
+        Check(game.PhotonDirect && game.PhotonPort == 33002 && BridgeConfigFile.Load(game.ConfigPath).ListenPort == 33333
+            && File.ReadAllText(game.LaunchConfigPath) == "pending" && File.Exists(Path.Combine(runtime, "old.ini")),
+            "failed reset restores previous settings");
+        ModConfiguration.Reset(state, store);
+        var reset = BridgeConfigFile.Load(game.ConfigPath);
+        var loaded = store.Load(out string? error);
+        Check(error == null && loaded.Games.Count == 2 && loaded.Games[0].IsInstalled &&
+              loaded.Games.All(g => !g.PhotonDirect && g.PhotonPort == 30001 && g.PhotonPairEvent == 191 &&
+                                    g.PhotonAddress.Length == 0), "mod settings reset");
+        Check(reset.ListenPort == 30001 && reset.LastJoinHost == "" && !File.Exists(game.LaunchConfigPath) &&
+            !File.Exists(Path.Combine(runtime, "old.ini")), "runtime configuration reset");
+        Check(File.ReadAllText(foreign) == "keep" && File.ReadAllText(log) == "keep" &&
+            File.ReadAllText(AppPaths.LanguageFile) == "en" && ManagerPreferences.Load() == user, "preserve unrelated data");
+        defaults.Save();
+    }
+
+    private sealed class Capture(Action<TransferProgress> action) : IProgress<TransferProgress>
+    {
+        public void Report(TransferProgress value) => action(value);
+    }
+
     private sealed class Feed : HttpMessageHandler
     {
         public const string Archive = "SteamLanBridge-Gui-win-x64.zip";
@@ -107,7 +170,7 @@ internal static partial class Program
             byte[] data = uri.Host switch {
                 "api.github.com" => JsonSerializer.SerializeToUtf8Bytes(new {
                     tag_name = "v99.0.0", draft = false, prerelease = false, assets = new[] {
-                        new { name = Archive, digest = "sha256:" + Hash }, new { name = Archive + ".sha256", digest = "" } }
+                        new { name = Archive, size = Content.Length, digest = "sha256:" + Hash }, new { name = Archive + ".sha256", size = 98, digest = "" } }
                 }),
                 "raw.githubusercontent.com" => JsonSerializer.SerializeToUtf8Bytes(new {
                     revision = 20, games = Compatibility.Current.Games
@@ -149,7 +212,23 @@ internal static partial class Program
         feed.Content = bytes.ToArray();
         feed.Hash = Convert.ToHexString(SHA256.HashData(feed.Content));
         var release = await updates.Check(default);
-        string exe = await updates.Install(release, AppPaths.Root, default);
+        var history = new List<TransferProgress>();
+        Check(release.Size == feed.Content.LongLength, "release size");
+        string exe = await updates.Install(release, AppPaths.Root, default, new Capture(history.Add));
+        Check(history.Any(p => p.Stage == UpdateStage.Download && p.BytesPerSecond > 0 && p.Bytes == p.Total)
+            && history.Select(p => p.Stage).Distinct().SequenceEqual(
+                new[] { UpdateStage.Download, UpdateStage.Verify, UpdateStage.Install, UpdateStage.Complete }),
+            "transfer stages and speed");
+        using var cancel = new CancellationTokenSource();
+        try {
+            await updates.Install(release, AppPaths.Root, cancel.Token,
+                new Capture(p => { if (p.Stage == UpdateStage.Download) cancel.Cancel(); }));
+            throw new Exception("cancelled download installed");
+        } catch (OperationCanceledException) { }
+        try { await updates.Install(release with { Size = release.Size - 1 }, AppPaths.Root, default);
+              throw new Exception("size mismatch accepted"); }
+        catch (InvalidDataException) { }
+        Check(!Directory.EnumerateDirectories(AppPaths.Root, ".stage-*").Any(), "staging folder leaked");
         Check(File.Exists(exe) && exe.Contains("v99.0.0"), "verified update");
         feed.Content[0] ^= 1;
         try { await updates.Install(release, AppPaths.Root, default); throw new Exception("bad hash accepted"); }

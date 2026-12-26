@@ -10,12 +10,14 @@ internal static class Program
         Diagnostics.Trace("program start");
         ApplicationConfiguration.Initialize();
         I18n.Load(AppPaths.LanguageFile);
+        var preferences = ManagerPreferences.Load();
+        Theme.Apply(preferences.Palette);
         Diagnostics.Trace("application initialized");
         Application.SetDefaultFont(Theme.Ui(9.25F));
         Diagnostics.Trace("default font set");
         Application.ThreadException += (_, eventArgs) => Diagnostics.Trace("UI thread exception: " + eventArgs.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) => Diagnostics.Trace("unhandled exception: " + eventArgs.ExceptionObject);
-        MainForm form = new();
+        MainForm form = new(preferences, !args.Contains("--smoke-ui", StringComparer.Ordinal));
         Diagnostics.Trace("main form constructed");
         if (args.Contains("--smoke-ui", StringComparer.Ordinal))
         {

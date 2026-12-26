@@ -79,7 +79,7 @@ internal sealed class DetailsView : UserControl
         _metaPanel.Controls.Add(_sourceLabel);
         _metaPanel.WrapContents = true;
         _compatibilityLine = CreateIconLine(out _compatibilityIcon, out _compatibilityLabel);
-        _compatibilityLabel.ForeColor = Color.FromArgb(21, 125, 76);
+        _compatibilityLabel.ForeColor = Theme.Success;
         _compatibilityIcon.Paint += DrawCompatibility;
         foreach (Control element in new Control[] { _compatibilityLabel, _compatibilityIcon })
         {
@@ -390,7 +390,7 @@ internal sealed class DetailsView : UserControl
         {
             AutoSize = true,
             BackColor = Theme.Badge,
-            ForeColor = Theme.Accent,
+            ForeColor = Theme.Link,
             BorderStyle = BorderStyle.None,
             Font = Theme.Ui(8.5F, FontStyle.Bold),
             TextAlign = ContentAlignment.MiddleCenter,

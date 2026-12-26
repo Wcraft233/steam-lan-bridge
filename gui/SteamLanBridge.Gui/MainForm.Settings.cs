@@ -15,109 +15,6 @@ public sealed partial class MainForm
         }) == ok;
     }
 
-    private async Task CheckForUpdates()
-    {
-        _checkUpdates.Enabled = false;
-        var ct = _closing.Token;
-        try
-        {
-            _statusLabel.Text = T("Checking");
-            using var updates = new Updates();
-            var release = await updates.Check(ct);
-            if (IsDisposed) return;
-            if (release.Version <= Version.Parse(ModVersioning.Current)) {
-                _statusLabel.Text = I18n.Format("CurrentVersion", ModVersioning.Current);
-                UiDialogs.ShowError(this, T("CheckUpdates"), _statusLabel.Text, TaskDialogIcon.Information);
-                return;
-            }
-            _statusLabel.Text = I18n.Format("UpgradeTo", release.Version);
-            if (!Confirm(this, T("CheckUpdates"), I18n.Format("InstallUpdate", ModVersioning.Current, release.Tag),
-                T("DownloadUpdate"))) return;
-            _statusLabel.Text = T("Downloading");
-            string path = await updates.Install(release, Path.Combine(AppPaths.Root, "releases"), ct);
-            if (IsDisposed) return;
-            _statusLabel.Text = I18n.Format("UpdateReady", path);
-            if (!Confirm(this, T("CheckUpdates"), _statusLabel.Text, T("StartUpdate"))) return;
-            if (Process.Start(new ProcessStartInfo(path) { WorkingDirectory = Path.GetDirectoryName(path)! }) is null)
-                throw new IOException(T("LaunchFailed"));
-            Close();
-        }
-        catch (Exception ex) when (!IsDisposed) {
-            _statusLabel.Text = T("UpdateFailed");
-            ShowError(T("UpdateFailed"), ex.Message);
-        }
-        catch (Exception) when (IsDisposed) { }
-        finally { if (!IsDisposed) _checkUpdates.Enabled = true; }
-    }
-
-    private void ProxyOptions()
-    {
-        using var dialog = new OptionsDialog(T("UpdateProxy"), 480, 310);
-        UpdateProxy proxy;
-        try { proxy = UpdateProxy.Load(); }
-        catch (Exception ex) { ShowError(T("UpdateProxy"), ex.Message); proxy = new(); }
-        dialog.Caption(T("ProxyScope"));
-        var mode = dialog.Field(new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList });
-        mode.Items.AddRange(new object[] { T("ProxySystem"), T("ProxyDirect"), T("ProxyCustom") });
-        var address = dialog.Field(new TextBox { Text = proxy.Address, PlaceholderText = "http://127.0.0.1:7890" });
-        mode.SelectedIndexChanged += (_, _) => address.Enabled = mode.SelectedIndex == 2;
-        mode.SelectedIndex = proxy.Mode switch { "direct" => 1, "custom" => 2, _ => 0 };
-        dialog.Caption(T("ProxyFormat"));
-        dialog.Save(() => {
-            string type = mode.SelectedIndex switch { 1 => "direct", 2 => "custom", _ => "system" };
-            new UpdateProxy(type, type == "custom" ? address.Text.Trim() : "").Save();
-        });
-        dialog.ShowDialog(this);
-    }
-
-    private void Profiles()
-    {
-        using var dialog = new OptionsDialog(T("Profiles"), 620, 476);
-        var title = dialog.Caption("");
-        var filter = dialog.Field(new TextBox { PlaceholderText = T("ProfileSearch") });
-        var list = dialog.Field(new ListBox { Height = 142, IntegralHeight = false, HorizontalScrollbar = true });
-        var info = dialog.Caption("");
-        var status = dialog.Caption(T("ProfileScope"));
-        var refresh = dialog.Action(T("RefreshProfiles"));
-        dialog.CloseButton();
-        void Render()
-        {
-            var catalog = Compatibility.Current;
-            var selected = SelectedGame is { } game ? catalog.Match(game) : null;
-            var games = selected is { DetectedLocally: true } ? catalog.Games.Append(selected).ToArray() : catalog.Games;
-            title.Text = I18n.Format("ProfileCount", catalog.Revision, games.Length);
-            var visible = games.Where(p => $"{p.Name} {p.AppId} {p.Transport} {p.Executable}"
-                .Contains(filter.Text.Trim(), StringComparison.OrdinalIgnoreCase)).ToArray();
-            list.DataSource = visible;
-            list.DisplayMember = nameof(GameProfile.Name);
-            list.SelectedIndex = visible.Length == 0 ? -1 : Math.Max(0, Array.FindIndex(visible, p => p == selected));
-            if (visible.Length == 0) info.Text = T("NoMatches");
-        }
-        list.SelectedIndexChanged += (_, _) => {
-            if (list.SelectedItem is GameProfile p)
-                info.Text = $"{p.Executable}   ·   {(p.DetectedLocally ? T("PhotonDetected") : "AppID " + p.AppId)}   ·   {p.Transport}   ·   {p.Loader}\n" +
-                    $"UI {p.Ui}   ·   {p.IntervalMs} ms\n{T("EntryPoints")}\n" + string.Join("\n", p.EntryPoints);
-        };
-        filter.TextChanged += (_, _) => Render();
-        refresh.Click += async (_, _) => {
-            refresh.Enabled = false;
-            status.Text = T("Checking");
-            try
-            {
-                using var updates = new Updates();
-                var data = await updates.Manifest(dialog.Token);
-                if (dialog.IsDisposed) return;
-                bool changed = Compatibility.Apply(data);
-                if (changed) { Render(); UpdateDetails(); }
-                status.Text = T(changed ? "ProfilesUpdated" : "ProfilesCurrent");
-            }
-            catch (Exception ex) { if (!dialog.IsDisposed) status.Text = T("UpdateFailed") + " " + ex.Message; }
-            finally { if (!dialog.IsDisposed) refresh.Enabled = true; }
-        };
-        Render();
-        dialog.ShowDialog(this);
-    }
-
     private void GameOptions()
     {
         var game = SelectedGame;
@@ -242,6 +139,10 @@ internal sealed class OptionsDialog : Form
 
     public T Field<T>(T control) where T : Control
     {
+        if (control is ComboBox or TextBox or ListBox or NumericUpDown) {
+            control.BackColor = Theme.SurfaceMuted;
+            control.ForeColor = Theme.Text;
+        }
         control.Dock = DockStyle.Top;
         control.Margin = new Padding(4, 5, 4, 6);
         _body.Controls.Add(control, 0, _body.RowCount++);
@@ -257,7 +158,7 @@ internal sealed class OptionsDialog : Form
     {
         var button = new Button { Text = label, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
             FlatStyle = FlatStyle.Flat, Padding = new Padding(9, 4, 9, 4), Cursor = Cursors.Hand,
-            BackColor = Theme.Surface, ForeColor = Theme.Accent };
+            BackColor = Theme.Surface, ForeColor = Theme.Link };
         button.FlatAppearance.BorderColor = Theme.Border;
         _footer.Controls.Add(button);
         return button;

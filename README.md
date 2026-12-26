@@ -36,7 +36,7 @@ SteamLanBridge 为 Windows x64 和 Win32 游戏提供 Steam 和 EOS P2P 隧道�
 
 ## 管理与开发
 
-- [图形界面指南](docs/GUI.md)介绍界面语言、管理器更新、更新代理、兼容性清单和诊断日志导出。
+- [图形界面指南](docs/GUI.md)介绍齿轮设置页、界面配色、语言、启动检查、程序更新和诊断日志。
 - [配置和状态参考](docs/CONFIG.md)提供房主、加入端及端口检测的 INI 示例，说明怎样查看已建立的会话。
 - [加载器集成](docs/INTEGRATIONS.md)列出 BepInEx 5、MelonLoader 和 UE4SS 的安装目录。
 - [架构与开发](docs/ARCHITECTURE.md)介绍隧道、构建、测试和发布流程。

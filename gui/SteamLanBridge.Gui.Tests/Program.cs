@@ -16,6 +16,12 @@ internal static partial class Program
         Console.OutputEncoding = Encoding.UTF8;
         string data = NewTempDirectory();
         Environment.SetEnvironmentVariable("SLB_DATA_DIR", data);
+        Run("Manager preferences and reset scope", TestPreferences);
+        if (args is ["--settings-only"]) {
+            Run("Update checks, progress and integrity", () => TestUpdates().GetAwaiter().GetResult());
+            Directory.Delete(data, true);
+            return _failures == 0 ? 0 : 1;
+        }
         Run("Photon discovery and settings", TestPhotonSettings);
         if (args.Length == 3 && args[0] == "--photon-only") {
             Run("Local PUN 2 build and unlisted game installation", () => TestLocalPhotonSdk(args[1], args[2]));

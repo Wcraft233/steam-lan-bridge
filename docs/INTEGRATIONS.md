@@ -33,7 +33,7 @@ UE4SS 常见位置是 `Binaries\Win64\ue4ss\Mods`。Lua 脚本使用 `package.lo
 ## 首次启动
 
 1. 手动安装包附带房主配置，默认监听 TCP `30001` 并启用加入弹窗。固定加入指定房间时，按[配置参考](https://github.com/Wcraft233/steam-lan-bridge/blob/main/docs/CONFIG.md)填写房主地址和端口。
-2. 图形版在 **设置 → 界面语言** 切换语言。手动安装可在 INI 旁写入 `ui-language.txt`，内容为 `auto`、`zh-Hans`、`zh-Hant` 或 `en`。
+2. 图形版在 **设置 → 通用 → 语言 / Language** 切换语言。手动安装可在 INI 旁写入 `ui-language.txt`，内容为 `auto`、`zh-Hans`、`zh-Hant` 或 `en`。
 3. 启动游戏，在加载器日志中查找 `SteamLanBridge` 或 `native core loaded`，查看游戏内的加载提示。
 4. 打开 `slb_status.txt`，核对 `config`、`pid`、`updated`。房主查看 `tunnel.listen`，双方通过 `steam.adapter.connections` 查看会话数。
 

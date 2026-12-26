@@ -8,10 +8,12 @@ public sealed partial class MainForm
         using var dialog = new OptionsDialog(T("AdvancedLaunch"), 548, 440);
         dialog.Caption(game.Name + "   ·   " + game.BitnessLabel, true);
         var profile = Compatibility.Current.Match(game);
-        var diagnostics = dialog.Field(new CheckBox { Text = T("DiagnosticMode"), AutoSize = true });
+        var diagnostics = dialog.Field(new CheckBox { Text = T("DiagnosticMode"), AutoSize = true,
+            Checked = _preferences.DiagnosticsOnly, Enabled = !_preferences.DiagnosticsOnly });
         dialog.Caption(T("DiagnosticHint"));
         var skip = dialog.Field(new CheckBox {
-            Text = T("SkipCompatibility"), AutoSize = true, Enabled = profile != null
+            Text = T("SkipCompatibility"), AutoSize = true, Checked = _preferences.SkipCompatibility,
+            Enabled = profile != null && !_preferences.SkipCompatibility
         });
         dialog.Caption(profile == null ? T("DefaultProfile") :
             I18n.Format("SkipHint", profile.Transport, profile.Loader));
@@ -28,13 +30,14 @@ public sealed partial class MainForm
         export.Enabled = game.IsInstalled;
         export.Click += (_, _) => ExportReport(dialog, game);
         var launch = dialog.Save(null, T("LaunchGame"));
+        bool needsUpgrade = ModVersioning.IsUpgradeAvailable(game) && !_preferences.UpdateMods;
         void UpdateAction()
         {
             int index = method.SelectedIndex;
             bool change = index >= 0 && current.HasValue && methods[index].Key != current;
-            launch.Enabled = index >= 0 && !ModVersioning.IsUpgradeAvailable(game);
+            launch.Enabled = index >= 0 && !needsUpgrade;
             launch.Text = T(!game.IsInstalled ? "InstallLaunch" : change ? "SwitchLaunch" : "LaunchGame");
-            hint.Text = index < 0 ? T("NoMethod") : ModVersioning.IsUpgradeAvailable(game)
+            hint.Text = index < 0 ? T("NoMethod") : needsUpgrade
                 ? I18n.Format("UpgradeTo", ModVersioning.Current)
                 : change ? I18n.Format("SwitchHint", game.LoaderName, methods[index].Value) : T("MethodHint");
             if (index >= 0 && profile?.Transport == "PhotonPUN" && methods[index].Key != ModLoaderKind.BepInEx5)
@@ -48,6 +51,7 @@ public sealed partial class MainForm
         var chosen = methods[method.SelectedIndex].Key;
         var options = new LaunchOptions(diagnostics.Checked, skip.Checked);
         if (chosen != current) {
+            if (!UpgradeBeforeLaunch(game)) return;
             if (!ConfirmInstall(game)) return;
             try {
                 if (!game.IsInstalled) ModInstaller.Install(game, AppPaths.PayloadRoot, AppPaths.InstallsRoot, chosen);

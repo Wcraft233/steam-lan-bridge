@@ -10,13 +10,11 @@ public sealed partial class MainForm : Form
     private readonly Button _scanButton;
     private readonly Button _addButton;
     private readonly Button _settingsButton;
-    private readonly ContextMenuStrip _settingsMenu = new();
-    private readonly ToolStripMenuItem _languageMenu = new();
-    private readonly ToolStripMenuItem _gameOptions = new();
     private readonly ToolStripMenuItem _contextOptions = new();
-    private readonly ToolStripMenuItem _checkUpdates = new();
-    private readonly ToolStripMenuItem _updateProxy = new();
-    private readonly ToolStripMenuItem _profiles = new();
+    private readonly Panel _library;
+    private Control? _settingsPage;
+    private ManagerPreferences _preferences;
+    private readonly bool _checkOnStartup;
     private readonly CancellationTokenSource _closing = new();
     private readonly SearchBox _searchBox;
     private readonly TableLayoutPanel _toolbar;
@@ -46,8 +44,12 @@ public sealed partial class MainForm : Form
         Rectangle SourceIcon,
         Rectangle EngineIcon);
 
-    public MainForm()
+    public MainForm() : this(ManagerPreferences.Load(), true) { }
+
+    internal MainForm(ManagerPreferences preferences, bool checkOnStartup)
     {
+        _preferences = preferences;
+        _checkOnStartup = checkOnStartup;
         Diagnostics.Trace("MainForm ctor start");
         Text = "SteamLanBridge";
         StartPosition = FormStartPosition.CenterScreen;
@@ -59,30 +61,9 @@ public sealed partial class MainForm : Form
 
         _scanButton = CreateToolbarButton();
         _addButton = CreateToolbarButton();
-        _settingsButton = CreateToolbarButton();
-        _settingsButton.Margin = Padding.Empty;
-        foreach ((string code, string name) in new[]
-        {
-            (I18n.Auto, I18n.Get("SystemLanguage")),
-            (I18n.Simplified, "简体中文"),
-            (I18n.Traditional, "繁體中文"),
-            (I18n.English, "English"),
-        })
-        {
-            var item = new ToolStripMenuItem(name) { Tag = code };
-            item.Click += (_, _) => ChangeLanguage(code);
-            _languageMenu.DropDownItems.Add(item);
-        }
-        _settingsMenu.Items.AddRange(new ToolStripItem[] { _languageMenu, _gameOptions, _profiles,
-            new ToolStripSeparator(), _checkUpdates, _updateProxy });
-        _settingsMenu.Opening += (_, _) => _gameOptions.Enabled = SelectedGame is not null;
-        _gameOptions.Click += (_, _) => GameOptions();
+        _settingsButton = new GearButton();
+        _settingsButton.Click += (_, _) => OpenSettings();
         _contextOptions.Click += (_, _) => GameOptions();
-        _profiles.Click += (_, _) => Profiles();
-        _checkUpdates.Click += async (_, _) => await CheckForUpdates();
-        _updateProxy.Click += (_, _) => ProxyOptions();
-        _settingsButton.Click += (_, _) => _settingsMenu.Show(_settingsButton,
-            new Point(_settingsButton.Width, _settingsButton.Height), ToolStripDropDownDirection.BelowLeft);
         _scanButton.Click += async (_, _) => await ScanSteamAsync();
         _addButton.Click += (_, _) => AddGameFromDialog();
 
@@ -155,7 +136,7 @@ public sealed partial class MainForm : Form
         _details = new DetailsView { Dock = DockStyle.Fill };
         _details.PrimaryActionRequested += (_, _) => OnPrimaryAction();
         _details.AdvancedRequested += (_, _) => AdvancedLaunch();
-        _details.ProfileRequested += (_, _) => Profiles();
+        _details.ProfileRequested += (_, _) => OpenSettings(2);
         _details.UpgradeRequested += (_, _) => UpgradeSelected();
         _details.OpenFolderRequested += (_, _) => OpenFolderForSelected();
         _details.UninstallRequested += (_, _) => UninstallSelected();
@@ -172,17 +153,17 @@ public sealed partial class MainForm : Form
         _split.Panel1.Controls.Add(listHost);
         _split.Panel2.Controls.Add(_details);
 
-        Panel mainHost = new()
+        _library = new Panel()
         {
             Dock = DockStyle.Fill,
             BackColor = Theme.Window,
             Padding = new Padding(14, 12, 14, 12),
         };
-        mainHost.Controls.Add(_split);
-        mainHost.Controls.Add(_toolbar);
+        _library.Controls.Add(_split);
+        _library.Controls.Add(_toolbar);
 
         _statusLabel = new Label { Visible = false };
-        Controls.Add(mainHost);
+        Controls.Add(_library);
         ApplyLanguage();
         Diagnostics.Trace("MainForm ctor controls ready");
 
@@ -199,7 +180,6 @@ public sealed partial class MainForm : Form
             _gameContextMenu.Dispose();
             _closing.Cancel();
             _closing.Dispose();
-            _settingsMenu.Dispose();
         };
     }
 
@@ -213,20 +193,8 @@ public sealed partial class MainForm : Form
         _toolTip.SetToolTip(_scanButton, I18n.Get("RefreshTip"));
         _toolTip.SetToolTip(_addButton, I18n.Get("AddTip"));
         _settingsButton.AccessibleName = I18n.Get("Settings");
-        _settingsButton.Text = I18n.Get("Settings") + " ▾";
         _toolTip.SetToolTip(_settingsButton, I18n.Get("Settings"));
-        _languageMenu.Text = I18n.Get("Language");
-        _profiles.Text = I18n.Get("Profiles");
-        _gameOptions.Text = _contextOptions.Text = I18n.Get("GameOptions");
-        _checkUpdates.Text = I18n.Get("CheckUpdates");
-        _updateProxy.Text = I18n.Get("UpdateProxy");
-
-        foreach (ToolStripMenuItem item in _languageMenu.DropDownItems)
-        {
-            string? code = item.Tag as string;
-            if (code == I18n.Auto) item.Text = I18n.Get("SystemLanguage");
-            item.Checked = code == I18n.Preference;
-        }
+        _contextOptions.Text = I18n.Get("GameOptions");
         UpdateToolbarIcons();
         _toolbar.ResumeLayout(true);
         _openFileLocationItem.Text = I18n.Get("OpenFileLocation");
@@ -234,21 +202,6 @@ public sealed partial class MainForm : Form
         _gameList.Columns[0].Text = I18n.Get("Game");
         _toast.HideToast();
         _details.ApplyLanguage();
-    }
-
-    private void ChangeLanguage(string code)
-    {
-        try
-        {
-            I18n.Save(AppPaths.LanguageFile, code);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            ShowError(I18n.Get("LanguageSaveFailed"), ex.Message);
-            return;
-        }
-        ApplyLanguage();
-        RefreshList();
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -289,12 +242,17 @@ public sealed partial class MainForm : Form
         RefreshList();
         _activityTimer.Start();
         Diagnostics.Trace("list refreshed");
-        await ScanSteamAsync();
+        var checks = _checkOnStartup ? StartupChecks() : Task.CompletedTask;
+        await Task.WhenAll(ScanSteamAsync(), checks);
         Diagnostics.Trace("OnShownAsync done");
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (_settingsPage != null) {
+            if (keyData == Keys.Escape) { CloseSettings(); return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
         if (keyData == (Keys.Control | Keys.F))
         {
             _searchBox.FocusInput();
@@ -713,7 +671,8 @@ public sealed partial class MainForm : Form
         SetButtonImage(_scanButton, "refresh");
         SetButtonImage(_addButton, "add");
         int height = Math.Max(Theme.ButtonHeight(_scanButton, 36), Theme.ButtonHeight(_addButton, 36));
-        foreach (Button button in new[] { _scanButton, _addButton, _settingsButton })
+        _settingsButton.MinimumSize = _settingsButton.Size = new Size(height, height);
+        foreach (Button button in new[] { _scanButton, _addButton })
         {
             int content = TextRenderer.MeasureText(button.Text, button.Font).Width +
                           (button.Image?.Width ?? 0) + DpiScale.Dip(DeviceDpi, 30);
@@ -820,8 +779,30 @@ public sealed partial class MainForm : Form
         if (SelectedGame is { } game) LaunchGame(game, default);
     }
 
+    private bool UpgradeBeforeLaunch(GameEntry game)
+    {
+        if (!_preferences.ShouldUpgrade(game)) return true;
+        if (!ConfirmInstall(game)) return false;
+        try {
+            ModInstaller.Install(game, AppPaths.PayloadRoot, AppPaths.InstallsRoot);
+            _store.Save(_state);
+            RefreshList(game);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException) {
+            ShowError(T("UpgradeFailed"), ex.Message);
+            return false;
+        }
+    }
+
     private void LaunchGame(GameEntry game, LaunchOptions options)
     {
+        if (!UpgradeBeforeLaunch(game)) return;
+        options = _preferences.Resolve(options);
+        if (options != default && ModVersioning.IsUpgradeAvailable(game)) {
+            ShowError(T("LaunchFailed"), I18n.Format("UpgradeTo", ModVersioning.Current));
+            return;
+        }
         bool pending = false;
         try
         {
