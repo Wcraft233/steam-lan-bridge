@@ -4,7 +4,7 @@ SteamLanBridge 为 Windows x64 和 Win32 游戏提供 Steam 和 EOS P2P 隧道�
 
 **[下载 Windows x64 图形版](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-Gui-win-x64.zip)** · [全部发布包与 SHA-256 校验文件](https://github.com/Wcraft233/steam-lan-bridge/releases/latest) · [图形界面指南](docs/GUI.md)
 
-[Photon PUN 2 房主直连（实验性）](docs/PHOTON.md)适用于 Unity Mono 和 BepInEx 5 游戏，保留 Photon 大厅、邀请和房间服务，全员就绪后由房主通过 UDP 转发非可靠状态同步。
+
 
 ## 第一次使用 Steam 或 EOS 隧道
 
