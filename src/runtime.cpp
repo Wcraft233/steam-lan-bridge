@@ -315,14 +315,15 @@ void BridgeRuntime::StatusLoop() {
         const auto next = std::chrono::steady_clock::now() + interval;
         while (!status_stop_.load() && std::chrono::steady_clock::now() < next) {
             if (pending_host_listen_port_set_.load()) break;
-            if (sns_adapter_ && config_.role == Role::Host && shortcut.function_key) {
+            if (sns_adapter_ && config_.role == Role::Host && shortcut.virtual_key) {
                 DWORD pid = 0;
                 GetWindowThreadProcessId(GetForegroundWindow(), &pid);
                 if (pid == GetCurrentProcessId()) {
                     const auto down = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
-                    const bool pressed = down(VK_F1 + shortcut.function_key - 1);
+                    const bool pressed = down(shortcut.virtual_key);
                     if (pressed && !key_down && down(VK_CONTROL) == shortcut.control &&
-                        !down(VK_SHIFT) && !down(VK_MENU) && !down(VK_LWIN) && !down(VK_RWIN))
+                        down(VK_SHIFT) == shortcut.shift && down(VK_MENU) == shortcut.alt &&
+                        !down(VK_LWIN) && !down(VK_RWIN))
                         sns_adapter_->OpenSettings();
                     key_down = pressed;
                 } else {

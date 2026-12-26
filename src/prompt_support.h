@@ -64,20 +64,53 @@ struct PromptPointer {
 
 // The launcher stores one ASCII shortcut for all games, next to ui-language.txt.
 struct Shortcut {
-    int function_key = 8;
+    int virtual_key = 0x77;  // F8
     bool control = false;
-    std::string Label() const {
-        if (!function_key) return {};
-        return std::string(control ? "Ctrl+F" : "F") + std::to_string(function_key);
-    }
+    bool alt = false;
+    bool shift = false;
+    std::string label = "F8";
+    const std::string& Label() const { return label; }
+
     static Shortcut Parse(std::string_view text) {
         text = TrimEndpoint(text);
-        if (text == "off") return {0, false};
-        const bool ctrl = text.starts_with("Ctrl+");
-        if (ctrl) text.remove_prefix(5);
-        for (int i = 1; i <= 12; ++i)
-            if (text == "F" + std::to_string(i)) return {i, ctrl};
-        return {};
+        if (text == "off" || text == "None") return {0, false, false, false, ""};
+        Shortcut result;
+        result.label = text;
+        auto consume = [&](std::string_view prefix) {
+            if (!text.starts_with(prefix)) return false;
+            text.remove_prefix(prefix.size());
+            return true;
+        };
+        result.control = consume("Ctrl+");
+        result.alt = consume("Alt+");
+        result.shift = consume("Shift+");
+        result.virtual_key = KeyCode(text);
+        return result.virtual_key ? result : Shortcut{};
+    }
+
+    static int KeyCode(std::string_view name) {
+        if (name.size() == 1 && ((name[0] >= '0' && name[0] <= '9') ||
+                                (name[0] >= 'A' && name[0] <= 'Z'))) return name[0];
+        if (name.size() == 7 && name.starts_with("NumPad") && name[6] >= '0' && name[6] <= '9')
+            return 0x60 + name[6] - '0';
+        if (name.starts_with("F")) {
+            for (int i = 1; i <= 24; ++i)
+                if (name == "F" + std::to_string(i)) return 0x6f + i;
+        }
+        static constexpr struct { int code; std::string_view name; } special[] = {
+            {0x08, "Backspace"}, {0x09, "Tab"}, {0x0d, "Enter"}, {0x13, "Pause"},
+            {0x14, "CapsLock"}, {0x20, "Space"}, {0x21, "PageUp"}, {0x22, "PageDown"},
+            {0x23, "End"}, {0x24, "Home"}, {0x25, "Left"}, {0x26, "Up"},
+            {0x27, "Right"}, {0x28, "Down"}, {0x2c, "PrintScreen"}, {0x2d, "Insert"},
+            {0x2e, "Delete"}, {0x5d, "Menu"}, {0x6a, "NumMultiply"}, {0x6b, "NumAdd"},
+            {0x6d, "NumSubtract"}, {0x6e, "NumDecimal"}, {0x6f, "NumDivide"}, {0x90, "NumLock"},
+            {0x91, "ScrollLock"}, {0xba, "Semicolon"}, {0xbb, "Plus"}, {0xbc, "Comma"},
+            {0xbd, "Minus"}, {0xbe, "Period"}, {0xbf, "Slash"}, {0xc0, "Backtick"},
+            {0xdb, "LeftBracket"}, {0xdc, "Backslash"}, {0xdd, "RightBracket"}, {0xde, "Quote"},
+            {0xe2, "Oem102"},
+        };
+        for (const auto& key : special) if (key.name == name) return key.code;
+        return 0;
     }
 };
 

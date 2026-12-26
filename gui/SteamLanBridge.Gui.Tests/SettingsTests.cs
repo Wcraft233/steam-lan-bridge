@@ -98,8 +98,18 @@ internal static partial class Program
     private static void TestPreferences()
     {
         Check(ConnectionSettings.LoadShortcut() == "F8", "default connection shortcut");
-        ConnectionSettings.SaveShortcut("off");
-        Check(ConnectionSettings.LoadShortcut() == "off", "disable connection shortcut");
+        Directory.CreateDirectory(Path.GetDirectoryName(AppPaths.ShortcutFile)!);
+        File.WriteAllText(AppPaths.ShortcutFile, "off");
+        Check(ConnectionSettings.LoadShortcut() == "None", "legacy disabled shortcut");
+        Check(ConnectionSettings.Capture(Keys.ControlKey | Keys.Control) == null, "wait for a non-modifier key");
+        Check(ConnectionSettings.Capture(Keys.K | Keys.Control | Keys.Alt | Keys.Shift) == "Ctrl+Alt+Shift+K", "shortcut chord");
+        Check(ConnectionSettings.Capture(Keys.D5) == "5" && ConnectionSettings.Capture(Keys.NumPad5) == "NumPad5",
+            "distinguish keypad and digits");
+        Check(ConnectionSettings.Capture(Keys.Escape) == "None", "Escape clears binding");
+        ConnectionSettings.SaveShortcut("None");
+        Check(ConnectionSettings.LoadShortcut() == "None", "disable connection shortcut");
+        ConnectionSettings.SaveShortcut("Ctrl+Shift+G");
+        Check(ConnectionSettings.LoadShortcut() == "Ctrl+Shift+G", "custom shortcut round trip");
         ConnectionSettings.SaveShortcut("Ctrl+F11");
         Check(ConnectionSettings.LoadShortcut() == "Ctrl+F11", "connection shortcut round trip");
         Check(ConnectionSettings.SplitEndpoint(" 192.168.1.2:30001 ", out string ip, out int port)

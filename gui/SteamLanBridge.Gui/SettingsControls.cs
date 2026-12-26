@@ -42,6 +42,69 @@ internal sealed class GearButton : Button
     }
 }
 
+internal sealed class ShortcutButton : Button
+{
+    public string Binding { get; private set; }
+    private bool _recording;
+    private Keys _captured;
+
+    public ShortcutButton(string binding, int dpi)
+    {
+        Binding = Text = binding;
+        AccessibleName = I18n.Get("PromptShortcut");
+        AccessibleDescription = I18n.Get("ShortcutHint");
+        FlatStyle = FlatStyle.Flat;
+        UseVisualStyleBackColor = false;
+        FlatAppearance.BorderColor = Theme.Border;
+        BackColor = Theme.SurfaceMuted;
+        ForeColor = Theme.Text;
+        Cursor = Cursors.Hand;
+        TextAlign = ContentAlignment.MiddleLeft;
+        Padding = new Padding(DpiScale.Dip(dpi, 6), 0, 0, 0);
+        Height = DpiScale.Dip(dpi, 32);
+        UseMnemonic = false;
+    }
+
+    protected override void OnClick(EventArgs e)
+    {
+        base.OnClick(e);
+        Focus();
+        _recording = true;
+        Text = I18n.Get("ShortcutRecord");
+        FlatAppearance.BorderColor = Theme.Accent;
+        ForeColor = Theme.Link;
+    }
+
+    private void EndRecording()
+    {
+        _recording = false;
+        Text = Binding;
+        FlatAppearance.BorderColor = Theme.Border;
+        ForeColor = Theme.Text;
+    }
+
+    protected override void OnLostFocus(EventArgs e)
+    {
+        EndRecording();
+        _captured = Keys.None;
+        base.OnLostFocus(e);
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        var key = keyData & Keys.KeyCode;
+        // Consume key repeats, especially Escape, before MainForm handles shortcuts.
+        if ((msg.LParam.ToInt64() & (1L << 30)) != 0 && key == _captured) return true;
+        if (!_recording) return base.ProcessCmdKey(ref msg, keyData);
+        if (ConnectionSettings.Capture(keyData) is { } binding) {
+            Binding = binding;
+            _captured = key;
+            EndRecording();
+        }
+        return true;
+    }
+}
+
 internal sealed class SettingsSection : Panel
 {
     private readonly TableLayoutPanel _rows = new() {
@@ -58,6 +121,16 @@ internal sealed class SettingsSection : Panel
         Padding = new Padding(inset, inset / 2, inset, inset);
         _rows.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         Controls.Add(_rows);
+    }
+
+    public TableLayoutPanel FixedGrid(int columns, int rows)
+    {
+        AutoScroll = false;
+        _rows.AutoSize = false;
+        _rows.Dock = DockStyle.Fill;
+        _rows.ColumnCount = columns;
+        _rows.RowCount = rows;
+        return _rows;
     }
 
     public T Field<T>(T control, bool stretch = true) where T : Control

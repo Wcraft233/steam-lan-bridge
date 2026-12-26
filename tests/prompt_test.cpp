@@ -11,10 +11,19 @@ int main() {
     CHECK(SplitEndpoint("game.example : 65535", host, port) && host == "game.example" && port == 65535);
     for (auto bad : {"host", "host:0", "host:65536", ":124", "host:9:2", "http://host:100", "host:+8", "host:15ab"})
         CHECK(!SplitEndpoint(bad, host, port) && host == "game.example" && port == 65535);
-    CHECK(Shortcut::Parse("off").function_key == 0);
+    CHECK(Shortcut::Parse("off").virtual_key == 0);
     CHECK(Shortcut::Parse("Ctrl+F12\r\n").Label() == "Ctrl+F12");
-    CHECK(Shortcut::Parse("F13").Label() == "F8");
-    CHECK(Shortcut::Parse("F1").function_key == 1);
+    CHECK(Shortcut::Parse("None").virtual_key == 0 && Shortcut::Parse("None").Label().empty());
+    CHECK(Shortcut::Parse("F25").Label() == "F8");
+    CHECK(Shortcut::Parse("F1").virtual_key == 0x70);
+    CHECK(Shortcut::Parse("F24").virtual_key == 0x87);
+    const auto chord = Shortcut::Parse("Ctrl+Alt+Shift+K");
+    CHECK(chord.virtual_key == 'K' && chord.control && chord.alt && chord.shift);
+    CHECK(chord.Label() == "Ctrl+Alt+Shift+K");
+    CHECK(Shortcut::Parse("Shift+NumPad4").virtual_key == 0x64);
+    CHECK(Shortcut::Parse("Alt+Home").virtual_key == 0x24);
+    CHECK(Shortcut::Parse("Ctrl+").Label() == "F8");
+    CHECK(Shortcut::Parse("Ctrl+Ctrl+Q").Label() == "F8");
 
     HostPrompt prompt;
     using Action = HostPrompt::Action;

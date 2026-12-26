@@ -35,15 +35,52 @@ public sealed record ManagerPreferences
 
 public static class ConnectionSettings
 {
-    public static readonly string[] Shortcuts = ["off", .. Enumerable.Range(1, 12).Select(i => $"F{i}"),
-        .. Enumerable.Range(1, 12).Select(i => $"Ctrl+F{i}")];
+    // Stable ASCII key names shared with Shortcut::Parse in prompt_support.h.
+    private static readonly Dictionary<int, string> SpecialKeys = new() {
+        [0x08] = "Backspace", [0x09] = "Tab", [0x0d] = "Enter", [0x13] = "Pause",
+        [0x14] = "CapsLock", [0x20] = "Space", [0x21] = "PageUp", [0x22] = "PageDown",
+        [0x23] = "End", [0x24] = "Home", [0x25] = "Left", [0x26] = "Up",
+        [0x27] = "Right", [0x28] = "Down", [0x2c] = "PrintScreen", [0x2d] = "Insert",
+        [0x2e] = "Delete", [0x5d] = "Menu", [0x6a] = "NumMultiply", [0x6b] = "NumAdd",
+        [0x6d] = "NumSubtract", [0x6e] = "NumDecimal", [0x6f] = "NumDivide", [0x90] = "NumLock",
+        [0x91] = "ScrollLock", [0xba] = "Semicolon", [0xbb] = "Plus", [0xbc] = "Comma",
+        [0xbd] = "Minus", [0xbe] = "Period", [0xbf] = "Slash", [0xc0] = "Backtick",
+        [0xdb] = "LeftBracket", [0xdc] = "Backslash", [0xdd] = "RightBracket", [0xde] = "Quote",
+        [0xe2] = "Oem102",
+    };
+
+    private static string? KeyName(int key) => key switch {
+        >= 0x30 and <= 0x39 or >= 0x41 and <= 0x5a => ((char)key).ToString(),
+        >= 0x60 and <= 0x69 => "NumPad" + (key - 0x60),
+        >= 0x70 and <= 0x87 => "F" + (key - 0x6f),
+        _ => SpecialKeys.GetValueOrDefault(key)
+    };
+
+    public static string? Capture(Keys keys)
+    {
+        var code = keys & Keys.KeyCode;
+        if (code == Keys.Escape) return "None";
+        if (KeyName((int)code) is not { } name) return null;
+        return ((keys & Keys.Control) != 0 ? "Ctrl+" : "") +
+               ((keys & Keys.Alt) != 0 ? "Alt+" : "") +
+               ((keys & Keys.Shift) != 0 ? "Shift+" : "") + name;
+    }
+
+    private static bool IsBinding(string value)
+    {
+        if (value == "None") return true;
+        foreach (var modifier in new[] { "Ctrl+", "Alt+", "Shift+" })
+            if (value.StartsWith(modifier, StringComparison.Ordinal)) value = value[modifier.Length..];
+        return Enumerable.Range(1, 254).Any(key => KeyName(key) == value);
+    }
 
     public static string LoadShortcut()
     {
         try {
             if (File.Exists(AppPaths.ShortcutFile)) {
                 var key = File.ReadAllText(AppPaths.ShortcutFile).Trim();
-                if (Shortcuts.Contains(key)) return key;
+                if (key == "off") return "None";
+                if (IsBinding(key)) return key;
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
@@ -54,7 +91,8 @@ public static class ConnectionSettings
 
     public static void SaveShortcut(string key)
     {
-        if (!Shortcuts.Contains(key)) throw new ArgumentOutOfRangeException(nameof(key));
+        if (key == "off") key = "None";
+        if (!IsBinding(key)) throw new ArgumentOutOfRangeException(nameof(key));
         Compatibility.SaveFile(AppPaths.ShortcutFile, System.Text.Encoding.ASCII.GetBytes(key));
     }
 

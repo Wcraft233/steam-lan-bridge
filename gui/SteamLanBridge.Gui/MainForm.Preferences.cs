@@ -99,18 +99,9 @@ public sealed partial class MainForm
         var language = general.Choice(T("Language"), Math.Max(0, Array.IndexOf(languages, I18n.Preference)),
             T("SystemLanguage"), "简体中文", "繁體中文", "English");
         general.Caption(T("AppearanceHint"));
-        var shortcuts = ConnectionSettings.Shortcuts;
-        var shortcut = general.Choice(T("PromptShortcut"), Array.IndexOf(shortcuts, ConnectionSettings.LoadShortcut()),
-            shortcuts.Select(key => key == "off" ? T("ShortcutOff") : key).ToArray());
+        general.Caption(T("PromptShortcut"), true);
+        var shortcut = general.Field(new ShortcutButton(ConnectionSettings.LoadShortcut(), DeviceDpi));
         general.Caption(T("ShortcutHint"));
-        if (SelectedGame is { } current) {
-            var game = general.Action(T("GameOptions") + "   ·   " + current.Name);
-            game.AutoEllipsis = true;
-            game.AutoSize = false;
-            game.Dock = DockStyle.Top;
-            game.Height = D(38);
-            game.Click += (_, _) => GameOptions();
-        }
 
         var updates = sections[1];
         updates.Caption($"SteamLanBridge   v{ModVersioning.Current}", true);
@@ -138,9 +129,7 @@ public sealed partial class MainForm
             finally { if (!check.IsDisposed) { check.Enabled = true; check.Text = T("CheckUpdates"); } }
         };
 
-        var skip = sections[2].Toggle(T("SkipAllProfiles"), _preferences.SkipCompatibility);
-        sections[2].Caption(T("SkipAllHint"));
-        PopulateProfiles(sections[2]);
+        var skip = PopulateProfiles(sections[2]);
 
         var debug = sections[3];
         var diagnostic = debug.Toggle(T("DiagnosticsOnly"), _preferences.DiagnosticsOnly);
@@ -178,7 +167,7 @@ public sealed partial class MainForm
             try {
                 Proxy().Save();
                 next.Save();
-                ConnectionSettings.SaveShortcut(shortcuts[shortcut.SelectedIndex]);
+                ConnectionSettings.SaveShortcut(shortcut.Binding);
                 I18n.Save(AppPaths.LanguageFile, languages[language.SelectedIndex]);
             }
             catch (Exception ex) {
@@ -201,22 +190,45 @@ public sealed partial class MainForm
         tabs[selectedTab].Focus();
     }
 
-    private void PopulateProfiles(SettingsSection section)
+    private CheckBox PopulateProfiles(SettingsSection section)
     {
-        var title = section.Caption("");
-        var filter = section.Field(new TextBox { PlaceholderText = T("ProfileSearch") });
-        var list = section.Field(new ListBox { Height = DpiScale.Dip(DeviceDpi, 104), IntegralHeight = false, HorizontalScrollbar = true });
-        list.DisplayMember = nameof(GameProfile.Name);
-        var info = section.Caption("");
-        var status = section.Caption(T("ProfileScope"));
-        var refresh = section.Action(T("RefreshProfiles"));
+        int D(int n) => DpiScale.Dip(DeviceDpi, n);
+        var layout = section.FixedGrid(2, 3);
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        var skip = new CheckBox {
+            Text = T("SkipAllProfiles"), Checked = _preferences.SkipCompatibility,
+            AutoSize = true, Anchor = AnchorStyles.Left, UseMnemonic = false, Cursor = Cursors.Hand
+        };
+        var refresh = SettingsSection.Button(T("RefreshProfiles"));
+        refresh.Padding = new Padding(D(8), 0, D(8), 0);
+        refresh.Anchor = AnchorStyles.Right;
+        layout.Controls.Add(skip, 0, 0);
+        layout.Controls.Add(refresh, 1, 0);
+
+        var filter = new TextBox {
+            PlaceholderText = T("ProfileSearch"), AccessibleName = T("ProfileSearch"),
+            Dock = DockStyle.Top, Margin = new Padding(3, D(6), 3, D(6)),
+            BackColor = Theme.SurfaceMuted, ForeColor = Theme.Text
+        };
+        layout.Controls.Add(filter, 0, 1);
+        layout.SetColumnSpan(filter, 2);
+        var list = new ListBox {
+            AccessibleName = T("Profiles"), DisplayMember = nameof(GameProfile.Name),
+            Dock = DockStyle.Fill, IntegralHeight = false, HorizontalScrollbar = true,
+            BackColor = Theme.SurfaceMuted, ForeColor = Theme.Text
+        };
+        layout.Controls.Add(list, 0, 2);
+        layout.SetColumnSpan(list, 2);
         GameProfile? selected = null;
         void Render(bool refreshSelection = true)
         {
             var catalog = Compatibility.Current;
             if (refreshSelection) selected = SelectedGame is { } game ? catalog.Match(game) : null;
             var games = selected is { DetectedLocally: true } ? catalog.Games.Append(selected).ToArray() : catalog.Games;
-            title.Text = I18n.Format("ProfileCount", catalog.Revision, games.Length);
             var visible = games.Where(p => $"{p.Name} {p.AppId} {p.Transport} {p.Executable}"
                 .Contains(filter.Text.Trim(), StringComparison.OrdinalIgnoreCase)).ToArray();
             // Populate before the page is attached to the form, without requiring a BindingContext.
@@ -224,29 +236,31 @@ public sealed partial class MainForm
             try {
                 list.Items.Clear();
                 list.Items.AddRange(visible);
-                if (visible.Length == 0) info.Text = T("NoProfiles");
-                else list.SelectedIndex = Math.Max(0, Array.IndexOf(visible, selected));
+                if (visible.Length > 0) list.SelectedIndex = Math.Max(0, Array.IndexOf(visible, selected));
             }
             finally { list.EndUpdate(); }
         }
-        list.SelectedIndexChanged += (_, _) => {
-            if (list.SelectedItem is GameProfile p)
-                info.Text = $"{p.Executable}   ·   {(p.DetectedLocally ? T("PhotonDetected") : "AppID " + p.AppId)}   ·   {p.Transport}   ·   {p.Loader}\n" +
-                    $"UI {p.Ui}   ·   {p.IntervalMs} ms\n{T("EntryPoints")}\n" + string.Join("\n", p.EntryPoints);
-        };
         filter.TextChanged += (_, _) => Render(false);
         refresh.Click += async (_, _) => {
             refresh.Enabled = false;
-            status.Text = T("Checking");
+            refresh.Text = T("Checking");
             try {
                 await CheckProfiles(false, report: text => {
                     if (section.IsDisposed) return;
                     Render();
-                    status.Text = text;
+                    if (text == T("ProfilesCurrent") || text == T("ProfilesUpdated"))
+                        UiDialogs.ShowError(this, T("Profiles"), text, TaskDialogIcon.Information);
+                    else ShowError(T("Profiles"), text);
                 });
             }
-            finally { if (!refresh.IsDisposed) refresh.Enabled = true; }
+            finally {
+                if (!refresh.IsDisposed) {
+                    refresh.Text = T("RefreshProfiles");
+                    refresh.Enabled = true;
+                }
+            }
         };
         Render();
+        return skip;
     }
 }
