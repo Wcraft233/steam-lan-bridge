@@ -1,6 +1,6 @@
 # FRP v0.52+ 主机侧客户端示例（在程序外运行）。
 # 在主机执行：frpc.exe -c frpc-host.toml
-# 加入端把下面的公网域名和 remotePort 填入 target_host/target_port。
+# 加入端在游戏弹窗中填写服务器域名和 remotePort。
 
 serverAddr = "frp.example.com"
 serverPort = 7000
@@ -14,10 +14,3 @@ type = "tcp"
 localIP = "127.0.0.1"
 localPort = 30001
 remotePort = 30001
-
-[[proxies]]
-name = "slb-udp"
-type = "udp"
-localIP = "127.0.0.1"
-localPort = 30002
-remotePort = 30002

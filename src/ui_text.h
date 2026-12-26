@@ -69,7 +69,7 @@ inline constexpr Translation RoleLabel{"角色", "角色", "Role"};
 inline constexpr Translation Host{"主机端", "主機端", "Host"};
 inline constexpr Translation Join{"加入端", "加入端", "Join"};
 inline constexpr Translation HostPort{"主机监听端口（TCP）", "主機監聽連接埠（TCP）", "Host listen port (TCP)"};
-inline constexpr Translation Address{"对方直连地址（IP 或域名）", "對方直連位址（IP 或網域名稱）", "Peer address (IP or domain)"};
+inline constexpr Translation Address{"房主地址（IP 或域名）", "房主位址（IP 或網域名稱）", "Host address (IP or domain)"};
 inline constexpr Translation Port{"端口", "連接埠", "Port"};
 inline constexpr Translation HostHint{"端口范围为 1–65535。朋友或 FRP 将连接到这个 TCP 端口。",
                                       "連接埠範圍為 1–65535。朋友或 FRP 會連線到此 TCP 連接埠。",
@@ -81,8 +81,8 @@ inline constexpr Translation Ok{"确定", "確定", "OK"};
 inline constexpr Translation Cancel{"取消", "取消", "Cancel"};
 inline constexpr Translation InvalidHostPort{"请填写主机监听端口，范围 1–65535。", "請輸入主機監聽連接埠，範圍 1–65535。",
                                              "Enter a host listen port in the range 1-65535."};
-inline constexpr Translation InvalidAddress{"请填写对方直连 IP 或域名。", "請輸入對方的 IP 或網域名稱。",
-                                            "Enter the peer IP address or domain."};
+inline constexpr Translation InvalidAddress{"请填写房主 IP 或域名。", "請輸入房主的 IP 或網域名稱。",
+                                            "Enter the host IP address or domain."};
 inline constexpr Translation InvalidPort{"请填写端口，范围 1–65535。", "請輸入連接埠，範圍 1–65535。",
                                          "Enter a port in the range 1-65535."};
 inline constexpr Translation Loaded{"已加载", "已載入", "loaded"};

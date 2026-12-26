@@ -1,0 +1,15 @@
+{
+  "revision": 1,
+  "games": [
+    {
+      "appId": "3527290",
+      "name": "PEAK",
+      "executable": "PEAK.exe",
+      "transport": "PhotonPUN",
+      "loader": "BepInEx 5",
+      "entryPoints": ["Photon.Realtime.LoadBalancingClient.OpRaiseEvent", "Photon.Realtime.LoadBalancingClient.EventReceived"],
+      "ui": "popup",
+      "intervalMs": 500
+    }
+  ]
+}

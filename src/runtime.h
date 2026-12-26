@@ -12,8 +12,6 @@
 
 namespace slb {
 
-class TcpBridge;
-class UdpBridge;
 class SteamSnsAdapter;
 
 class BridgeRuntime {
@@ -37,10 +35,7 @@ private:
 
     BridgeConfig config_;
     std::unique_ptr<SocketDetector> detector_;
-    std::unique_ptr<TcpBridge> tcp_bridge_;
-    std::unique_ptr<UdpBridge> udp_bridge_;
     std::unique_ptr<SteamSnsAdapter> sns_adapter_;
-    uint16_t sns_host_port_ = 0;
     std::mutex pending_host_port_mutex_;
     uint16_t pending_host_listen_port_ = 0;
     std::atomic<bool> pending_host_listen_port_set_{false};

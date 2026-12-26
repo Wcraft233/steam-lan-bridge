@@ -1,3 +1,4 @@
+#nullable enable
 using System.Text;
 using System.Globalization;
 using System.Text.Json;
@@ -6,14 +7,19 @@ using SteamLanBridge.Gui;
 
 namespace SteamLanBridge.Gui.Tests;
 
-internal static class Program
+internal static partial class Program
 {
     private static int _failures;
 
     private static int Main()
     {
         Console.OutputEncoding = Encoding.UTF8;
+        string data = NewTempDirectory();
+        Environment.SetEnvironmentVariable("SLB_DATA_DIR", data);
         Run("UI languages, catalogs and persistence", TestLanguages);
+        Run("PEAK three-player snapshots and timeout", TestSnapshots);
+        Run("Passive diagnostics and export", TestDiagnostics);
+        Run("Update package and profile verification", () => TestUpdates().GetAwaiter().GetResult());
         Run("PE bitness", TestPeBitness);
         Run("engine probes", TestEngineProbes);
         Run("Steam library scan", TestSteamScan);
@@ -27,9 +33,10 @@ internal static class Program
         Run("failed uninstall rollback", TestFailedUninstall);
         Run("loader detection and loader install", TestLoaderInstall);
         Run("state round-trip", TestStateRoundTrip);
-        Run("config editor round-trip", TestConfigRoundTrip);
+        Run("tunnel configuration round-trip", TestConfigRoundTrip);
         Run("bridge status reader", TestBridgeStatusReader);
         Console.WriteLine(_failures == 0 ? "ALL GUI SERVICE TESTS PASSED" : $"{_failures} GUI SERVICE TEST(S) FAILED");
+        Directory.Delete(data, true);
         return _failures == 0 ? 0 : 1;
     }
 
@@ -142,11 +149,32 @@ internal static class Program
             string invalid = Path.Combine(root, "invalid.exe");
             WritePe(x64, 0x8664);
             WritePe(x86, 0x014C);
+            GameEntry legacy = new() { Id = "manual:32", ExecutablePath = x86, Bitness = PeInspector.Inspect(x86) };
+            Check(legacy.CanInstall && ModInstaller.PayloadArch(legacy.Bitness) == "x86", "Win32 payload should be selectable");
+            legacy.Bitness = GameBitness.X64;
+            bool blocked = false;
+            try { ModInstaller.Install(legacy, root, root); }
+            catch (InvalidOperationException) { blocked = true; }
+            Check(blocked, "a stale x64 library entry must not allow a Win32 executable");
+            legacy.Bitness = GameBitness.X86;
+            string payload = Directory.CreateDirectory(Path.Combine(root, "payload", "x86")).FullName;
+            foreach (string file in new[] { ModInstaller.DllFileName, ModInstaller.LauncherFileName, ModInstaller.ProxyFileName })
+                File.WriteAllText(Path.Combine(payload, file), "32-bit test");
+            ModInstaller.Install(legacy, Path.Combine(root, "payload"), root);
+            Check(legacy.InstallArch == "x86" && legacy.IsInstalled, "32-bit game did not install x86 payload");
+            Check(File.ReadAllText(Path.Combine(legacy.InstallDir!, ModInstaller.DllFileName)) == "32-bit test",
+                "wrong architecture installed");
+            Check(BridgeConfigFile.Load(legacy.ConfigPath).SteamEnabled, "Win32 should enable Steam/EOS P2P");
+            legacy.InstalledVersion = "0.0.1";
+            Check(ModVersioning.IsUpgradeAvailable(legacy), "Win32 upgrade should be available");
+            ModInstaller.Uninstall(legacy, root);
+            Check(!legacy.IsInstalled, "legacy Win32 uninstall should remain available");
             WritePe(arm64, 0xAA64);
             File.WriteAllText(invalid, "not a PE file");
             Check(PeInspector.Inspect(x64) == GameBitness.X64, "x64 machine not recognized");
             Check(PeInspector.Inspect(x86) == GameBitness.X86, "x86 machine not recognized");
             Check(PeInspector.Inspect(arm64) == GameBitness.Arm64, "ARM64 machine not recognized");
+            Check(!new GameEntry { ExecutablePath = arm64, Bitness = GameBitness.Arm64 }.CanInstall, "ARM64 install enabled");
             Check(PeInspector.Inspect(invalid) == GameBitness.Unknown, "invalid file should be unknown");
             Check(new GameEntry { Bitness = GameBitness.X64 }.BitnessLabel == "x64", "x64 label should be x64");
             Check(new GameEntry { Bitness = GameBitness.X86 }.BitnessLabel == "Win32", "32-bit label should be Win32");
@@ -433,6 +461,7 @@ internal static class Program
         {
             Id = "steam:30",
             Name = "Gamma",
+            Bitness = GameBitness.X64,
             Source = GameSource.Steam,
             SteamAppId = "30",
             EngineName = "Unreal Engine",
@@ -552,7 +581,7 @@ internal static class Program
 
     private static void TestModVersioning()
     {
-        GameEntry game = new() { InstallDir = @"C:\SteamLanBridge\Game" };
+        GameEntry game = new() { Bitness = GameBitness.X64, InstallDir = @"C:\SteamLanBridge\Game" };
         Check(ModVersioning.Current.Length > 0, "package version missing");
         Check(ModVersioning.Installed(game) == I18n.Get("Unknown"), "legacy install should have an unknown version");
         Check(ModVersioning.IsUpgradeAvailable(game), "unknown installed version should offer an upgrade");
@@ -570,8 +599,8 @@ internal static class Program
         try
         {
             string payloadRoot = Path.Combine(root, "payload");
-            foreach (string arch in new[] { "x64", "x86" })
             {
+                const string arch = "x64";
                 string directory = Path.Combine(payloadRoot, arch);
                 Directory.CreateDirectory(directory);
                 File.WriteAllText(Path.Combine(directory, ModInstaller.DllFileName), arch + " dll");
@@ -613,8 +642,7 @@ internal static class Program
             Check(File.Exists(game.ConfigPath), "runtime config was not generated");
             BridgeSettings prepared = BridgeConfigFile.Load(game.ConfigPath);
             Check(prepared.Role == "host" && prepared.SteamEnabled && prepared.SteamPromptOnJoin, "runtime config must force host/P2P settings");
-            Check(prepared.Tcp.Enabled && !prepared.Udp.Enabled, "P2P runtime config should use TCP only");
-            Check(prepared.Tcp.TargetHost == "127.0.0.1" && prepared.Tcp.ListenPort == 30001, "runtime config defaults incorrect");
+            Check(prepared.ListenHost == "0.0.0.0" && prepared.ListenPort == 30001, "runtime config defaults incorrect");
             Check(prepared.StatusFile == Path.Combine(installDir, "slb_status.txt"), "status path should stay in install directory");
             Check(prepared.UiMode == "popup", "non-Unity/non-Unreal runtime config should use external popups");
 
@@ -701,8 +729,8 @@ internal static class Program
         try
         {
             string payloadRoot = Path.Combine(root, "payload");
-            foreach (string arch in new[] { "x64", "x86" })
             {
+                const string arch = "x64";
                 string directory = Path.Combine(payloadRoot, arch);
                 Directory.CreateDirectory(directory);
                 File.WriteAllText(Path.Combine(directory, ModInstaller.DllFileName), arch + " dll");
@@ -751,6 +779,28 @@ internal static class Program
 
             string notes = Path.Combine(pluginDirectory, "notes.txt");
             File.WriteAllText(notes, "user file");
+            Directory.CreateDirectory(Path.Combine(gameDirectory, "MelonLoader"));
+            File.WriteAllText(Path.Combine(gameDirectory, "MelonLoader", "MelonLoader.dll"), "fake");
+            string proxyPath = ModInstaller.AutoInjectProxyPath(game);
+            Check(ModInstaller.Methods(game).Count == 3, "available installation methods");
+            File.WriteAllText(proxyPath, "another mod");
+            Check(!ModInstaller.Methods(game).ContainsKey(ModLoaderKind.None), "foreign version.dll offered");
+            try {
+                ModInstaller.SwitchMethod(game, ModLoaderKind.None, payloadRoot);
+                throw new Exception("occupied proxy overwritten");
+            } catch (InvalidOperationException) { }
+            Check(File.ReadAllText(proxyPath) == "another mod" && ModInstaller.IsLoaderFormReady(game), "switch conflict");
+            File.Delete(proxyPath);
+            string melonPath = Path.Combine(gameDirectory, "Mods", "SteamLanBridge", ModInstaller.MelonLoaderPluginFileName);
+            ModInstaller.SwitchMethod(game, ModLoaderKind.MelonLoader, payloadRoot);
+            Check(File.Exists(melonPath) && ModInstaller.IsLoaderFormReady(game) &&
+                !File.Exists(Path.Combine(pluginDirectory, ModInstaller.BepInExPluginFileName)), "BepInEx to MelonLoader");
+            ModInstaller.Install(game, payloadRoot, installsRoot);
+            Check(game.LoaderName == "MelonLoader" && ModInstaller.IsLoaderFormReady(game), "persist chosen method on upgrade");
+            ModInstaller.SwitchMethod(game, ModLoaderKind.None, payloadRoot);
+            Check(!File.Exists(melonPath) && ModInstaller.IsAutoInjectReady(game), "MelonLoader to default method");
+            ModInstaller.SwitchMethod(game, ModLoaderKind.BepInEx5, payloadRoot);
+            Check(!File.Exists(proxyPath) && ModInstaller.IsLoaderFormReady(game), "restore BepInEx");
             File.Delete(exePath);
             ModInstaller.Uninstall(game, installsRoot);
             Check(File.Exists(notes), "uninstall deleted an unrelated loader file");
@@ -827,40 +877,31 @@ internal static class Program
             initial.UiMode = "overlay";
             BridgeConfigFile.Save(path, initial);
             BridgeSettings loaded = BridgeConfigFile.Load(path);
-            Check(loaded.Role == "host" && loaded.Tcp.Enabled && loaded.Udp.Enabled, "default config did not round-trip");
-            Check(loaded.Tcp.ListenPort == 30001 && loaded.Tcp.TargetPort == 27015, "host ports changed in round-trip");
+            Check(loaded.Role == "host" && loaded.SteamEnabled, "default config did not round-trip");
+            Check(loaded.ListenPort == 30001 && loaded.ListenHost == "0.0.0.0", "host ports changed in round-trip");
             Check(loaded.LastJoinHost == "last.example.com" && loaded.LastJoinPort == 30001, "last join target did not round-trip");
             Check(loaded.UiMode == "overlay", "ui mode did not round-trip");
 
+            File.AppendAllText(path, "\n[tcp]\nlisten_port=31002\ntarget_host=localhost\ntarget_port=27015\n[udp]\nenabled=true\n");
+            loaded = BridgeConfigFile.Load(path);
+            BridgeConfigFile.Save(path, loaded);
+            string saved = File.ReadAllText(path);
+            Check(loaded.ListenPort == 31002 && !saved.Contains("[udp]") && !saved.Contains("target_"), "legacy forwarding settings persisted");
+
             loaded.Role = "join";
-            loaded.Tcp.ListenHost = "127.0.0.1";
-            loaded.Tcp.TargetHost = "host.example.com";
-            loaded.Tcp.TargetPort = 31001;
-            loaded.Udp.Enabled = false;
-            loaded.SteamEnabled = true;
-            loaded.SteamPromptOnJoin = true;
+            loaded.SteamPromptOnJoin = false;
             BridgeConfigFile.Save(path, loaded);
             BridgeSettings reloaded = BridgeConfigFile.Load(path);
-            Check(reloaded.Role == "join" && reloaded.Tcp.TargetHost == "host.example.com", "join config did not persist");
-            Check(reloaded.Tcp.TargetPort == 31001 && !reloaded.Udp.Enabled, "join ports/switch did not persist");
-            Check(reloaded.Tcp.ListenHost == "127.0.0.1", "join listen host did not persist");
-            Check(reloaded.SteamEnabled, "Steam adapter flag did not persist");
-            Check(reloaded.SteamPromptOnJoin, "Steam join prompt flag did not persist");
+            Check(reloaded.Role == "join" && !reloaded.SteamPromptOnJoin && reloaded.LastJoinHost == "last.example.com" &&
+                  reloaded.LastJoinPort == 30001 && !File.ReadAllText(path).Contains("[tcp]"), "fixed P2P join config did not persist");
 
             BridgeSettings promptJoin = BridgeSettings.CreateDefault();
             promptJoin.Role = "join";
             promptJoin.DetectEnabled = false;
-            promptJoin.Tcp.Enabled = false;
-            promptJoin.Udp.Enabled = false;
-            promptJoin.Tcp.TargetHost = string.Empty;
-            promptJoin.Udp.TargetHost = string.Empty;
-            promptJoin.Tcp.TargetPort = 0;
-            promptJoin.Udp.TargetPort = 0;
             Check(BridgeConfigFile.Validate(promptJoin).Count == 0, "prompt-only join config should be valid");
             BridgeConfigFile.Save(path, promptJoin);
             BridgeSettings blankReloaded = BridgeConfigFile.Load(path);
-            Check(blankReloaded.Tcp.TargetHost == string.Empty && blankReloaded.Tcp.TargetPort == 0, "join target should stay empty");
-            Check(blankReloaded.Udp.TargetHost == string.Empty && blankReloaded.Udp.TargetPort == 0, "UDP join target should stay empty");
+            Check(blankReloaded.LastJoinHost == string.Empty && blankReloaded.LastJoinPort == 0, "join target should stay empty");
             promptJoin.SteamEnabled = false;
             Check(BridgeConfigFile.Validate(promptJoin).Count > 0, "a completely inactive configuration must be rejected");
 
@@ -872,12 +913,12 @@ internal static class Program
 
             BridgeSettings invalid = BridgeSettings.CreateDefault();
             invalid.Role = "join";
-            invalid.Tcp.TargetHost = "";
+            invalid.SteamPromptOnJoin = false;
             Check(BridgeConfigFile.Validate(invalid).Count > 0, "empty join target should be rejected");
             invalid = BridgeSettings.CreateDefault();
-            invalid.Tcp.Enabled = false;
+            invalid.ListenPort = 70000;
             invalid.SteamEnabled = true;
-            Check(BridgeConfigFile.Validate(invalid).Count > 0, "Steam adapter without TCP should be rejected");
+            Check(BridgeConfigFile.Validate(invalid).Count > 0, "bad listen port should be rejected");
             invalid.Role = "join";
             invalid.SteamPromptOnJoin = true;
             Check(BridgeConfigFile.Validate(invalid).Count == 0, "join prompt mode should work without TCP");
@@ -896,14 +937,14 @@ internal static class Program
             string path = Path.Combine(root, "slb_status.txt");
             File.WriteAllText(path, "SteamLanBridge 0.22.4\npid=1234\ntcp.active_connections=2\nudp.active_sessions=1\nsteam.adapter.connections=3\ntcp.bytes_forwarded=10\n");
             BridgeActivitySnapshot active = BridgeStatusReader.Read(path);
-            Check(active.TcpConnections == 2 && active.UdpSessions == 1 && active.SteamAdapterConnections == 3 && active.Pid == 1234, "status fields were not parsed");
+            Check(active.SteamAdapterConnections == 3 && active.Pid == 1234, "status fields were not parsed");
             Check(active.Version == "0.22.4", "status version was not parsed");
-            Check(active.IsActive && active.Describe().Contains(I18n.Format("TcpCount", 2), StringComparison.Ordinal), "active status summary incorrect");
+            Check(active.IsActive, "active status summary incorrect");
             Check(active.Describe().Contains(I18n.Format("SteamConnections", 3), StringComparison.Ordinal), "adapter connection summary incorrect");
             File.WriteAllText(path, "pid=1234\ntcp.active_connections=0\nudp.active_sessions=0\nsteam.adapter.connections=1\n");
             BridgeActivitySnapshot adapterOnly = BridgeStatusReader.Read(path);
             Check(adapterOnly.IsActive, "adapter-only status should be active");
-            File.WriteAllText(path, "pid=1234\ntcp.active_connections=0\nudp.active_sessions=0\n");
+            File.WriteAllText(path, "pid=1234\ntcp.active_connections=1\nudp.active_sessions=2\n");
             BridgeActivitySnapshot idle = BridgeStatusReader.Read(path);
             Check(!idle.IsActive, "idle status should not be active");
         }

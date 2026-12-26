@@ -86,43 +86,6 @@ std::vector<uint16_t> ParsePortList(const std::string& raw, bool& ok) {
     return ports;
 }
 
-bool ParseEndpoint(const std::map<std::string, std::string>& values,
-                   const std::string& prefix,
-                   Role role,
-                   BridgeEndpointConfig& out,
-                   std::string& error) {
-    const auto get = [&](const char* key, const std::string& fallback) {
-        const auto it = values.find(prefix + "." + key);
-        return it == values.end() ? fallback : it->second;
-    };
-    const auto fail = [&](const std::string& message) {
-        error = prefix + ": " + message;
-        return false;
-    };
-
-    if (!ParseBool(get("enabled", "false"), out.enabled)) return fail("enabled must be true/false");
-    if (!out.enabled) return true;
-
-    out.listen_host = get("listen_host", role == Role::Host ? "0.0.0.0" : "127.0.0.1");
-    out.target_host = get("target_host", role == Role::Host ? "127.0.0.1" : "");
-    if (out.listen_host.empty()) return fail("listen_host must not be empty");
-    if (out.target_host.empty()) return fail("target_host must not be empty");
-
-    if (!ParsePort(get("listen_port", ""), out.listen_port)) {
-        return fail("listen_port must be an integer in 1..65535");
-    }
-    if (!ParsePort(get("target_port", ""), out.target_port)) {
-        return fail("target_port must be an integer in 1..65535");
-    }
-    if (!ParseUint32(get("connect_timeout_ms", "3000"), 100, 60000, out.connect_timeout_ms)) {
-        return fail("connect_timeout_ms must be an integer in 100..60000");
-    }
-    if (!ParseUint32(get("idle_timeout_sec", "120"), 1, 86400, out.idle_timeout_sec)) {
-        return fail("idle_timeout_sec must be an integer in 1..86400");
-    }
-    return true;
-}
-
 }  // namespace
 
 const char* RoleName(Role role) {
@@ -174,11 +137,45 @@ std::wstring GetEnvWide(const wchar_t* name) {
     return value;
 }
 
+// Steam starts games out of process. Claim the manager's short-lived override once,
+// keeping the regular INI intact for subsequent launches, including desktop shortcuts.
+static bool TakeLaunchConfig(const std::wstring& path, std::string& contents) {
+    const auto pending = path + L".slb-launch";
+    HANDLE file = CreateFileW(pending.c_str(), GENERIC_READ | DELETE, 0, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    FILETIME written{}, now{};
+    GetSystemTimeAsFileTime(&now);
+    const auto ticks = [](FILETIME time) {
+        return (static_cast<uint64_t>(time.dwHighDateTime) << 32) | time.dwLowDateTime;
+    };
+    bool fresh = GetFileTime(file, nullptr, nullptr, &written) &&
+                 ticks(now) - ticks(written) <= 300ULL * 10000000;
+    LARGE_INTEGER size{};
+    DWORD count = 0;
+    bool claimed = false;
+    if (GetFileSizeEx(file, &size) && size.QuadPart > 0 && size.QuadPart <= 65536) {
+        contents.resize(static_cast<size_t>(size.QuadPart));
+        if (ReadFile(file, contents.data(), static_cast<DWORD>(contents.size()), &count, nullptr) &&
+            count == contents.size() && contents.rfind("# SteamLanBridge (GUI)", 0) == 0) {
+            FILE_DISPOSITION_INFO disposition{TRUE};
+            claimed = SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof(disposition)) != FALSE;
+        }
+    }
+    CloseHandle(file);
+    return fresh && claimed;
+}
+
 bool LoadConfigFile(const std::wstring& path, BridgeConfig& out, std::string& error) {
     out = BridgeConfig{};
     error.clear();
 
-    std::ifstream input(std::filesystem::path(path), std::ios::binary);
+    std::string launch_text;
+    out.single_launch = TakeLaunchConfig(path, launch_text);
+    std::istringstream launch(launch_text);
+    std::ifstream regular;
+    if (!out.single_launch) regular.open(std::filesystem::path(path), std::ios::binary);
+    std::istream& input = out.single_launch ? static_cast<std::istream&>(launch) : static_cast<std::istream&>(regular);
     if (!input) {
         error = "cannot open config file: " + WideToUtf8(path);
         return false;
@@ -271,9 +268,6 @@ bool LoadConfigFile(const std::wstring& path, BridgeConfig& out, std::string& er
         return false;
     }
 
-    if (!ParseEndpoint(values, "tcp", out.role, out.tcp, error)) return false;
-    if (!ParseEndpoint(values, "udp", out.role, out.udp, error)) return false;
-
     if (!ParseBool(get("detect.enabled", "true"), out.detection.enabled)) {
         error = "detect.enabled must be true/false";
         return false;
@@ -311,8 +305,25 @@ bool LoadConfigFile(const std::wstring& path, BridgeConfig& out, std::string& er
     out.log_file = JoinPathUtf8(out.config_dir, get("bridge.log_file", "slb.log"));
     out.status_file = JoinPathUtf8(out.config_dir, get("bridge.status_file", "slb_status.txt"));
 
-    const bool steam_enabled_explicit = values.find("steam.enabled") != values.end();
-    if (!ParseBool(get("steam.enabled", "true"), out.steam_enabled)) {
+    if (!ParseBool(get("diagnostics.enabled", "false"), out.diagnostics)) {
+        error = "diagnostics.enabled must be true/false";
+        return false;
+    }
+    if (out.diagnostics) {
+        out.steam_enabled = false;
+        out.steam_prompt_on_join = false;
+        out.detection.enabled = true;
+        out.ui_mode = "popup";
+        return true;
+    }
+
+    bool tcp_enabled = false;
+    if (!ParseBool(get("tcp.enabled", "false"), tcp_enabled)) {
+        error = "tcp.enabled must be true/false";
+        return false;
+    }
+    const bool join = out.role == Role::Join;
+    if (!ParseBool(get("steam.enabled", join || tcp_enabled ? "true" : "false"), out.steam_enabled)) {
         error = "steam.enabled must be true/false";
         return false;
     }
@@ -331,19 +342,27 @@ bool LoadConfigFile(const std::wstring& path, BridgeConfig& out, std::string& er
         error = "ui.mode must be overlay or popup";
         return false;
     }
-    const bool join_with_address_prompt = out.steam_enabled && out.role == Role::Join && out.steam_prompt_on_join;
-    if (!out.tcp.enabled && !out.udp.enabled && !out.detection.enabled && !join_with_address_prompt) {
-        error = "nothing to do: enable tcp, udp, detect or the Steam join prompt";
-        return false;
-    }
-    if (out.steam_enabled && !out.tcp.enabled && !join_with_address_prompt) {
-        if (steam_enabled_explicit) {
-            error = "steam.enabled requires tcp.enabled=true";
+    if (!out.steam_enabled) {
+        bool udp_enabled = false;
+        if (!ParseBool(get("udp.enabled", "false"), udp_enabled) || tcp_enabled || udp_enabled) {
+            error = "standalone forwarding is unsupported; use a Steam/EOS tunnel";
             return false;
         }
-        // Detect-only and UDP-only hosts do not use the default Steam adapter.
-        out.steam_enabled = false;
+        if (!out.detection.enabled) {
+            error = "enable the Steam/EOS tunnel or port detection";
+            return false;
+        }
         out.steam_prompt_on_join = false;
+    } else if (!join) {
+        out.listen_host = get("tcp.listen_host", "0.0.0.0");
+        if (!tcp_enabled || out.listen_host.empty() || !ParsePort(get("tcp.listen_port", ""), out.listen_port)) {
+            error = "host requires tcp.enabled=true, a listen_host and a listen_port in 1..65535";
+            return false;
+        }
+    } else if (!out.steam_prompt_on_join &&
+               (out.steam_last_join_host.empty() || out.steam_last_join_port == 0)) {
+        error = "fixed join requires steam.last_join_host and steam.last_join_port";
+        return false;
     }
     return true;
 }
@@ -366,25 +385,20 @@ bool WriteTextFileAtomically(const std::wstring& path, const std::string& text) 
 
 bool SaveConfigFile(const std::string& path, const BridgeConfig& config, std::string& error) {
     error.clear();
+    if (config.single_launch) return true;
     std::ostringstream output;
     const auto bool_text = [](bool value) { return value ? "true" : "false"; };
-    const auto write_endpoint = [&](const char* name, const BridgeEndpointConfig& endpoint) {
-        output << "[" << name << "]\n";
-        output << "enabled=" << bool_text(endpoint.enabled) << "\n";
-        output << "listen_host=" << endpoint.listen_host << "\n";
-        output << "listen_port=" << endpoint.listen_port << "\n";
-        output << "target_host=" << endpoint.target_host << "\n";
-        output << "target_port=" << endpoint.target_port << "\n";
-        output << "connect_timeout_ms=" << endpoint.connect_timeout_ms << "\n";
-        output << "idle_timeout_sec=" << endpoint.idle_timeout_sec << "\n";
-    };
     output << "[bridge]\n";
     output << "role=" << RoleName(config.role) << "\n";
     output << "log_level=" << config.log_level << "\n";
     output << "log_file=\"" << config.log_file << "\"\n";
     output << "status_file=\"" << config.status_file << "\"\n";
-    write_endpoint("tcp", config.tcp);
-    write_endpoint("udp", config.udp);
+    if (config.steam_enabled && config.role == Role::Host) {
+        output << "[tcp]\nenabled=true\n";
+        output << "listen_host=" << config.listen_host << "\n";
+        output << "listen_port=" << config.listen_port << "\n";
+    }
+    if (config.diagnostics) output << "[diagnostics]\nenabled=true\n";
     output << "[steam]\n";
     output << "enabled=" << bool_text(config.steam_enabled) << "\n";
     output << "prompt_on_join=" << bool_text(config.steam_prompt_on_join) << "\n";

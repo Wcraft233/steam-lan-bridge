@@ -11,16 +11,6 @@ enum class Role {
     Join,
 };
 
-struct BridgeEndpointConfig {
-    bool enabled = false;
-    std::string listen_host;
-    uint16_t listen_port = 0;
-    std::string target_host;
-    uint16_t target_port = 0;
-    uint32_t connect_timeout_ms = 3000;
-    uint32_t idle_timeout_sec = 120;
-};
-
 struct DetectionConfig {
     bool enabled = true;
     uint32_t interval_ms = 1000;
@@ -31,9 +21,11 @@ struct DetectionConfig {
 
 struct BridgeConfig {
     Role role = Role::Host;
-    BridgeEndpointConfig tcp;
-    BridgeEndpointConfig udp;
+    std::string listen_host = "0.0.0.0";
+    uint16_t listen_port = 30001;
     DetectionConfig detection;
+    bool diagnostics = false;
+    bool single_launch = false;
     bool steam_enabled = true;
     bool steam_prompt_on_join = true;
     std::string ui_mode = "popup";

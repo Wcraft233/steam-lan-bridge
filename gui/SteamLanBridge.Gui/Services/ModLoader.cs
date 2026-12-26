@@ -12,14 +12,21 @@ public sealed record ModLoaderInfo(ModLoaderKind Kind, string Name, string RootD
 
 public static class ModLoaderDetector
 {
-    public static ModLoaderInfo? Detect(GameEntry game)
-    {
-        if (string.IsNullOrWhiteSpace(game.ExecutablePath) || !File.Exists(game.ExecutablePath)) return null;
-        return Detect(Path.GetFullPath(game.ExecutablePath));
-    }
+    public static ModLoaderInfo? Detect(GameEntry game) => Available(game).FirstOrDefault();
 
-    public static ModLoaderInfo? Detect(string executablePath)
+    public static ModLoaderInfo? Detect(string executablePath) => Discover(executablePath).FirstOrDefault();
+
+    public static ModLoaderInfo[] Available(GameEntry game) =>
+        !game.CanInstall ? [] : Discover(game.ExecutablePath)
+            .Where(x => x.Kind != ModLoaderKind.UE4SS || game.Bitness == GameBitness.X64).ToArray();
+
+    public static ModLoaderInfo? Installed(GameEntry game) =>
+        Discover(game.ExecutablePath).FirstOrDefault(x => x.Name == game.LoaderName);
+
+    private static List<ModLoaderInfo> Discover(string executablePath)
     {
+        var loaders = new List<ModLoaderInfo>();
+        if (string.IsNullOrWhiteSpace(executablePath)) return loaders;
         string directory;
         try
         {
@@ -27,16 +34,16 @@ public static class ModLoaderDetector
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
-            return null;
+            return loaders;
         }
-        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory)) return null;
+        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory)) return loaders;
 
         string bepInEx = Path.Combine(directory, "BepInEx");
         if (File.Exists(Path.Combine(bepInEx, "core", "BepInEx.dll")) &&
             !File.Exists(Path.Combine(bepInEx, "core", "BepInEx.Core.dll")))
         {
-            return new ModLoaderInfo(ModLoaderKind.BepInEx5, "BepInEx 5", bepInEx,
-                Path.Combine(bepInEx, "plugins", "SteamLanBridge"));
+            loaders.Add(new ModLoaderInfo(ModLoaderKind.BepInEx5, "BepInEx 5", bepInEx,
+                Path.Combine(bepInEx, "plugins", "SteamLanBridge")));
         }
 
         string melonLoader = Path.Combine(directory, "MelonLoader");
@@ -53,8 +60,8 @@ public static class ModLoaderDetector
             }
             if (hasCore)
             {
-                return new ModLoaderInfo(ModLoaderKind.MelonLoader, "MelonLoader", melonLoader,
-                    Path.Combine(directory, "Mods", "SteamLanBridge"));
+                loaders.Add(new ModLoaderInfo(ModLoaderKind.MelonLoader, "MelonLoader", melonLoader,
+                    Path.Combine(directory, "Mods", "SteamLanBridge")));
             }
         }
 
@@ -67,10 +74,11 @@ public static class ModLoaderDetector
                  File.Exists(Path.Combine(ue4ss, "UE4SS.dll")) ||
                  File.Exists(Path.Combine(ue4ss, "ue4ss.dll"))))
             {
-                return new ModLoaderInfo(ModLoaderKind.UE4SS, "UE4SS", ue4ss,
-                    Path.Combine(ue4ss, "Mods", "SteamLanBridge"));
+                loaders.Add(new ModLoaderInfo(ModLoaderKind.UE4SS, "UE4SS", ue4ss,
+                    Path.Combine(ue4ss, "Mods", "SteamLanBridge")));
+                break;
             }
         }
-        return null;
+        return loaders;
     }
 }

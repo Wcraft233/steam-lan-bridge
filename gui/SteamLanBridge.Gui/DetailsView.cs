@@ -13,6 +13,10 @@ internal sealed class DetailsView : UserControl
     private readonly Label _bitnessBadge;
     private readonly PictureBox _engineIcon;
     private readonly PictureBox _antiCheatIcon;
+    private readonly FlowLayoutPanel _compatibilityLine;
+    private readonly PictureBox _compatibilityIcon;
+    private readonly Label _compatibilityLabel;
+    private readonly Button _advancedButton;
     private readonly ToolTip _toolTip = new();
     private readonly FlowLayoutPanel _versionPanel;
     private readonly PictureBox _versionIcon;
@@ -30,6 +34,8 @@ internal sealed class DetailsView : UserControl
     private int _iconDpi = -1;
 
     public event EventHandler? PrimaryActionRequested;
+    public event EventHandler? AdvancedRequested;
+    public event EventHandler? ProfileRequested;
     public event EventHandler? UpgradeRequested;
     public event EventHandler? OpenFolderRequested;
     public event EventHandler? UninstallRequested;
@@ -72,6 +78,14 @@ internal sealed class DetailsView : UserControl
         };
         _metaPanel.Controls.Add(_sourceLabel);
         _metaPanel.WrapContents = true;
+        _compatibilityLine = CreateIconLine(out _compatibilityIcon, out _compatibilityLabel);
+        _compatibilityLabel.ForeColor = Color.FromArgb(21, 125, 76);
+        _compatibilityIcon.Paint += DrawCompatibility;
+        foreach (Control element in new Control[] { _compatibilityLabel, _compatibilityIcon })
+        {
+            element.Cursor = Cursors.Hand;
+            element.Click += (_, _) => ProfileRequested?.Invoke(this, EventArgs.Empty);
+        }
         _versionPanel = CreateIconLine(out _versionIcon, out _versionLabel);
         _rule = new Panel { BackColor = Theme.Border, Height = 1 };
         _pathHeader = CreateFieldHeader();
@@ -79,6 +93,8 @@ internal sealed class DetailsView : UserControl
         _pathText = CreatePathBox();
         _installText = CreatePathBox();
         _primaryButton = CreateButton(primary: true);
+        _advancedButton = CreateButton();
+        _advancedButton.Click += (_, _) => AdvancedRequested?.Invoke(this, EventArgs.Empty);
         _upgradeButton = CreateButton();
         _openFolderButton = CreateButton();
         _uninstallButton = CreateButton();
@@ -93,10 +109,10 @@ internal sealed class DetailsView : UserControl
 
         _content.Controls.AddRange(new Control[]
         {
-            _emptyLabel, _nameLabel, _metaPanel, _versionPanel, _rule, _pathHeader,
+            _emptyLabel, _nameLabel, _metaPanel, _compatibilityLine, _versionPanel, _rule, _pathHeader,
             _installHeader, _pathText, _installText,
         });
-        _actions.Controls.AddRange([_primaryButton, _upgradeButton, _openFolderButton, _uninstallButton]);
+        _actions.Controls.AddRange([_primaryButton, _advancedButton, _upgradeButton, _openFolderButton, _uninstallButton]);
         _scroll.Controls.Add(_content);
         Controls.AddRange([_scroll, _actions]);
         _content.Resize += (_, _) => LayoutInfo();
@@ -105,6 +121,8 @@ internal sealed class DetailsView : UserControl
 
     public void ApplyLanguage()
     {
+        _advancedButton.Text = I18n.Get("AdvancedLaunch");
+        _compatibilityLabel.Text = _compatibilityIcon.AccessibleName = I18n.Get("ProfileAvailable");
         _pathHeader.Text = I18n.Get("Executable");
         _installHeader.Text = I18n.Get("InstallLocation");
         _pathText.AccessibleName = I18n.Get("ExecutablePath");
@@ -140,7 +158,7 @@ internal sealed class DetailsView : UserControl
             : GameLibraryQuery.SourceLabel(game.Source);
         _bitnessBadge.Text = game.Bitness switch
         {
-            GameBitness.X86 => "x86",
+            GameBitness.X86 => "Win32",
             GameBitness.X64 => "x64",
             GameBitness.Arm64 => "ARM64",
             _ => "?",
@@ -149,6 +167,13 @@ internal sealed class DetailsView : UserControl
         _engineIcon.AccessibleName = I18n.Format("Engine", game.EngineLabel);
         _toolTip.SetToolTip(_bitnessBadge, _bitnessBadge.AccessibleName);
         _toolTip.SetToolTip(_engineIcon, _engineIcon.AccessibleName);
+        var profile = Compatibility.Current.Match(game);
+        _compatibilityLine.Visible = profile != null;
+        string tip = profile == null ? "" : $"{profile.Name} · {profile.Transport} · {profile.Loader}";
+        _toolTip.SetToolTip(_compatibilityIcon, tip);
+        _toolTip.SetToolTip(_compatibilityLabel, tip);
+        _advancedButton.Visible = game.SupportedArchitecture;
+        _advancedButton.Enabled = game.CanInstall;
         _versionPanel.Visible = game.IsInstalled;
         _versionLabel.Text = I18n.Format("ModVersion", ModVersioning.Installed(game));
         _upgradeButton.Visible = game.IsInstalled && ModVersioning.IsUpgradeAvailable(game);
@@ -171,7 +196,7 @@ internal sealed class DetailsView : UserControl
         }
         else
         {
-            _primaryButton.Text = I18n.Get("InstallMod");
+            _primaryButton.Text = I18n.Get(game.SupportedArchitecture ? "InstallMod" : "Unsupported");
             _primaryButton.Enabled = game.CanInstall;
         }
         _primaryButton.AccessibleName = _primaryButton.Text;
@@ -193,7 +218,22 @@ internal sealed class DetailsView : UserControl
         int y = D(10);
         int gap = D(8);
         int height = Theme.ButtonHeight(_primaryButton, 38);
-        _primaryButton.SetBounds(x, y, width, height);
+        int advancedWidth = TextRenderer.MeasureText(_advancedButton.Text, _advancedButton.Font).Width + D(24);
+        int primaryWidth = TextRenderer.MeasureText(_primaryButton.Text, _primaryButton.Font).Width + D(44);
+        if (_game.SupportedArchitecture && primaryWidth + gap + advancedWidth <= width)
+        {
+            _primaryButton.SetBounds(x, y, width - gap - advancedWidth, height);
+            _advancedButton.SetBounds(x + width - advancedWidth, y, advancedWidth, height);
+        }
+        else
+        {
+            _primaryButton.SetBounds(x, y, width, height);
+            if (_game.SupportedArchitecture)
+            {
+                y += height + gap;
+                _advancedButton.SetBounds(x, y, width, height);
+            }
+        }
         y += height;
         if (_game.IsInstalled)
         {
@@ -218,7 +258,14 @@ internal sealed class DetailsView : UserControl
             }
             y += gap + height;
         }
-        _actions.Height = y + D(14);
+        int required = y + D(14);
+        if (_actions.Height != required)
+        {
+            _actions.Height = required;
+            // Re-dock the footer in this layout pass when a button row has wrapped.
+            base.OnLayout(e);
+            LayoutInfo();
+        }
     }
 
     private void LayoutInfo()
@@ -252,6 +299,13 @@ internal sealed class DetailsView : UserControl
             int titleHeight = _nameLabel.GetPreferredSize(new Size(width, 0)).Height;
             Place(_nameLabel, Math.Clamp(titleHeight, _nameLabel.Font.Height, _nameLabel.Font.Height * 2) + D(4), compact ? 3 : 7);
             Place(_metaPanel, _metaPanel.GetPreferredSize(new Size(width, 0)).Height + D(2), compact ? 4 : 8);
+            if (_compatibilityLine.Visible)
+            {
+                int remaining = width - _compatibilityIcon.Width - _compatibilityIcon.Margin.Horizontal
+                    - _compatibilityLabel.Margin.Horizontal;
+                _compatibilityLabel.MaximumSize = new Size(Math.Max(1, remaining), 0);
+                Place(_compatibilityLine, _compatibilityLine.GetPreferredSize(new Size(width, 0)).Height + D(2), 8);
+            }
             if (_game.IsInstalled)
                 Place(_versionPanel, _versionPanel.GetPreferredSize(new Size(width, 0)).Height + D(2), 8);
 
@@ -268,9 +322,24 @@ internal sealed class DetailsView : UserControl
         base.Dispose(disposing);
     }
 
+    private void DrawCompatibility(object? sender, PaintEventArgs e)
+    {
+        float size = _compatibilityIcon.Width;
+        var graphics = e.Graphics;
+        graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        graphics.ScaleTransform(size / 20f, size / 20f);
+        using var ring = new Pen(_compatibilityLabel.ForeColor, 1.9f);
+        using var fill = new SolidBrush(_compatibilityLabel.ForeColor);
+        graphics.DrawEllipse(ring, 1.6f, 1.6f, 16.8f, 16.8f);
+        graphics.DrawLine(ring, 10f, 5f, 10f, 11.5f);
+        graphics.FillEllipse(fill, 8.8f, 13f, 2.4f, 2.4f);
+    }
+
     private void UpdateIcons()
     {
         _iconDpi = DeviceDpi;
+        int badge = DpiScale.Dip(DeviceDpi, 18);
+        _compatibilityIcon.Size = new Size(badge, badge);
         string engineIconName = GameLibraryQuery.EngineIconName(_game?.EngineName);
         _engineIcon.Visible = engineIconName.Length > 0;
         if (engineIconName.Length > 0) SetPictureImage(_engineIcon, engineIconName);

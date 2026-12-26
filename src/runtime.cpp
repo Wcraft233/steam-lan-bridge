@@ -3,10 +3,9 @@
 #include "log.h"
 #include "net.h"
 #include "notify.h"
+#include "platform_abi.h"
 #include "overlay_ui.h"
 #include "steam_sns_adapter.h"
-#include "tcp_bridge.h"
-#include "udp_bridge.h"
 #include "ui_text.h"
 
 #include <windows.h>
@@ -100,6 +99,11 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
     }
 
     config_ = config;
+    if (config_.diagnostics) {
+        config_.steam_enabled = false;
+        config_.detection.enabled = true;
+        config_.ui_mode = "popup";
+    }
     ui::language = ui::ReadLanguage(config_.config_dir);
     InitLogger(config_.log_file, config_.log_level);
     SLB_LOG_INFO("SteamLanBridge %s starting (pid=%lu, role=%s)", SLB_VERSION,
@@ -115,8 +119,7 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
     }
     wsa_started_ = true;
 
-    local_ipv4_ = DetectLocalIPv4();
-    SLB_LOG_INFO("local IPv4 for direct display: %s", local_ipv4_.c_str());
+    if (config_.steam_enabled && config_.role == Role::Host) local_ipv4_ = DetectLocalIPv4();
 
     bool overlay_enabled = false;
     if (config_.ui_mode == "overlay") {
@@ -128,102 +131,30 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
         }
     }
 
-    const bool join_steam_prompt = config_.steam_enabled && config_.role == Role::Join && config_.steam_prompt_on_join;
-    if (!config_.tcp.enabled && !config_.udp.enabled && !config_.detection.enabled && !join_steam_prompt) {
-        error = "nothing to do: TCP, UDP and detection are all disabled";
-        SLB_LOG_ERROR("%s", error.c_str());
+    if (!config_.steam_enabled && !config_.detection.enabled) {
+        error = "enable the Steam/EOS tunnel or port detection";
         return false;
     }
 
-    auto stop_sns = [this]() {
-        if (sns_adapter_) {
-            sns_adapter_->Stop();
-            sns_adapter_.reset();
-        }
-        sns_host_port_ = 0;
-    };
-
-#if defined(_M_X64)
     if (config_.steam_enabled) {
         SteamSnsAdapter::Options sns_options;
         sns_options.host = config_.role == Role::Host;
-        sns_options.join_listen_port = sns_options.host ? 0 : config_.tcp.listen_port;
+        sns_options.listen_host = config_.listen_host;
         sns_options.prompt_on_join = config_.steam_prompt_on_join;
         sns_options.suggested_host = config_.steam_last_join_host;
         sns_options.suggested_port = config_.steam_last_join_port;
-        sns_options.host_listen_port = config_.tcp.listen_port;
+        sns_options.host_listen_port = config_.listen_port;
         sns_options.request_host_listen_port = [this](uint16_t port) { return RequestHostListenPort(port); };
         sns_options.remember_join_target = [this](const std::string& host, uint16_t port) {
             RememberJoinTarget(host, port);
         };
         sns_options.use_overlay_ui = overlay_enabled;
-        if (sns_options.host) {
-            sns_options.fallback_host = config_.tcp.target_host;
-            sns_options.fallback_port = config_.tcp.target_port;
-        }
         sns_adapter_ = std::make_unique<SteamSnsAdapter>();
-        uint16_t tunnel_port = 0;
-        if (!sns_adapter_->Start(sns_options, tunnel_port, error)) {
-            SLB_LOG_ERROR("Steam SNS adapter failed to start: %s", error.c_str());
+        if (!sns_adapter_->Start(sns_options, error)) {
+            SLB_LOG_ERROR("Steam/EOS adapter failed to start: %s", error.c_str());
             sns_adapter_.reset();
             return false;
         }
-        sns_host_port_ = sns_options.host ? tunnel_port : 0;
-        if (sns_options.host) {
-            SLB_LOG_INFO("Steam SNS adapter ready: host tunnel 127.0.0.1:%u", static_cast<unsigned>(tunnel_port));
-        } else if (sns_options.prompt_on_join) {
-            SLB_LOG_INFO("Steam SNS adapter ready: join with address prompt");
-        } else {
-            SLB_LOG_INFO("Steam SNS adapter ready: join via local TCP listener %u",
-                         static_cast<unsigned>(sns_options.join_listen_port));
-        }
-    }
-#else
-    if (config_.steam_enabled) {
-        SLB_LOG_INFO("Steam SNS adapter requires x64; continuing with the direct bridge");
-    }
-#endif
-
-    if (config_.tcp.enabled) {
-        TcpBridgeOptions options;
-        options.listen_host = config_.tcp.listen_host;
-        options.listen_port = config_.tcp.listen_port;
-        options.target_host = config_.tcp.target_host;
-        options.target_port = config_.tcp.target_port;
-        options.connect_timeout_ms = config_.tcp.connect_timeout_ms;
-        if (config_.steam_enabled && config_.role == Role::Host && sns_host_port_ != 0) {
-            options.target_host = "127.0.0.1";
-            options.target_port = sns_host_port_;
-        }
-        tcp_bridge_ = std::make_unique<TcpBridge>(options);
-        if (!tcp_bridge_->Start(error)) {
-            SLB_LOG_ERROR("TCP bridge failed to start: %s", error.c_str());
-            tcp_bridge_.reset();
-            stop_sns();
-            return false;
-        }
-        SLB_LOG_INFO("TCP bridge ready: %s -> %s", tcp_bridge_->ListenText().c_str(), tcp_bridge_->TargetText().c_str());
-    }
-
-    if (config_.udp.enabled) {
-        UdpBridgeOptions options;
-        options.listen_host = config_.udp.listen_host;
-        options.listen_port = config_.udp.listen_port;
-        options.target_host = config_.udp.target_host;
-        options.target_port = config_.udp.target_port;
-        options.idle_timeout_sec = config_.udp.idle_timeout_sec;
-        udp_bridge_ = std::make_unique<UdpBridge>(options);
-        if (!udp_bridge_->Start(error)) {
-            SLB_LOG_ERROR("UDP bridge failed to start: %s", error.c_str());
-            if (tcp_bridge_) {
-                tcp_bridge_->Stop();
-                tcp_bridge_.reset();
-            }
-            udp_bridge_.reset();
-            stop_sns();
-            return false;
-        }
-        SLB_LOG_INFO("UDP bridge ready: %s -> %s", udp_bridge_->ListenText().c_str(), udp_bridge_->TargetText().c_str());
     }
 
     RefreshDetector();
@@ -234,11 +165,7 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
         status_thread_ = std::thread([this] { StatusLoop(); });
     } catch (...) {
         running_.store(false);
-        if (tcp_bridge_) tcp_bridge_->Stop();
-        if (udp_bridge_) udp_bridge_->Stop();
-        tcp_bridge_.reset();
-        udp_bridge_.reset();
-        stop_sns();
+        sns_adapter_.reset();
         error = "could not start status thread";
         SLB_LOG_ERROR("%s", error.c_str());
         return false;
@@ -257,26 +184,11 @@ void BridgeRuntime::Stop() {
     if (!running_.exchange(false)) return;
     status_stop_.store(true);
     if (status_thread_.joinable()) status_thread_.join();
-    if (tcp_bridge_) {
-        tcp_bridge_->Stop();
-        SLB_LOG_INFO("TCP bridge stopped (connections=%llu, bytes=%llu)",
-                     static_cast<unsigned long long>(tcp_bridge_->AcceptedConnections()),
-                     static_cast<unsigned long long>(tcp_bridge_->BytesForwarded()));
-        tcp_bridge_.reset();
-    }
-    if (udp_bridge_) {
-        udp_bridge_->Stop();
-        SLB_LOG_INFO("UDP bridge stopped (datagrams=%llu, bytes=%llu)",
-                     static_cast<unsigned long long>(udp_bridge_->DatagramsForwarded()),
-                     static_cast<unsigned long long>(udp_bridge_->BytesForwarded()));
-        udp_bridge_.reset();
-    }
     if (sns_adapter_) {
         sns_adapter_->Stop();
         SLB_LOG_INFO("Steam SNS adapter stopped");
         sns_adapter_.reset();
     }
-    sns_host_port_ = 0;
     SLB_LOG_INFO("SteamLanBridge stopped");
     if (wsa_started_) {
         WSACleanup();
@@ -288,9 +200,7 @@ void BridgeRuntime::RefreshDetector() {
     detector_.reset();
     if (!config_.detection.enabled) return;
     auto exclude = config_.detection.exclude_ports;
-    if (tcp_bridge_) exclude.push_back(tcp_bridge_->BoundPort());
-    if (udp_bridge_) exclude.push_back(udp_bridge_->BoundPort());
-    if (sns_host_port_ != 0) exclude.push_back(sns_host_port_);
+    if (sns_adapter_ && config_.role == Role::Host) exclude.push_back(config_.listen_port);
     detector_ = std::make_unique<SocketDetector>(std::move(exclude), config_.detection.min_port, config_.detection.max_port);
 }
 
@@ -300,58 +210,19 @@ std::string BridgeRuntime::BuildStatus(const DetectionSnapshot& snapshot) const 
     out << "updated=" << LocalTimestamp() << "\n";
     out << "pid=" << GetCurrentProcessId() << "\n";
     out << "role=" << RoleName(config_.role) << "\n";
-    out << "bridge.mode=direct-connect\n";
+    out << "bridge.mode=" << (config_.diagnostics ? "diagnostic" : sns_adapter_ ? "p2p" : "detect") << "\n";
     out << "config=" << config_.config_path << "\n";
     out << "steam.adapter=";
-    if (config_.steam_enabled && sns_adapter_) {
-        out << (config_.role == Role::Host ? "host" : "join") << "\n";
+    if (sns_adapter_) {
+        out << RoleName(config_.role) << "\n";
         out << "steam.adapter.connections=" << sns_adapter_->ConnectionCount() << "\n";
-    } else if (config_.steam_enabled) {
-        out << "unsupported\n";
+        if (config_.role == Role::Host) {
+            const auto& host = config_.listen_host == "0.0.0.0" ? local_ipv4_ : config_.listen_host;
+            out << "tunnel.listen=" << config_.listen_host << ":" << config_.listen_port << "\n";
+            out << "tunnel.address=" << host << ":" << config_.listen_port << "\n";
+        }
     } else {
         out << "disabled\n";
-    }
-
-    if (tcp_bridge_) {
-        out << "tcp.enabled=true\n";
-        out << "tcp.listen=" << tcp_bridge_->ListenText() << "\n";
-        out << "tcp.target=" << tcp_bridge_->TargetText() << "\n";
-        out << "tcp.bound_port=" << tcp_bridge_->BoundPort() << "\n";
-        out << "tcp.active_connections=" << tcp_bridge_->ActiveConnections() << "\n";
-        out << "tcp.total_connections=" << tcp_bridge_->AcceptedConnections() << "\n";
-        out << "tcp.bytes_forwarded=" << tcp_bridge_->BytesForwarded() << "\n";
-    } else {
-        out << "tcp.enabled=false\n";
-    }
-
-    if (udp_bridge_) {
-        out << "udp.enabled=true\n";
-        out << "udp.listen=" << udp_bridge_->ListenText() << "\n";
-        out << "udp.target=" << udp_bridge_->TargetText() << "\n";
-        out << "udp.bound_port=" << udp_bridge_->BoundPort() << "\n";
-        out << "udp.active_sessions=" << udp_bridge_->ActiveSessions() << "\n";
-        out << "udp.datagrams_forwarded=" << udp_bridge_->DatagramsForwarded() << "\n";
-        out << "udp.bytes_forwarded=" << udp_bridge_->BytesForwarded() << "\n";
-    } else {
-        out << "udp.enabled=false\n";
-    }
-
-    if (config_.role == Role::Join) {
-        if (tcp_bridge_) out << "direct.tcp=" << tcp_bridge_->TargetText() << "\n";
-        if (udp_bridge_) out << "direct.udp=" << udp_bridge_->TargetText() << "\n";
-    } else {
-        if (tcp_bridge_) {
-            const bool wildcard = config_.tcp.listen_host == "0.0.0.0";
-            out << "direct.tcp="
-                << (wildcard ? local_ipv4_ + ":" + std::to_string(tcp_bridge_->BoundPort()) : tcp_bridge_->ListenText())
-                << "\n";
-        }
-        if (udp_bridge_) {
-            const bool wildcard = config_.udp.listen_host == "0.0.0.0";
-            out << "direct.udp="
-                << (wildcard ? local_ipv4_ + ":" + std::to_string(udp_bridge_->BoundPort()) : udp_bridge_->ListenText())
-                << "\n";
-        }
     }
 
     out << "detection.enabled=" << (config_.detection.enabled ? "true" : "false") << "\n";
@@ -365,13 +236,6 @@ std::string BridgeRuntime::BuildStatus(const DetectionSnapshot& snapshot) const 
             << " UDP:" << (snapshot.UdpSeen() ? "yes" : "no") << "\n";
     }
 
-    const uint64_t tcp_activity = tcp_bridge_ ? tcp_bridge_->BytesForwarded() : 0;
-    const uint64_t udp_activity = udp_bridge_ ? udp_bridge_->BytesForwarded() : 0;
-    out << "forwarded.active_protocols=";
-    if (tcp_activity > 0) out << "TCP ";
-    if (udp_activity > 0) out << "UDP ";
-    if (tcp_activity == 0 && udp_activity == 0) out << "(no traffic yet)";
-    out << "\n";
     return out.str();
 }
 
@@ -386,8 +250,9 @@ void BridgeRuntime::WriteStatusFile(const DetectionSnapshot& snapshot) {
 }
 
 void BridgeRuntime::StatusLoop() {
+    std::string last_observation;
     while (!status_stop_.load()) {
-        overlay::PollBackends();
+        if (config_.ui_mode == "overlay" && !config_.diagnostics) overlay::PollBackends();
         if (pending_join_set_.exchange(false)) {
             std::string join_host;
             uint16_t join_port = 0;
@@ -411,33 +276,36 @@ void BridgeRuntime::StatusLoop() {
                 std::lock_guard<std::mutex> lock(pending_host_port_mutex_);
                 port = pending_host_listen_port_;
             }
-            if (port != 0 && tcp_bridge_ && port != config_.tcp.listen_port) {
-                TcpBridgeOptions options;
-                options.listen_host = config_.tcp.listen_host;
-                options.listen_port = port;
-                options.target_host = "127.0.0.1";
-                options.target_port = sns_host_port_;
-                options.connect_timeout_ms = config_.tcp.connect_timeout_ms;
-                auto new_bridge = std::make_unique<TcpBridge>(options);
+            if (port != 0 && sns_adapter_ && config_.role == Role::Host && port != config_.listen_port) {
                 std::string bridge_error;
-                if (new_bridge->Start(bridge_error)) {
-                    tcp_bridge_->Stop();
-                    tcp_bridge_ = std::move(new_bridge);
-                    config_.tcp.listen_port = port;
+                if (sns_adapter_->ChangeHostPort(port, bridge_error)) {
+                    config_.listen_port = port;
                     RefreshDetector();
                     std::string save_error;
                     if (!SaveConfigFile(config_.config_path, config_, save_error)) {
                         SLB_LOG_WARN("could not save host listen port: %s", save_error.c_str());
                     }
-                    SLB_LOG_INFO("TCP bridge listening port updated to %u", static_cast<unsigned>(port));
+                    SLB_LOG_INFO("Tunnel listening port updated to %u", static_cast<unsigned>(port));
                 } else {
-                    SLB_LOG_WARN("could not change TCP listen port to %u: %s", static_cast<unsigned>(port),
+                    SLB_LOG_WARN("could not change tunnel listen port to %u: %s", static_cast<unsigned>(port),
                                  bridge_error.c_str());
                 }
             }
         }
         DetectionSnapshot snapshot;
         if (config_.detection.enabled && detector_) snapshot = detector_->Poll();
+        if (config_.diagnostics) {
+            std::ostringstream report;
+            report << "Steam=" << (GetModuleHandleW(kSteamApiLibrary) != nullptr)
+                   << " EOS=" << (GetModuleHandleW(kEosLibrary) != nullptr)
+                   << " TCPListeners=" << snapshot.tcp_listeners.size()
+                   << " TCPConnections=" << snapshot.tcp_other_connections
+                   << " UDPBindings=" << snapshot.udp_ports.size();
+            if (report.str() != last_observation) {
+                last_observation = report.str();
+                SLB_LOG_INFO("SLB-DIAG BridgeRuntime.StatusLoop > SocketDetector.Poll > %s", last_observation.c_str());
+            }
+        }
         WriteStatusFile(snapshot);
 
         const auto interval = std::chrono::milliseconds(config_.detection.enabled ? config_.detection.interval_ms : 1000);

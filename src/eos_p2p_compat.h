@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace slb::eos {
@@ -14,95 +15,83 @@ constexpr int32_t kNetworkRelayed = 2;
 constexpr int32_t kSocketIdApiVersion = 1;
 constexpr size_t kProductUserIdMaxLength = 256;
 
-#if defined(_M_X64)
-#define SLB_EOS_ASSERT_SIZE(type, size) static_assert(sizeof(type) == size)
-#else
-#define SLB_EOS_ASSERT_SIZE(type, size) static_assert(true)
-#endif
+// EOS uses the platform's pointer size. Let the compiler align pointers and
+// tail padding, and verify both SDK layouts below.
+#pragma pack(push, 8)
+constexpr bool kWin32 = sizeof(void*) == 4;
 
 struct EosSocketId {
     int32_t ApiVersion;
     char SocketName[33];
     uint8_t padding[3];
 };
-SLB_EOS_ASSERT_SIZE(EosSocketId, 40);
+static_assert(sizeof(EosSocketId) == 40);
 
 struct EosSendPacketOptions {
     int32_t ApiVersion;
-    int32_t padding0;
     void* LocalUserId;
     void* RemoteUserId;
     const EosSocketId* SocketId;
     uint8_t Channel;
-    uint8_t padding1[3];
     uint32_t DataLengthBytes;
     const void* Data;
     int32_t bAllowDelayedDelivery;
     int32_t Reliability;
     int32_t bDisableAutoAcceptConnection;
-    int32_t padding2;
 };
-SLB_EOS_ASSERT_SIZE(EosSendPacketOptions, 64);
+static_assert(sizeof(EosSendPacketOptions) == (kWin32 ? 40 : 64));
 
 struct EosGetNextReceivedPacketSizeOptions {
     int32_t ApiVersion;
-    int32_t padding0;
     void* LocalUserId;
     const uint8_t* RequestedChannel;
 };
-SLB_EOS_ASSERT_SIZE(EosGetNextReceivedPacketSizeOptions, 24);
+static_assert(sizeof(EosGetNextReceivedPacketSizeOptions) == (kWin32 ? 12 : 24));
 
 struct EosReceivePacketOptions {
     int32_t ApiVersion;
-    int32_t padding0;
     void* LocalUserId;
     uint32_t MaxDataSizeBytes;
-    uint32_t padding1;
     const uint8_t* RequestedChannel;
 };
-SLB_EOS_ASSERT_SIZE(EosReceivePacketOptions, 32);
+static_assert(sizeof(EosReceivePacketOptions) == (kWin32 ? 16 : 32));
 
 struct EosAddNotifyPeerConnectionRequestOptions {
     int32_t ApiVersion;
-    int32_t padding0;
     void* LocalUserId;
     const EosSocketId* SocketId;
 };
-SLB_EOS_ASSERT_SIZE(EosAddNotifyPeerConnectionRequestOptions, 24);
+static_assert(sizeof(EosAddNotifyPeerConnectionRequestOptions) == (kWin32 ? 12 : 24));
 
 struct EosAcceptConnectionOptions {
     int32_t ApiVersion;
-    int32_t padding0;
     void* LocalUserId;
     void* RemoteUserId;
     const EosSocketId* SocketId;
 };
-SLB_EOS_ASSERT_SIZE(EosAcceptConnectionOptions, 32);
+static_assert(sizeof(EosAcceptConnectionOptions) == (kWin32 ? 16 : 32));
 
 struct EosCloseConnectionOptions {
     int32_t ApiVersion;
-    int32_t padding0;
     void* LocalUserId;
     void* RemoteUserId;
     const EosSocketId* SocketId;
 };
-SLB_EOS_ASSERT_SIZE(EosCloseConnectionOptions, 32);
+static_assert(sizeof(EosCloseConnectionOptions) == (kWin32 ? 16 : 32));
 
 struct EosCloseConnectionsOptions {
     int32_t ApiVersion;
-    int32_t padding0;
     void* LocalUserId;
     const EosSocketId* SocketId;
 };
-SLB_EOS_ASSERT_SIZE(EosCloseConnectionsOptions, 24);
+static_assert(sizeof(EosCloseConnectionsOptions) == (kWin32 ? 12 : 24));
 
 struct EosAddNotifyPeerConnectionEstablishedOptions {
     int32_t ApiVersion;
-    int32_t padding0;
     void* LocalUserId;
     const EosSocketId* SocketId;
 };
-SLB_EOS_ASSERT_SIZE(EosAddNotifyPeerConnectionEstablishedOptions, 24);
+static_assert(sizeof(EosAddNotifyPeerConnectionEstablishedOptions) == (kWin32 ? 12 : 24));
 
 struct EosIncomingConnectionRequestInfo {
     void* ClientData;
@@ -110,7 +99,7 @@ struct EosIncomingConnectionRequestInfo {
     void* RemoteUserId;
     const EosSocketId* SocketId;
 };
-SLB_EOS_ASSERT_SIZE(EosIncomingConnectionRequestInfo, 32);
+static_assert(sizeof(EosIncomingConnectionRequestInfo) == (kWin32 ? 16 : 32));
 
 struct EosPeerConnectionEstablishedInfo {
     void* ClientData;
@@ -120,6 +109,12 @@ struct EosPeerConnectionEstablishedInfo {
     int32_t ConnectionType;
     int32_t NetworkType;
 };
-SLB_EOS_ASSERT_SIZE(EosPeerConnectionEstablishedInfo, 40);
+static_assert(sizeof(EosPeerConnectionEstablishedInfo) == (kWin32 ? 24 : 40));
+
+static_assert(offsetof(EosSendPacketOptions, LocalUserId) == (kWin32 ? 4 : 8));
+static_assert(offsetof(EosSendPacketOptions, Channel) == (kWin32 ? 16 : 32));
+static_assert(offsetof(EosSendPacketOptions, Data) == (kWin32 ? 24 : 40));
+static_assert(offsetof(EosReceivePacketOptions, RequestedChannel) == (kWin32 ? 12 : 24));
+#pragma pack(pop)
 
 }  // namespace slb::eos

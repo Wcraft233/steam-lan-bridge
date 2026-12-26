@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(SteamLanBridge VERSION 0.23.0 LANGUAGES C CXX)
+project(SteamLanBridge VERSION 0.24.0 LANGUAGES C CXX)
 
 if(NOT WIN32)
     message(FATAL_ERROR "SteamLanBridge targets Windows only.")
@@ -40,8 +40,6 @@ add_library(slb_core STATIC
     src/overlay_ui.cpp
     src/runtime.cpp
     src/steam_sns_adapter.cpp
-    src/tcp_bridge.cpp
-    src/udp_bridge.cpp
     third_party/minhook/src/buffer.c
     third_party/minhook/src/hook.c
     third_party/minhook/src/trampoline.c
@@ -91,6 +89,14 @@ if(SLB_BUILD_TESTS)
     slb_target_defaults(slb_tests)
     target_link_libraries(slb_tests PRIVATE slb_core)
     add_test(NAME slb_tests COMMAND slb_tests)
+
+    add_executable(slb_tunnel_peer tests/tunnel_peer.cpp)
+    slb_target_defaults(slb_tunnel_peer)
+    target_include_directories(slb_tunnel_peer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/minhook/include")
+    target_link_libraries(slb_tunnel_peer PRIVATE slb_core)
+    add_test(NAME slb_tunnel_roundtrip
+        COMMAND powershell -NoProfile -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/tunnel_roundtrip.ps1"
+            -HostExe "$<TARGET_FILE:slb_tunnel_peer>" -JoinExe "$<TARGET_FILE:slb_tunnel_peer>")
 
     add_executable(slb_test_target tests/slb_test_target.cpp)
     slb_target_defaults(slb_test_target)

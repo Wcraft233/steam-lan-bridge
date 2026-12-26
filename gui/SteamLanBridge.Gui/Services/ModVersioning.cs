@@ -11,7 +11,7 @@ public static class ModVersioning
 
     public static bool IsUpgradeAvailable(GameEntry game)
     {
-        if (!game.IsInstalled) return false;
+        if (!game.IsInstalled || !game.SupportedArchitecture) return false;
         if (string.IsNullOrWhiteSpace(game.InstalledVersion)) return true;
         if (Version.TryParse(game.InstalledVersion, out Version? installed) && Version.TryParse(Current, out Version? current))
         {

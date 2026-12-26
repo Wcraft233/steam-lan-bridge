@@ -1,14 +1,12 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace slb::steam_sns {
 
-#if defined(_M_X64)
-#define SLB_SNS_ASSERT_SIZE(type, size) static_assert(sizeof(type) == size)
-#else
-#define SLB_SNS_ASSERT_SIZE(type, size) static_assert(true)
-#endif
+// Steamworks for Windows uses pack(8), except for the two packed network identifiers.
+#pragma pack(push, 8)
 
 using HSteamNetConnection = uint32_t;
 using HSteamListenSocket = uint32_t;
@@ -36,6 +34,7 @@ enum ConnectionState : int32_t {
     k_ESteamNetworkingConnectionState_ProblemDetectedLocally = 5,
 };
 
+#pragma pack(push, 1)
 struct SteamNetworkingIPAddr {
     union {
         uint8_t m_ipv6[16];
@@ -47,9 +46,8 @@ struct SteamNetworkingIPAddr {
         } m_ipv4;
     };
     uint16_t m_port;
-    uint8_t padding_[6];
 };
-SLB_SNS_ASSERT_SIZE(SteamNetworkingIPAddr, 24);
+static_assert(sizeof(SteamNetworkingIPAddr) == 18);
 
 struct SteamNetworkingIdentity {
     int32_t m_eType;
@@ -60,7 +58,8 @@ struct SteamNetworkingIdentity {
         uint32_t m_reserved[32];
     };
 };
-SLB_SNS_ASSERT_SIZE(SteamNetworkingIdentity, 136);
+static_assert(sizeof(SteamNetworkingIdentity) == 136);
+#pragma pack(pop)
 
 struct SteamNetConnectionInfo_t {
     SteamNetworkingIdentity m_identityRemote;
@@ -77,7 +76,9 @@ struct SteamNetConnectionInfo_t {
     int32_t m_nFlags;
     uint32_t reserved[63];
 };
-SLB_SNS_ASSERT_SIZE(SteamNetConnectionInfo_t, 712);
+static_assert(sizeof(SteamNetConnectionInfo_t) == 696);
+static_assert(offsetof(SteamNetConnectionInfo_t, m_addrRemote) == 148);
+static_assert(offsetof(SteamNetConnectionInfo_t, m_eState) == 176);
 
 struct SteamNetConnectionRealTimeLaneStatus_t {
     int32_t m_cbPendingUnreliable;
@@ -87,7 +88,7 @@ struct SteamNetConnectionRealTimeLaneStatus_t {
     SteamNetworkingMicroseconds m_usecQueueTime;
     uint32_t reserved[10];
 };
-SLB_SNS_ASSERT_SIZE(SteamNetConnectionRealTimeLaneStatus_t, 64);
+static_assert(sizeof(SteamNetConnectionRealTimeLaneStatus_t) == 64);
 
 struct SteamNetConnectionRealTimeStatus_t {
     ConnectionState m_eState;
@@ -106,7 +107,7 @@ struct SteamNetConnectionRealTimeStatus_t {
     int32_t m_usecMaxJitter;
     uint32_t reserved[15];
 };
-SLB_SNS_ASSERT_SIZE(SteamNetConnectionRealTimeStatus_t, 120);
+static_assert(sizeof(SteamNetConnectionRealTimeStatus_t) == 120);
 
 struct SteamNetworkingMessage_t {
     void* m_pData;
@@ -124,14 +125,19 @@ struct SteamNetworkingMessage_t {
     uint16_t m_idxLane;
     uint16_t _pad1__;
 };
-SLB_SNS_ASSERT_SIZE(SteamNetworkingMessage_t, 216);
+static_assert(sizeof(SteamNetworkingMessage_t) == (sizeof(void*) == 4 ? 208 : 216));
+static_assert(offsetof(SteamNetworkingMessage_t, m_identityPeer) == sizeof(void*) + 8);
+static_assert(offsetof(SteamNetworkingMessage_t, m_pfnFreeData) == 176);
+static_assert(offsetof(SteamNetworkingMessage_t, m_nChannel) == 176 + 2 * sizeof(void*));
 
 struct SteamNetConnectionStatusChangedCallback_t {
     HSteamNetConnection m_hConn;
     SteamNetConnectionInfo_t m_info;
     ConnectionState m_eOldState;
 };
-SLB_SNS_ASSERT_SIZE(SteamNetConnectionStatusChangedCallback_t, 728);
+static_assert(sizeof(SteamNetConnectionStatusChangedCallback_t) == 712);
+static_assert(offsetof(SteamNetConnectionStatusChangedCallback_t, m_info) == 8);
+static_assert(offsetof(SteamNetConnectionStatusChangedCallback_t, m_eOldState) == 704);
 
 struct LegacySessionState {
     uint8_t m_bConnectionActive;
@@ -144,7 +150,9 @@ struct LegacySessionState {
     uint16_t m_nRemotePort;
     uint16_t padding_;
 };
-SLB_SNS_ASSERT_SIZE(LegacySessionState, 20);
+static_assert(sizeof(LegacySessionState) == 20);
+
+#pragma pack(pop)
 
 // Slot indices for ISteamNetworkingSockets (v012). Methods are appended in
 // later interface versions, so these indices remain valid for existing calls.

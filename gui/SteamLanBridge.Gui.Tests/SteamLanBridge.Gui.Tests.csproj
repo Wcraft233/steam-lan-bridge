@@ -1,14 +1,18 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <!-- Linked PEAK source also builds with the Windows .NET Framework C# compiler.
+         Test files enable nullable analysis individually. -->
+    <Nullable>disable</Nullable>
+    <DefineConstants>$(DefineConstants);TRANSPORT_TEST</DefineConstants>
     <OutputType>Exe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
-    <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>SteamLanBridge.Gui.Tests</RootNamespace>
     <AssemblyName>SteamLanBridge.Gui.Tests</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../integrations/Peak/Peak.cs" Link="SnapshotRoom.cs" />
     <ProjectReference Include="..\SteamLanBridge.Gui\SteamLanBridge.Gui.csproj" />
   </ItemGroup>
 </Project>

@@ -46,6 +46,13 @@ jobs:
           SLB_LAUNCHER_SILENT: "1"
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File tests/injection_smoke.ps1 -BinDir "build/bin/Release"
 
+      - name: Upload tunnel test peer
+        uses: actions/upload-artifact@v4
+        with:
+          name: tunnel-peer-${{ matrix.arch }}
+          path: build/bin/Release/slb_tunnel_peer.exe
+          if-no-files-found: error
+
       - name: Package
         shell: pwsh
         run: |
@@ -85,6 +92,20 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
+
+      - name: Download tunnel test peers
+        uses: actions/download-artifact@v4
+        with:
+          path: dist/peers
+          pattern: tunnel-peer-*
+
+      - name: Test Win32 and x64 interoperability
+        shell: pwsh
+        run: |
+          $x86 = "dist/peers/tunnel-peer-Win32/slb_tunnel_peer.exe"
+          $x64 = "dist/peers/tunnel-peer-x64/slb_tunnel_peer.exe"
+          ./tests/tunnel_roundtrip.ps1 -HostExe $x86 -JoinExe $x64
+          ./tests/tunnel_roundtrip.ps1 -HostExe $x64 -JoinExe $x86
 
       - name: Download payload archives
         uses: actions/download-artifact@v4
@@ -182,7 +203,7 @@ jobs:
             if (Test-Path "docs/INTEGRATIONS.md") { Copy-Item "docs/INTEGRATIONS.md" $stage }
             Compress-Archive -Path "$stage/*" -DestinationPath "dist/SteamLanBridge-BepInEx5-$arch.zip" -Force
             Get-FileHash "dist/SteamLanBridge-BepInEx5-$arch.zip" -Algorithm SHA256 | ForEach-Object {
-            "$($_.Hash)  SteamLanBridge-BepInEx5-$arch.zip" | Out-File -Encoding ascii "dist/SteamLanBridge-BepInEx5-$arch.zip.sha256"
+              "$($_.Hash)  SteamLanBridge-BepInEx5-$arch.zip" | Out-File -Encoding ascii "dist/SteamLanBridge-BepInEx5-$arch.zip.sha256"
             }
           }
           $melonDll = "dist/melon-build/SteamLanBridge.MelonLoader.dll"
@@ -232,6 +253,7 @@ jobs:
             New-Item -ItemType Directory -Force -Path $loaderDir | Out-Null
             Copy-Item "dist/bepinex-build/SteamLanBridge.BepInEx5.dll" $loaderDir
             Copy-Item "dist/melon-build/SteamLanBridge.MelonLoader.dll" $loaderDir
+            if ($arch -ne "x64") { continue }
             $ueDest = Join-Path $loaderDir "ue4ss/SteamLanBridge"
             New-Item -ItemType Directory -Force -Path $ueDest | Out-Null
             Copy-Item "integrations/ue4ss/SteamLanBridge/*" $ueDest -Recurse -Force
@@ -270,6 +292,12 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Check out release notes
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/releases
+          persist-credentials: false
+
       - name: Download all archives
         uses: actions/download-artifact@v4
         with:
@@ -286,5 +314,6 @@ jobs:
           files: |
             release-assets/*.zip
             release-assets/*.sha256
+          body_path: ${{ hashFiles(format('.github/releases/{0}.md', github.ref_name)) != '' && format('.github/releases/{0}.md', github.ref_name) || '' }}
           generate_release_notes: true
           fail_on_unmatched_files: true

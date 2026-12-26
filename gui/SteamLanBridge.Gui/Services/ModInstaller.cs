@@ -3,7 +3,9 @@ using System.Text;
 
 namespace SteamLanBridge.Gui;
 
-public static class ModInstaller
+public readonly record struct LaunchOptions(bool Diagnostics = false, bool SkipCompatibility = false);
+
+public static partial class ModInstaller
 {
     public const string DllFileName = "SteamLanBridge.dll";
     public const string LauncherFileName = "slb_launch.exe";
@@ -41,7 +43,7 @@ public static class ModInstaller
             ? string.Empty
             : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(game.ExecutablePath))!, AutoInjectPointerFileName);
 
-    public static void PrepareRuntimeConfig(GameEntry game)
+    public static void PrepareRuntimeConfig(GameEntry game, LaunchOptions options = default)
     {
         if (!game.IsInstalled || string.IsNullOrWhiteSpace(game.InstallDir))
         {
@@ -49,28 +51,42 @@ public static class ModInstaller
         }
         BridgeSettings settings = BridgeConfigFile.Load(game.ConfigPath);
         settings.Role = "host";
-        settings.SteamEnabled = true;
+        GameProfile? profile = options.SkipCompatibility ? null : Compatibility.Current.Match(game);
+        bool peak = Compatibility.IsPeak(game) && !options.SkipCompatibility && game.LoaderName == "BepInEx 5";
+        settings.DiagnosticMode = options.Diagnostics;
+        settings.SkipCompatibility = options.SkipCompatibility;
+        settings.SteamEnabled = !options.Diagnostics && !peak;
+        settings.PeakDirect = peak && game.PeakDirect && !options.Diagnostics;
+        settings.PeakAddress = game.PeakAddress;
+        settings.PeakPort = game.PeakPort;
+        if (!settings.SteamEnabled) settings.DetectEnabled = true;
+        if (options.SkipCompatibility) settings.DetectIntervalMs = 1000;
+        else if (profile != null) settings.DetectIntervalMs = profile.IntervalMs;
+        if (options.Diagnostics) settings.LogLevel = "info";
         settings.SteamPromptOnJoin = true;
-        settings.Tcp.Enabled = true;
-        settings.Udp.Enabled = false;
-        if (string.IsNullOrWhiteSpace(settings.Tcp.ListenHost)) settings.Tcp.ListenHost = "0.0.0.0";
-        if (settings.Tcp.ListenPort < 1) settings.Tcp.ListenPort = 30001;
-        if (string.IsNullOrWhiteSpace(settings.Tcp.TargetHost)) settings.Tcp.TargetHost = "127.0.0.1";
-        if (settings.Tcp.TargetPort < 1) settings.Tcp.TargetPort = 27015;
+        if (string.IsNullOrWhiteSpace(settings.ListenHost)) settings.ListenHost = "0.0.0.0";
         settings.UiMode = game.EngineName.StartsWith("Unity", StringComparison.OrdinalIgnoreCase) ||
                           string.Equals(game.EngineName, "Unreal Engine", StringComparison.OrdinalIgnoreCase)
             ? "overlay"
             : "popup";
+        if (profile is { Ui: "popup" or "overlay" }) settings.UiMode = profile.Ui;
+        if (peak || options.Diagnostics) settings.UiMode = "popup";
         settings.LogFile = Path.Combine(game.InstallDir!, "slb.log");
         settings.StatusFile = Path.Combine(game.InstallDir!, "slb_status.txt");
-        BridgeConfigFile.Save(game.ConfigPath, settings);
+        if (options == default) {
+            if (File.Exists(game.LaunchConfigPath)) File.Delete(game.LaunchConfigPath);
+            BridgeConfigFile.Save(game.ConfigPath, settings);
+        } else {
+            BridgeConfigFile.Save(game.LaunchConfigPath, settings);
+        }
     }
 
-    public static void Install(GameEntry game, string payloadRoot, string installsRoot)
+    public static void Install(GameEntry game, string payloadRoot, string installsRoot, ModLoaderKind? method = null)
     {
         if (!game.IsAvailable) throw new InvalidOperationException(I18n.Get("AddAgain"));
         string arch = PayloadArch(game.Bitness);
-        if (arch.Length == 0) throw new InvalidOperationException(I18n.Get("ArchSupport"));
+        if (arch.Length == 0 || PeInspector.Inspect(game.ExecutablePath) != game.Bitness)
+            throw new InvalidOperationException(I18n.Get("ArchSupport"));
 
         string sourceDirectory = Path.Combine(payloadRoot, arch);
         string dllSource = Path.Combine(sourceDirectory, DllFileName);
@@ -81,7 +97,10 @@ public static class ModInstaller
             throw new FileNotFoundException(I18n.Format("MissingPayload", arch));
         }
 
-        ModLoaderInfo? loader = ModLoaderDetector.Detect(game);
+        if (game.IsInstalled && !string.IsNullOrEmpty(game.LoaderName)) method ??= InstalledMethod(game);
+        ModLoaderInfo? loader = method.HasValue ? ResolveMethod(game, method.Value) : ModLoaderDetector.Detect(game);
+        if (Compatibility.IsPeak(game) && method == null && loader?.Kind != ModLoaderKind.BepInEx5)
+            throw new InvalidOperationException(I18n.Get("NeedBep"));
         if (loader is not null)
         {
             if (!LoaderPayloadExists(loader, sourceDirectory))
@@ -102,7 +121,7 @@ public static class ModInstaller
             throw new InvalidOperationException(I18n.Get("ProxyConflict"));
         if (loader is not null &&
             !IsOurAutoInjectPointer(Path.Combine(loader.PluginDirectory, AutoInjectPointerFileName), installDirectory) &&
-            LoaderFiles(loader.Kind).Append(DllFileName).Append(AutoInjectPointerFileName)
+            InstalledFiles(game, loader.Kind).Append(DllFileName).Append(AutoInjectPointerFileName)
                 .Any(name => File.Exists(Path.Combine(loader.PluginDirectory, name))))
             throw new InvalidOperationException(I18n.Get("LoaderConflict"));
 
@@ -114,6 +133,8 @@ public static class ModInstaller
             Directory.CreateDirectory(installsFull);
             if (Directory.Exists(staging)) Directory.Delete(staging, true);
             Directory.CreateDirectory(staging);
+            if (Compatibility.IsPeak(game) && loader?.Kind == ModLoaderKind.BepInEx5)
+                PeakCompiler.Build(game, Path.Combine(LoaderSource(loader!, sourceDirectory), BepInExPluginFileName), staging);
             File.Copy(dllSource, Path.Combine(staging, DllFileName), true);
             File.Copy(launcherSource, Path.Combine(staging, LauncherFileName), true);
 
@@ -124,12 +145,12 @@ public static class ModInstaller
             game.InstallDir = installDirectory;
             game.InstalledAtUtc = DateTimeOffset.UtcNow;
             game.InstallArch = arch;
+            game.LoaderName = loader?.Name ?? ProxyFileName;
             PrepareRuntimeConfig(game);
 
             if (loader is not null)
             {
                 InstallLoaderPlugin(game, loader, sourceDirectory);
-                game.LoaderName = loader.Name;
                 if (ownsProxy)
                 {
                     File.Delete(proxy);
@@ -139,9 +160,13 @@ public static class ModInstaller
             else
             {
                 InstallVersionProxy(game, sourceDirectory);
-                game.LoaderName = ProxyFileName;
             }
             game.InstalledVersion = ModVersioning.Current;
+        }
+        catch (Exception) when (!moved && Compatibility.IsPeak(game))
+        {
+            if (Directory.Exists(staging)) Directory.Delete(staging, true);
+            throw;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -170,11 +195,12 @@ public static class ModInstaller
             throw new InvalidOperationException(I18n.Get("WrongFolder"));
 
         // The executable may already have been removed by the game's uninstaller.
-        ModLoaderInfo? loader = string.IsNullOrWhiteSpace(game.ExecutablePath)
-            ? null : ModLoaderDetector.Detect(game.ExecutablePath);
+        ModLoaderInfo? loader = game.LoaderName.Length == 0
+            ? ModLoaderDetector.Detect(game.ExecutablePath) : ModLoaderDetector.Installed(game);
         bool removedPlugin = false;
         using (UninstallTransaction files = new())
         {
+            files.Remove(game.LaunchConfigPath);
             string pointer = AutoInjectPointerPath(game);
             if (IsOurAutoInjectPointer(pointer, directory))
             {
@@ -187,13 +213,13 @@ public static class ModInstaller
                 if (IsOurAutoInjectPointer(loaderPointer, directory))
                 {
                     removedPlugin = true;
-                    foreach (var file in LoaderFiles(loader.Kind))
+                    foreach (var file in InstalledFiles(game, loader.Kind))
                         files.Remove(Path.Combine(loader.PluginDirectory, file));
                     files.Remove(Path.Combine(loader.PluginDirectory, DllFileName));
                     files.Remove(loaderPointer);
                 }
             }
-            foreach (string file in new[] { LauncherFileName, DllFileName, "slb.log", "slb_status.txt" })
+            foreach (string file in new[] { LauncherFileName, DllFileName, "slb.log", "slb_status.txt", "slb_calls.log", PeakCompiler.Plugin })
                 files.Remove(Path.Combine(directory, file));
             files.Commit();
         }
@@ -254,7 +280,7 @@ public static class ModInstaller
 
     public static bool IsLoaderFormReady(GameEntry game)
     {
-        ModLoaderInfo? loader = ModLoaderDetector.Detect(game);
+        ModLoaderInfo? loader = game.LoaderName.Length == 0 ? ModLoaderDetector.Detect(game) : ModLoaderDetector.Installed(game);
         if (loader is null) return false;
         string pointer = Path.Combine(loader.PluginDirectory, AutoInjectPointerFileName);
         if (!IsOurAutoInjectPointer(pointer, game.InstallDir) ||
@@ -262,7 +288,7 @@ public static class ModInstaller
         {
             return false;
         }
-        return LoaderFiles(loader.Kind).All(name => File.Exists(Path.Combine(loader.PluginDirectory, name)));
+        return InstalledFiles(game, loader.Kind).All(name => File.Exists(Path.Combine(loader.PluginDirectory, name)));
     }
 
     private static void WriteAutoInjectPointer(string pointerPath, GameEntry game)
@@ -273,6 +299,10 @@ public static class ModInstaller
                          "EXE=" + Path.GetFileName(game.ExecutablePath) + "\n";
         File.WriteAllText(pointerPath, pointer, new UTF8Encoding(false));
     }
+
+    private static string[] InstalledFiles(GameEntry game, ModLoaderKind kind) =>
+        kind == ModLoaderKind.BepInEx5 && Compatibility.IsPeak(game)
+            ? [BepInExPluginFileName, PeakCompiler.Plugin] : LoaderFiles(kind);
 
     private static string[] LoaderFiles(ModLoaderKind kind) => kind switch
     {
@@ -321,7 +351,7 @@ public static class ModInstaller
     {
         string directory = loader.PluginDirectory;
         string pointer = Path.Combine(directory, AutoInjectPointerFileName);
-        string[] names = LoaderFiles(loader.Kind);
+        string[] names = InstalledFiles(game, loader.Kind);
 
         bool existed = Directory.Exists(directory);
         try
@@ -331,7 +361,8 @@ public static class ModInstaller
             {
                 string destination = Path.Combine(directory, name);
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                File.Copy(Path.Combine(LoaderSource(loader, sourceDirectory), name), destination, true);
+                string source = name == PeakCompiler.Plugin ? game.InstallDir! : LoaderSource(loader, sourceDirectory);
+                File.Copy(Path.Combine(source, name), destination, true);
             }
             File.Copy(Path.Combine(game.InstallDir!, DllFileName), Path.Combine(directory, DllFileName), true);
             WriteAutoInjectPointer(pointer, game);

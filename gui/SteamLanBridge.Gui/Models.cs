@@ -35,6 +35,9 @@ public sealed class GameEntry
     public string? InstallArch { get; set; }
     public string? InstalledVersion { get; set; }
     public string LoaderName { get; set; } = string.Empty;
+    public bool PeakDirect { get; set; }
+    public string PeakAddress { get; set; } = "";
+    public int PeakPort { get; set; } = 30001;
 
     [JsonIgnore]
     public bool IsInstalled => !string.IsNullOrWhiteSpace(InstallDir);
@@ -43,7 +46,10 @@ public sealed class GameEntry
     public bool IsAvailable => !string.IsNullOrWhiteSpace(ExecutablePath) && File.Exists(ExecutablePath);
 
     [JsonIgnore]
-    public bool CanInstall => IsAvailable && (Bitness == GameBitness.X86 || Bitness == GameBitness.X64);
+    public bool SupportedArchitecture => Bitness is GameBitness.X64 or GameBitness.X86;
+
+    [JsonIgnore]
+    public bool CanInstall => IsAvailable && SupportedArchitecture;
 
     [JsonIgnore]
     public string BitnessLabel => Bitness switch
@@ -62,6 +68,9 @@ public sealed class GameEntry
     public string ConfigPath => IsInstalled
         ? Path.Combine(Path.GetDirectoryName(InstallDir!) ?? string.Empty, "runtime", ModInstaller.RuntimeConfigFileNameFor(Id))
         : string.Empty;
+
+    [JsonIgnore]
+    public string LaunchConfigPath => IsInstalled ? ConfigPath + ".slb-launch" : string.Empty;
 
     [JsonIgnore]
     public string LauncherPath => IsInstalled ? Path.Combine(InstallDir!, ModInstaller.LauncherFileName) : string.Empty;

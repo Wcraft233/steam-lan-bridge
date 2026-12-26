@@ -6,6 +6,7 @@
 #include "log.h"
 #include "net.h"
 #include "overlay_ui.h"
+#include "platform_abi.h"
 #include "steam_sns_compat.h"
 #include "ui_text.h"
 
@@ -32,21 +33,6 @@
 #include <vector>
 
 namespace slb {
-
-#if !defined(_M_X64)
-
-struct SteamSnsAdapter::Impl {};
-SteamSnsAdapter::SteamSnsAdapter() = default;
-SteamSnsAdapter::~SteamSnsAdapter() = default;
-bool SteamSnsAdapter::Start(const Options&, uint16_t&, std::string& error) {
-    error = "Steam SNS adapter requires the x64 build";
-    return false;
-}
-void SteamSnsAdapter::Stop() {}
-bool SteamSnsAdapter::Running() const { return false; }
-uint64_t SteamSnsAdapter::ConnectionCount() const { return 0; }
-
-#else
 
 namespace {
 
@@ -126,62 +112,62 @@ struct SteamSnsAdapter::Impl {
         std::unordered_map<uint32_t, PollGroup> poll_groups;
     };
 
-    using FnCreateListenSocketP2P = uint32_t(__fastcall*)(void*, int, int, const void*);
-    using FnConnectP2P = uint32_t(__fastcall*)(void*, const SteamNetworkingIdentity*, int, int, const void*);
-    using FnAcceptConnection = int(__fastcall*)(void*, uint32_t);
-    using FnCloseConnection = bool(__fastcall*)(void*, uint32_t, int, const char*, bool);
-    using FnCloseListenSocket = bool(__fastcall*)(void*, uint32_t);
-    using FnSetConnectionUserData = bool(__fastcall*)(void*, uint32_t, int64_t);
-    using FnGetConnectionUserData = int64_t(__fastcall*)(void*, uint32_t);
-    using FnSetConnectionName = void(__fastcall*)(void*, uint32_t, const char*);
-    using FnGetConnectionName = bool(__fastcall*)(void*, uint32_t, char*, int);
-    using FnSendMessageToConnection = int(__fastcall*)(void*, uint32_t, const void*, uint32_t, int, int64_t*);
-    using FnSendMessages = void(__fastcall*)(void*, int, SteamNetworkingMessage_t* const*, int64_t*);
-    using FnFlushMessagesOnConnection = int(__fastcall*)(void*, uint32_t);
-    using FnReceiveMessagesOnConnection = int(__fastcall*)(void*, uint32_t, SteamNetworkingMessage_t**, int);
-    using FnGetConnectionInfo = bool(__fastcall*)(void*, uint32_t, SteamNetConnectionInfo_t*);
-    using FnGetConnectionRealTimeStatus = int(__fastcall*)(void*, uint32_t, SteamNetConnectionRealTimeStatus_t*, int,
+    using FnCreateListenSocketP2P = uint32_t(__thiscall*)(void*, int, int, const void*);
+    using FnConnectP2P = uint32_t(__thiscall*)(void*, const SteamNetworkingIdentity*, int, int, const void*);
+    using FnAcceptConnection = int(__thiscall*)(void*, uint32_t);
+    using FnCloseConnection = bool(__thiscall*)(void*, uint32_t, int, const char*, bool);
+    using FnCloseListenSocket = bool(__thiscall*)(void*, uint32_t);
+    using FnSetConnectionUserData = bool(__thiscall*)(void*, uint32_t, int64_t);
+    using FnGetConnectionUserData = int64_t(__thiscall*)(void*, uint32_t);
+    using FnSetConnectionName = void(__thiscall*)(void*, uint32_t, const char*);
+    using FnGetConnectionName = bool(__thiscall*)(void*, uint32_t, char*, int);
+    using FnSendMessageToConnection = int(__thiscall*)(void*, uint32_t, const void*, uint32_t, int, int64_t*);
+    using FnSendMessages = void(__thiscall*)(void*, int, SteamNetworkingMessage_t* const*, int64_t*);
+    using FnFlushMessagesOnConnection = int(__thiscall*)(void*, uint32_t);
+    using FnReceiveMessagesOnConnection = int(__thiscall*)(void*, uint32_t, SteamNetworkingMessage_t**, int);
+    using FnGetConnectionInfo = bool(__thiscall*)(void*, uint32_t, SteamNetConnectionInfo_t*);
+    using FnGetConnectionRealTimeStatus = int(__thiscall*)(void*, uint32_t, SteamNetConnectionRealTimeStatus_t*, int,
                                                             SteamNetConnectionRealTimeLaneStatus_t*);
-    using FnGetDetailedConnectionStatus = int(__fastcall*)(void*, uint32_t, char*, int);
-    using FnGetListenSocketAddress = bool(__fastcall*)(void*, uint32_t, SteamNetworkingIPAddr*);
-    using FnCreatePollGroup = uint32_t(__fastcall*)(void*);
-    using FnDestroyPollGroup = bool(__fastcall*)(void*, uint32_t);
-    using FnSetConnectionPollGroup = bool(__fastcall*)(void*, uint32_t, uint32_t);
-    using FnReceiveMessagesOnPollGroup = int(__fastcall*)(void*, uint32_t, SteamNetworkingMessage_t**, int);
-    using FnRunCallbacks = void(__fastcall*)(void*);
-    using FnGetIdentity = bool(__fastcall*)(void*, SteamNetworkingIdentity*);
+    using FnGetDetailedConnectionStatus = int(__thiscall*)(void*, uint32_t, char*, int);
+    using FnGetListenSocketAddress = bool(__thiscall*)(void*, uint32_t, SteamNetworkingIPAddr*);
+    using FnCreatePollGroup = uint32_t(__thiscall*)(void*);
+    using FnDestroyPollGroup = bool(__thiscall*)(void*, uint32_t);
+    using FnSetConnectionPollGroup = bool(__thiscall*)(void*, uint32_t, uint32_t);
+    using FnReceiveMessagesOnPollGroup = int(__thiscall*)(void*, uint32_t, SteamNetworkingMessage_t**, int);
+    using FnRunCallbacks = void(__thiscall*)(void*);
+    using FnGetIdentity = bool(__thiscall*)(void*, SteamNetworkingIdentity*);
 
-    using FnRegisterCallback = void(__fastcall*)(void*, int);
-    using FnUnregisterCallback = void(__fastcall*)(void*);
-    using FnSteamApiRunCallbacks = void(__fastcall*)();
-    using FnSteamManualDispatchGetNextCallback = bool(__fastcall*)(int, void*);
-    using FnSteamManualDispatchFreeLastCallback = void(__fastcall*)(int);
-    using FnSteamCreateLobby = uint64_t(__fastcall*)(void*, int, int);
+    using FnRegisterCallback = void(__cdecl*)(void*, int);
+    using FnUnregisterCallback = void(__cdecl*)(void*);
+    using FnSteamApiRunCallbacks = void(__cdecl*)();
+    using FnSteamManualDispatchGetNextCallback = bool(__cdecl*)(int, void*);
+    using FnSteamManualDispatchFreeLastCallback = void(__cdecl*)(int);
+    using FnSteamCreateLobby = uint64_t(__thiscall*)(void*, int, int);
 
-    using FnLegacySendP2PPacket = bool(__fastcall*)(void*, uint64_t, const void*, uint32_t, int, int);
-    using FnLegacyIsP2PPacketAvailable = bool(__fastcall*)(void*, uint32_t*, int);
-    using FnLegacyReadP2PPacket = bool(__fastcall*)(void*, void*, uint32_t, uint32_t*, uint64_t*, int);
-    using FnLegacyAcceptP2PSessionWithUser = bool(__fastcall*)(void*, uint64_t);
-    using FnLegacyCloseP2PSessionWithUser = bool(__fastcall*)(void*, uint64_t);
-    using FnLegacyCloseP2PChannelWithUser = bool(__fastcall*)(void*, uint64_t, int);
-    using FnLegacyGetP2PSessionState = bool(__fastcall*)(void*, uint64_t, void*);
-    using FnLegacyAllowP2PPacketRelay = bool(__fastcall*)(void*, bool);
+    using FnLegacySendP2PPacket = bool(__thiscall*)(void*, uint64_t, const void*, uint32_t, int, int);
+    using FnLegacyIsP2PPacketAvailable = bool(__thiscall*)(void*, uint32_t*, int);
+    using FnLegacyReadP2PPacket = bool(__thiscall*)(void*, void*, uint32_t, uint32_t*, uint64_t*, int);
+    using FnLegacyAcceptP2PSessionWithUser = bool(__thiscall*)(void*, uint64_t);
+    using FnLegacyCloseP2PSessionWithUser = bool(__thiscall*)(void*, uint64_t);
+    using FnLegacyCloseP2PChannelWithUser = bool(__thiscall*)(void*, uint64_t, int);
+    using FnLegacyGetP2PSessionState = bool(__thiscall*)(void*, uint64_t, void*);
+    using FnLegacyAllowP2PPacketRelay = bool(__thiscall*)(void*, bool);
 
-    using FnEosSendPacket = int32_t(__fastcall*)(void*, const eos::EosSendPacketOptions*);
-    using FnEosGetNextReceivedPacketSize = int32_t(__fastcall*)(void*, const eos::EosGetNextReceivedPacketSizeOptions*, uint32_t*);
-    using FnEosReceivePacket = int32_t(__fastcall*)(void*, const eos::EosReceivePacketOptions*, void**, eos::EosSocketId*,
+    using FnEosSendPacket = int32_t(__stdcall*)(void*, const eos::EosSendPacketOptions*);
+    using FnEosGetNextReceivedPacketSize = int32_t(__stdcall*)(void*, const eos::EosGetNextReceivedPacketSizeOptions*, uint32_t*);
+    using FnEosReceivePacket = int32_t(__stdcall*)(void*, const eos::EosReceivePacketOptions*, void**, eos::EosSocketId*,
                                                    uint8_t*, void*, uint32_t*);
-    using FnEosAcceptConnection = int32_t(__fastcall*)(void*, const eos::EosAcceptConnectionOptions*);
-    using FnEosCloseConnection = int32_t(__fastcall*)(void*, const eos::EosCloseConnectionOptions*);
-    using FnEosCloseConnections = int32_t(__fastcall*)(void*, const eos::EosCloseConnectionsOptions*);
-    using FnEosPlatformTick = void(__fastcall*)(void*);
-    using FnEosAddNotifyRequest = uint64_t(__fastcall*)(
+    using FnEosAcceptConnection = int32_t(__stdcall*)(void*, const eos::EosAcceptConnectionOptions*);
+    using FnEosCloseConnection = int32_t(__stdcall*)(void*, const eos::EosCloseConnectionOptions*);
+    using FnEosCloseConnections = int32_t(__stdcall*)(void*, const eos::EosCloseConnectionsOptions*);
+    using FnEosPlatformTick = void(__stdcall*)(void*);
+    using FnEosAddNotifyRequest = uint64_t(__stdcall*)(
         void*, const eos::EosAddNotifyPeerConnectionRequestOptions*, void*, void*);
-    using FnEosRemoveNotify = void(__fastcall*)(void*, uint64_t);
-    using FnEosAddNotifyEstablished = uint64_t(__fastcall*)(
+    using FnEosRemoveNotify = void(__stdcall*)(void*, uint64_t);
+    using FnEosAddNotifyEstablished = uint64_t(__stdcall*)(
         void*, const eos::EosAddNotifyPeerConnectionEstablishedOptions*, void*, void*);
-    using FnEosProductUserIdToString = int32_t(__fastcall*)(void*, char*, int32_t*);
-    using FnEosProductUserIdFromString = void* (__fastcall*)(const char*);
+    using FnEosProductUserIdToString = int32_t(__stdcall*)(void*, char*, int32_t*);
+    using FnEosProductUserIdFromString = void* (__stdcall*)(const char*);
 
     static Impl* current;
 
@@ -189,12 +175,12 @@ struct SteamSnsAdapter::Impl {
     std::atomic<bool> running{false};
     std::atomic<bool> stop{false};
     SOCKET listen_socket = INVALID_SOCKET;
-    uint16_t host_port = 0;
+    std::atomic<uint16_t> host_port{0};
     Registry registry;
     std::atomic<uint32_t> next_connection{0x534C0001u};
     std::atomic<uint32_t> next_listen_socket{0x534D0001u};
     std::atomic<uint32_t> next_poll_group{0x534E0001u};
-    std::thread accept_thread;
+    std::jthread accept_thread;
     std::thread hook_thread;
     std::mutex workers_mutex;
     std::vector<std::thread> workers;
@@ -331,10 +317,12 @@ struct SteamSnsAdapter::Impl {
         return true;
     }
 
-    bool ReceiveExact(SOCKET socket_handle, void* data, size_t length) {
+    using Deadline = std::chrono::steady_clock::time_point;
+
+    bool ReceiveExact(SOCKET socket_handle, void* data, size_t length, Deadline deadline) {
         uint8_t* destination = static_cast<uint8_t*>(data);
         size_t received_total = 0;
-        while (received_total < length && !stop.load()) {
+        while (received_total < length && !stop.load() && std::chrono::steady_clock::now() < deadline) {
             fd_set read_set;
             FD_ZERO(&read_set);
             FD_SET(socket_handle, &read_set);
@@ -354,19 +342,33 @@ struct SteamSnsAdapter::Impl {
         return received_total == length;
     }
 
-    bool ReceiveFrame(SOCKET socket_handle, uint32_t& type, std::vector<uint8_t>& payload) {
+    bool ReceiveFrame(SOCKET socket_handle, uint32_t& type, std::vector<uint8_t>& payload,
+                      bool expect_hello = false) {
+        const auto deadline = expect_hello ? std::chrono::steady_clock::now() + std::chrono::seconds(3)
+                                           : Deadline::max();
         FrameHeader header{};
-        if (!ReceiveExact(socket_handle, &header, sizeof(header))) return false;
+        if (!ReceiveExact(socket_handle, &header, sizeof(header), deadline)) return false;
         if (ntohl(header.magic) != kFrameMagic) return false;
         const uint32_t length = ntohl(header.length);
-        if (length > kMaxFramePayload) return false;
         type = ntohl(header.type);
+        if (length > kMaxFramePayload) return false;
+        if (expect_hello) {
+            constexpr size_t max_hello = 4 + sizeof(SteamNetworkingIdentity) + 1 +
+                                         sizeof(eos::EosSocketId) + kEosHelloUserIdBytes;
+            if (type != kFrameHello || length < 4 || length > max_hello) return false;
+        }
         payload.resize(length);
-        return length == 0 || ReceiveExact(socket_handle, payload.data(), length);
+        return length == 0 || ReceiveExact(socket_handle, payload.data(), length, deadline);
     }
 
     void SpawnWorker(std::thread worker) {
         std::lock_guard<std::mutex> lock(workers_mutex);
+        // Reap completed handshakes as new work arrives, including rejected connections.
+        std::erase_if(workers, [](std::thread& previous) {
+            if (WaitForSingleObject(previous.native_handle(), 0) != WAIT_OBJECT_0) return false;
+            previous.join();
+            return true;
+        });
         workers.emplace_back(std::move(worker));
     }
 
@@ -597,7 +599,7 @@ struct SteamSnsAdapter::Impl {
     void InboundWorker(SOCKET socket_handle) {
         uint32_t type = 0;
         std::vector<uint8_t> hello;
-        if (!ReceiveFrame(socket_handle, type, hello) || type != kFrameHello || hello.size() < 4) {
+        if (!ReceiveFrame(socket_handle, type, hello, true)) {
             closesocket(socket_handle);
             return;
         }
@@ -941,7 +943,7 @@ struct SteamSnsAdapter::Impl {
             request.kind = overlay::PromptKind::Join;
             request.join_host = initial_host;
             request.join_port = initial_port;
-            request.host_port = options.host_listen_port != 0 ? options.host_listen_port : 30001;
+            request.host_port = host_port.load();
             overlay::PromptResult result;
             const overlay::PromptStatus status = overlay::ShowPrompt(request, result, stop);
             if (status == overlay::PromptStatus::Accepted) {
@@ -974,7 +976,7 @@ struct SteamSnsAdapter::Impl {
         state.port = initial_port != 0 ? std::to_wstring(initial_port) : std::wstring();
         state.join_host_default = state.host;
         state.join_port_default = state.port;
-        state.host_port_default = std::to_wstring(options.host_listen_port != 0 ? options.host_listen_port : 30001);
+        state.host_port_default = std::to_wstring(host_port.load());
         state.stop_flag = &stop;
 
         dpi::ThreadAwarenessScope awareness;
@@ -1021,7 +1023,7 @@ struct SteamSnsAdapter::Impl {
         state.join_port_default = last_prompt_port != 0
             ? std::to_wstring(last_prompt_port)
             : (options.suggested_port != 0 ? std::to_wstring(options.suggested_port) : std::wstring());
-        state.host_port_default = std::to_wstring(options.host_listen_port != 0 ? options.host_listen_port : 30001);
+        state.host_port_default = std::to_wstring(host_port.load());
         state.host = state.host_port_default;
         state.stop_flag = &stop;
 
@@ -1030,7 +1032,7 @@ struct SteamSnsAdapter::Impl {
             request.kind = overlay::PromptKind::Host;
             request.join_host = WideToUtf8(state.join_host_default);
             request.join_port = last_prompt_port != 0 ? last_prompt_port : options.suggested_port;
-            request.host_port = options.host_listen_port != 0 ? options.host_listen_port : 30001;
+            request.host_port = host_port.load();
             overlay::PromptResult result;
             const overlay::PromptStatus status = overlay::ShowPrompt(request, result, stop);
             if (status == overlay::PromptStatus::Accepted) {
@@ -1103,8 +1105,8 @@ struct SteamSnsAdapter::Impl {
     }
 
     void OutboundWorker(std::shared_ptr<Connection> connection) {
-        std::string target_host = "127.0.0.1";
-        uint16_t target_port = options.join_listen_port;
+        std::string target_host = options.suggested_host;
+        uint16_t target_port = options.suggested_port;
         if (options.prompt_on_join) {
             const std::string peer_key = ConnectionPeerKey(*connection);
             std::lock_guard<std::mutex> join_lock(join_target_mutex);
@@ -1199,129 +1201,33 @@ struct SteamSnsAdapter::Impl {
         ReaderLoop(connection, socket_handle);
     }
 
-    bool LooksLikeSnsClient(SOCKET client) {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(750);
-        while (!stop.load() && std::chrono::steady_clock::now() < deadline) {
+    void AcceptLoop(std::stop_token token, SOCKET server) {
+        while (!token.stop_requested() && !stop.load()) {
             fd_set read_set;
             FD_ZERO(&read_set);
-            FD_SET(client, &read_set);
-            timeval timeout{0, 50 * 1000};
-            const int selected = select(0, &read_set, nullptr, nullptr, &timeout);
-            if (selected == SOCKET_ERROR) {
-                const int code = WSAGetLastError();
-                if (code == WSAEINTR) continue;
-                return false;
-            }
-            if (selected == 0) continue;
-            uint8_t magic_bytes[4]{};
-            const int received = recv(client, reinterpret_cast<char*>(magic_bytes), 4, MSG_PEEK);
-            if (received >= 4) {
-                uint32_t magic = 0;
-                std::memcpy(&magic, magic_bytes, sizeof(magic));
-                return ntohl(magic) == kFrameMagic;
-            }
-            if (received <= 0) {
-                const int code = received == SOCKET_ERROR ? WSAGetLastError() : 0;
-                if (received == 0 || (code != WSAEWOULDBLOCK && code != WSAETIMEDOUT && code != WSAEINTR)) return false;
-            }
-        }
-        return false;
-    }
-
-    void FallbackProxyWorker(SOCKET client) {
-        if (options.fallback_host.empty() || options.fallback_port == 0) {
-            closesocket(client);
-            return;
-        }
-        sockaddr_in target{};
-        std::string error;
-        if (!ResolveIPv4(options.fallback_host, options.fallback_port, target, error)) {
-            SLB_LOG_WARN("Steam SNS host fallback resolve failed: %s", error.c_str());
-            closesocket(client);
-            return;
-        }
-        SOCKET upstream = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-        if (upstream == INVALID_SOCKET) {
-            closesocket(client);
-            return;
-        }
-        if (!ConnectWithTimeout(upstream, target, 8000, stop, error)) {
-            if (!stop.load()) SLB_LOG_WARN("Steam SNS host fallback connect failed: %s", error.c_str());
-            closesocket(upstream);
-            closesocket(client);
-            return;
-        }
-        DWORD no_delay = 1;
-        setsockopt(upstream, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&no_delay), sizeof(no_delay));
-        SetSendTimeout(client, 3000);
-        SetSendTimeout(upstream, 3000);
-        char buffer[16 * 1024];
-        while (!stop.load()) {
-            fd_set read_set;
-            FD_ZERO(&read_set);
-            FD_SET(client, &read_set);
-            FD_SET(upstream, &read_set);
-            timeval timeout{0, 200 * 1000};
-            const int selected = select(0, &read_set, nullptr, nullptr, &timeout);
-            if (selected == SOCKET_ERROR) {
-                const int code = WSAGetLastError();
-                if (code == WSAEINTR) continue;
-                break;
-            }
-            if (selected == 0) continue;
-            bool relay_ok = true;
-            if (FD_ISSET(client, &read_set)) {
-                const int received = recv(client, buffer, sizeof(buffer), 0);
-                if (received <= 0) {
-                    relay_ok = false;
-                } else if (!SendAll(upstream, buffer, received, stop, error)) {
-                    relay_ok = false;
-                }
-            }
-            if (relay_ok && FD_ISSET(upstream, &read_set)) {
-                const int received = recv(upstream, buffer, sizeof(buffer), 0);
-                if (received <= 0) {
-                    relay_ok = false;
-                } else if (!SendAll(client, buffer, received, stop, error)) {
-                    relay_ok = false;
-                }
-            }
-            if (!relay_ok) break;
-        }
-        closesocket(upstream);
-        closesocket(client);
-    }
-
-    void InboundDispatcher(SOCKET client) {
-        if (LooksLikeSnsClient(client)) {
-            InboundWorker(client);
-        } else {
-            SLB_LOG_DEBUG("Steam SNS host listener forwarding non-SNS connection to the game port");
-            FallbackProxyWorker(client);
-        }
-    }
-
-    void AcceptLoop() {
-        while (!stop.load()) {
-            fd_set read_set;
-            FD_ZERO(&read_set);
-            FD_SET(listen_socket, &read_set);
+            FD_SET(server, &read_set);
             timeval timeout{0, 200 * 1000};
             const int selected = select(0, &read_set, nullptr, nullptr, &timeout);
             if (selected <= 0) continue;
-            SOCKET client = accept(listen_socket, nullptr, nullptr);
+            SOCKET client = accept(server, nullptr, nullptr);
             if (client == INVALID_SOCKET) continue;
+            std::string error;
+            if (!SetNonBlocking(client, false, error)) {
+                closesocket(client);
+                continue;
+            }
+            SetSendTimeout(client, 3000);
             DWORD no_delay = 1;
             setsockopt(client, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&no_delay), sizeof(no_delay));
             try {
-                SpawnWorker(std::thread([this, client] { InboundDispatcher(client); }));
+                SpawnWorker(std::thread([this, client] { InboundWorker(client); }));
             } catch (...) {
                 closesocket(client);
             }
         }
     }
 
-    static void __fastcall HookSteamRegisterCallback(void* callback, int callback_id) {
+    static void __cdecl HookSteamRegisterCallback(void* callback, int callback_id) {
         if (current != nullptr && callback != nullptr &&
             (callback_id == k_iSteamNetworkingSocketsCallbacks + 1 || callback_id == kLegacySessionRequestCallback)) {
             std::lock_guard<std::mutex> lock(current->game_callbacks_mutex);
@@ -1336,7 +1242,7 @@ struct SteamSnsAdapter::Impl {
         }
     }
 
-    static void __fastcall HookSteamUnregisterCallback(void* callback) {
+    static void __cdecl HookSteamUnregisterCallback(void* callback) {
         if (current != nullptr) {
             std::lock_guard<std::mutex> lock(current->game_callbacks_mutex);
             current->game_callbacks.erase(
@@ -1349,14 +1255,14 @@ struct SteamSnsAdapter::Impl {
         }
     }
 
-    static void __fastcall HookSteamApiRunCallbacks() {
+    static void __cdecl HookSteamApiRunCallbacks() {
         if (current != nullptr) current->DispatchCallbacks();
         if (current != nullptr && current->steamapi_run_callbacks_original != nullptr) {
             current->steamapi_run_callbacks_original();
         }
     }
 
-    static bool __fastcall HookSteamManualDispatchGetNextCallback(int pipe, void* message_pointer) {
+    static bool __cdecl HookSteamManualDispatchGetNextCallback(int pipe, void* message_pointer) {
         if (current == nullptr) return false;
         if (message_pointer != nullptr) {
             uint64_t steam_id = 0;
@@ -1376,7 +1282,7 @@ struct SteamSnsAdapter::Impl {
                 };
                 auto* message = reinterpret_cast<ManualDispatchCallbackMsg*>(message_pointer);
                 int32_t steam_user = 0;
-                HMODULE steam_module = GetModuleHandleW(L"steam_api64.dll");
+                HMODULE steam_module = GetModuleHandleW(kSteamApiLibrary);
                 if (steam_module != nullptr) {
                     using FnGetHSteamUser = int(__cdecl*)();
                     auto get_user = reinterpret_cast<FnGetHSteamUser>(
@@ -1399,7 +1305,7 @@ struct SteamSnsAdapter::Impl {
             : false;
     }
 
-    static void __fastcall HookSteamManualDispatchFreeLastCallback(int pipe) {
+    static void __cdecl HookSteamManualDispatchFreeLastCallback(int pipe) {
         if (current == nullptr) return;
         if (current->manual_synthetic_callback_active.exchange(false)) return;
         if (current->manual_free_last_original != nullptr) current->manual_free_last_original(pipe);
@@ -1433,10 +1339,9 @@ struct SteamSnsAdapter::Impl {
         for (SteamNetConnectionStatusChangedCallback_t& event : events) {
             for (void* callback : callbacks) {
                 if (callback == nullptr) continue;
-                // CCallbackBase's first virtual method is Run(void*). The game's
-                // CCallback-derived object uses the same slot on x64.
+                // CCallbackBase::Run(void*) is the first virtual method.
                 void** vtable = *reinterpret_cast<void***>(callback);
-                using RunCallback = void(__fastcall*)(void*, void*);
+                using RunCallback = void(__thiscall*)(void*, void*);
                 auto run = reinterpret_cast<RunCallback>(vtable[0]);
                 run(callback, &event);
             }
@@ -1445,7 +1350,7 @@ struct SteamSnsAdapter::Impl {
             for (void* callback : legacy_callback_list) {
                 if (callback == nullptr) continue;
                 void** vtable = *reinterpret_cast<void***>(callback);
-                using RunCallback = void(__fastcall*)(void*, void*);
+                using RunCallback = void(__thiscall*)(void*, void*);
                 auto run = reinterpret_cast<RunCallback>(vtable[0]);
                 run(callback, &steam_id);
             }
@@ -1460,7 +1365,7 @@ struct SteamSnsAdapter::Impl {
                 info.RemoteUserId = EosUserIdFromString(event.remote_user_id);
                 info.SocketId = &event.socket;
                 if (info.LocalUserId == nullptr || info.RemoteUserId == nullptr) continue;
-                using EosRequestCallback = void(__fastcall*)(const eos::EosIncomingConnectionRequestInfo*);
+                using EosRequestCallback = void(__stdcall*)(const eos::EosIncomingConnectionRequestInfo*);
                 reinterpret_cast<EosRequestCallback>(registration.callback)(&info);
             }
         }
@@ -1478,12 +1383,13 @@ struct SteamSnsAdapter::Impl {
                 info.ConnectionType = eos::kConnectionEstablishedNew;
                 info.NetworkType = eos::kNetworkRelayed;
                 if (info.LocalUserId == nullptr || info.RemoteUserId == nullptr) continue;
-                using EosEstablishedCallback = void(__fastcall*)(const eos::EosPeerConnectionEstablishedInfo*);
+                using EosEstablishedCallback = void(__stdcall*)(const eos::EosPeerConnectionEstablishedInfo*);
                 reinterpret_cast<EosEstablishedCallback>(registration.callback)(&info);
             }
         }
     }
 
+#if defined(_WIN64)
     static int PatchModuleIat(HMODULE module, const char* import_name, void* replacement, void* expected_original) {
         auto* base = reinterpret_cast<uint8_t*>(module);
         auto* dos = reinterpret_cast<IMAGE_DOS_HEADER*>(base);
@@ -1532,6 +1438,8 @@ struct SteamSnsAdapter::Impl {
         return total;
     }
 
+#endif
+
     void InstallCallbackHooks(HMODULE steam_module) {
         if (callback_hooks_installed) return;
         FARPROC register_proc = GetProcAddress(steam_module, "SteamAPI_RegisterCallback");
@@ -1543,6 +1451,7 @@ struct SteamSnsAdapter::Impl {
         unregister_callback_original = reinterpret_cast<FnUnregisterCallback>(unregister_proc);
         steamapi_run_callbacks_original = reinterpret_cast<FnSteamApiRunCallbacks>(run_callbacks_proc);
         int patched = 0;
+#if defined(_WIN64)
         if (register_proc != nullptr) {
             patched += PatchAllModuleIats("SteamAPI_RegisterCallback", reinterpret_cast<void*>(&HookSteamRegisterCallback),
                                           reinterpret_cast<void*>(register_callback_original));
@@ -1555,9 +1464,8 @@ struct SteamSnsAdapter::Impl {
             patched += PatchAllModuleIats("SteamAPI_RunCallbacks", reinterpret_cast<void*>(&HookSteamApiRunCallbacks),
                                           reinterpret_cast<void*>(steamapi_run_callbacks_original));
         }
-        // Steamworks.NET (used by Facepunch and therefore PlateUp) reaches
-        // these exports through CLR P/Invoke, so module IAT patching sees zero
-        // entries. Hook the steam_api64.dll exports themselves.
+#endif
+        // Steamworks.NET also calls the Steam API directly through P/Invoke.
         int hooked = 0;
         const MH_STATUS init_status = MH_Initialize();
         if (init_status != MH_OK && init_status != MH_ERROR_ALREADY_INITIALIZED) {
@@ -1627,7 +1535,7 @@ struct SteamSnsAdapter::Impl {
             SLB_LOG_INFO("Steam Matchmaking interface not available; lobby hook skipped");
             return;
         }
-        // steam_api64.dll reuses the same flat-API thunk address for several
+        // The Steam API reuses the same flat-API thunk address for several
         // interface methods (CreateLobby and RemoteStorage.FileExists both go
         // through vtable slot 13). Hooking the export would hijack all of them.
         void** vtable = *reinterpret_cast<void***>(interface_pointer);
@@ -1657,8 +1565,8 @@ struct SteamSnsAdapter::Impl {
         if (eos_hooks_installed || module == nullptr) return;
         eos_module = module;
         const auto proc = [&](const char* name) { return GetProcAddress(module, name); };
-        eos_user_id_to_string = reinterpret_cast<FnEosProductUserIdToString>(proc("EOS_ProductUserId_ToString"));
-        eos_user_id_from_string = reinterpret_cast<FnEosProductUserIdFromString>(proc("EOS_ProductUserId_FromString"));
+        eos_user_id_to_string = reinterpret_cast<FnEosProductUserIdToString>(proc(SLB_EOS_NAME(EOS_ProductUserId_ToString, 12)));
+        eos_user_id_from_string = reinterpret_cast<FnEosProductUserIdFromString>(proc(SLB_EOS_NAME(EOS_ProductUserId_FromString, 4)));
 
         const MH_STATUS init_status = MH_Initialize();
         if (init_status != MH_OK && init_status != MH_ERROR_ALREADY_INITIALIZED) {
@@ -1691,7 +1599,7 @@ struct SteamSnsAdapter::Impl {
         eos_close_all_original = reinterpret_cast<FnEosCloseConnections>(
             hook("EOS_P2P_CloseConnections", reinterpret_cast<void*>(&HookEosCloseConnections)));
         eos_tick_original = reinterpret_cast<FnEosPlatformTick>(
-            hook("EOS_Platform_Tick", reinterpret_cast<void*>(&HookEosPlatformTick)));
+            hook(SLB_EOS_NAME(EOS_Platform_Tick, 4), reinterpret_cast<void*>(&HookEosPlatformTick)));
         eos_add_request_original = reinterpret_cast<FnEosAddNotifyRequest>(
             hook("EOS_P2P_AddNotifyPeerConnectionRequest", reinterpret_cast<void*>(&HookEosAddNotifyRequest)));
         eos_remove_request_original = reinterpret_cast<FnEosRemoveNotify>(
@@ -1761,7 +1669,7 @@ struct SteamSnsAdapter::Impl {
         DWORD ignored_protect = 0;
         VirtualProtect(vtable, kSlotCount * sizeof(void*), old_protect, &ignored_protect);
         impl.vtable_patched = true;
-        SLB_LOG_INFO("Steam SNS vtable patched (x64, interface at %p)", interface_pointer);
+        SLB_LOG_INFO("Steam SNS vtable patched (interface at %p)", interface_pointer);
     }
 
     static void* ResolveLegacyInterface(HMODULE steam_module) {
@@ -1802,7 +1710,7 @@ struct SteamSnsAdapter::Impl {
         DWORD ignored_protect = 0;
         VirtualProtect(vtable, kLegacySlotCount * sizeof(void*), old_protect, &ignored_protect);
         impl.legacy_vtable_patched = true;
-        SLB_LOG_INFO("Steam legacy networking vtable patched (x64, interface at %p)", interface_pointer);
+        SLB_LOG_INFO("Steam legacy networking vtable patched (interface at %p)", interface_pointer);
     }
 
     void HookLoop() {
@@ -1820,7 +1728,7 @@ struct SteamSnsAdapter::Impl {
             return saw_check;
         };
         while (!stop.load()) {
-            HMODULE steam_module = GetModuleHandleW(L"steam_api64.dll");
+            HMODULE steam_module = GetModuleHandleW(kSteamApiLibrary);
             if (steam_module != nullptr) {
                 if (!callback_hooks_installed) InstallCallbackHooks(steam_module);
                 // Interface accessors such as SteamAPI_SteamNetworking_v006 cache
@@ -1851,7 +1759,7 @@ struct SteamSnsAdapter::Impl {
                 }
             }
             if (!eos_hooks_installed) {
-                HMODULE eos_module_handle = GetModuleHandleW(L"EOSSDK-Win64-Shipping.dll");
+                HMODULE eos_module_handle = GetModuleHandleW(kEosLibrary);
                 if (eos_module_handle != nullptr) {
                     InstallEosHooks(eos_module_handle);
                 }
@@ -1865,7 +1773,7 @@ struct SteamSnsAdapter::Impl {
     uint64_t GetLocalSteamId() {
         const uint64_t cached = local_steam_id.load();
         if (cached != 0) return cached;
-        HMODULE steam_module = GetModuleHandleW(L"steam_api64.dll");
+        HMODULE steam_module = GetModuleHandleW(kSteamApiLibrary);
         if (steam_module == nullptr) return 0;
         const char* accessors[] = {
             "SteamAPI_SteamUser_v024", "SteamAPI_SteamUser_v023", "SteamAPI_SteamUser_v022",
@@ -1874,7 +1782,7 @@ struct SteamSnsAdapter::Impl {
             "SteamAPI_SteamUser_v015", "SteamAPI_SteamUser_v014", "SteamAPI_SteamUser_v013",
         };
         using Accessor = void* (__cdecl*)();
-        using GetSteamIdFlat = uint64_t (__fastcall*)(void*);
+        using GetSteamIdFlat = uint64_t (__cdecl*)(void*);
         auto get_steam_id = reinterpret_cast<GetSteamIdFlat>(
             GetProcAddress(steam_module, "SteamAPI_ISteamUser_GetSteamID"));
         for (const char* name : accessors) {
@@ -1887,7 +1795,7 @@ struct SteamSnsAdapter::Impl {
                 steam_id = get_steam_id(user);
             } else {
                 void** vtable = *reinterpret_cast<void***>(user);
-                using GetSteamIdMember = uint64_t (__fastcall*)(void*);
+                using GetSteamIdMember = uint64_t (__thiscall*)(void*);
                 steam_id = reinterpret_cast<GetSteamIdMember>(vtable[2])(user);
             }
             if (steam_id != 0) {
@@ -2124,42 +2032,47 @@ struct SteamSnsAdapter::Impl {
         return false;
     }
 
-    bool StartServer(uint16_t& port, std::string& error) {
+    bool StartServer(uint16_t port, std::string& error) {
         sockaddr_in address{};
-        address.sin_family = AF_INET;
-        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        address.sin_port = 0;
-        listen_socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-        if (listen_socket == INVALID_SOCKET) {
-            error = "Steam SNS listener socket failed: " + HexError(WSAGetLastError());
+        if (port == 0 || options.listen_host.empty()) {
+            error = "missing host tunnel endpoint";
             return false;
         }
-        if (bind(listen_socket, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR ||
-            listen(listen_socket, SOMAXCONN) == SOCKET_ERROR) {
-            error = "Steam SNS listener bind/listen failed: " + HexError(WSAGetLastError());
-            closesocket(listen_socket);
-            listen_socket = INVALID_SOCKET;
+        if (!ResolveIPv4(options.listen_host, port, address, error)) return false;
+        SOCKET server = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (server == INVALID_SOCKET) {
+            error = "tunnel socket failed: " + HexError(WSAGetLastError());
             return false;
         }
-        sockaddr_in actual{};
-        int length = sizeof(actual);
-        if (getsockname(listen_socket, reinterpret_cast<sockaddr*>(&actual), &length) == SOCKET_ERROR) {
-            error = "Steam SNS listener getsockname failed";
-            closesocket(listen_socket);
-            listen_socket = INVALID_SOCKET;
+        if (bind(server, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR ||
+            listen(server, SOMAXCONN) == SOCKET_ERROR) {
+            error = "tunnel bind/listen failed: " + HexError(WSAGetLastError());
+            closesocket(server);
             return false;
         }
-        port = ntohs(actual.sin_port);
-        host_port = port;
-        accept_thread = std::thread([this] { AcceptLoop(); });
-        SLB_LOG_INFO("Steam SNS host tunnel listening on 127.0.0.1:%u", static_cast<unsigned>(port));
+        if (!SetNonBlocking(server, true, error)) {
+            closesocket(server);
+            return false;
+        }
+        // Bind first so a failed port change leaves the current listener and peers intact.
+        try {
+            accept_thread = std::jthread([this, server](std::stop_token token) { AcceptLoop(token, server); });
+        } catch (...) {
+            closesocket(server);
+            error = "could not start tunnel listener";
+            return false;
+        }
+        if (listen_socket != INVALID_SOCKET) closesocket(listen_socket);
+        listen_socket = server;
+        host_port.store(port);
+        SLB_LOG_INFO("Steam/EOS tunnel listening on %s", SockaddrToText(address).c_str());
         return true;
     }
 
     // ------------------------------------------------------------------
     // Hooked ISteamNetworkingSockets methods.
     // ------------------------------------------------------------------
-    static int32_t __fastcall HookEosSendPacket(void* handle, const eos::EosSendPacketOptions* options) {
+    static int32_t __stdcall HookEosSendPacket(void* handle, const eos::EosSendPacketOptions* options) {
         if (current == nullptr || options == nullptr) return eos::kInvalidParameters;
         const auto forward = [&]() {
             return current->eos_send_original != nullptr
@@ -2222,7 +2135,7 @@ struct SteamSnsAdapter::Impl {
             : eos::kNoConnection;
     }
 
-    static int32_t __fastcall HookEosGetNextReceivedPacketSize(
+    static int32_t __stdcall HookEosGetNextReceivedPacketSize(
         void* handle, const eos::EosGetNextReceivedPacketSizeOptions* options, uint32_t* out_packet_size) {
         if (current != nullptr && out_packet_size != nullptr) {
             uint32_t size = 0;
@@ -2235,7 +2148,7 @@ struct SteamSnsAdapter::Impl {
         return original != nullptr ? original(handle, options, out_packet_size) : eos::kNotFound;
     }
 
-    static int32_t __fastcall HookEosReceivePacket(
+    static int32_t __stdcall HookEosReceivePacket(
         void* handle, const eos::EosReceivePacketOptions* options, void** out_peer_id,
         eos::EosSocketId* out_socket_id, uint8_t* out_channel, void* out_data, uint32_t* out_bytes_written) {
         if (current != nullptr && options != nullptr && out_peer_id != nullptr && out_socket_id != nullptr &&
@@ -2259,7 +2172,7 @@ struct SteamSnsAdapter::Impl {
             : eos::kNotFound;
     }
 
-    static int32_t __fastcall HookEosAcceptConnection(
+    static int32_t __stdcall HookEosAcceptConnection(
         void* handle, const eos::EosAcceptConnectionOptions* options) {
         if (current == nullptr || options == nullptr) return eos::kInvalidParameters;
         const std::string local_user_id = current->EosUserIdToString(options->LocalUserId);
@@ -2297,7 +2210,7 @@ struct SteamSnsAdapter::Impl {
         return eos::kSuccess;
     }
 
-    static int32_t __fastcall HookEosCloseConnection(void* handle, const eos::EosCloseConnectionOptions* options) {
+    static int32_t __stdcall HookEosCloseConnection(void* handle, const eos::EosCloseConnectionOptions* options) {
         if (current == nullptr || options == nullptr) return eos::kInvalidParameters;
         const std::string remote_user_id = current->EosUserIdToString(options->RemoteUserId);
         std::shared_ptr<Connection> connection;
@@ -2325,7 +2238,7 @@ struct SteamSnsAdapter::Impl {
         return eos::kSuccess;
     }
 
-    static int32_t __fastcall HookEosCloseConnections(
+    static int32_t __stdcall HookEosCloseConnections(
         void* handle, const eos::EosCloseConnectionsOptions* options) {
         if (current == nullptr || options == nullptr) return eos::kInvalidParameters;
         const std::string local_user_id = current->EosUserIdToString(options->LocalUserId);
@@ -2362,12 +2275,12 @@ struct SteamSnsAdapter::Impl {
         return eos::kSuccess;
     }
 
-    static void __fastcall HookEosPlatformTick(void* handle) {
+    static void __stdcall HookEosPlatformTick(void* handle) {
         if (current != nullptr) current->DispatchCallbacks();
         if (current != nullptr && current->eos_tick_original != nullptr) current->eos_tick_original(handle);
     }
 
-    static uint64_t __fastcall HookEosAddNotifyRequest(
+    static uint64_t __stdcall HookEosAddNotifyRequest(
         void* handle, const eos::EosAddNotifyPeerConnectionRequestOptions* options, void* client_data,
         void* callback) {
         if (current == nullptr) return 0;
@@ -2391,7 +2304,7 @@ struct SteamSnsAdapter::Impl {
         return notification_id;
     }
 
-    static void __fastcall HookEosRemoveNotifyRequest(void* handle, uint64_t notification_id) {
+    static void __stdcall HookEosRemoveNotifyRequest(void* handle, uint64_t notification_id) {
         if (current == nullptr) return;
         if (current->eos_remove_request_original != nullptr) {
             current->eos_remove_request_original(handle, notification_id);
@@ -2405,7 +2318,7 @@ struct SteamSnsAdapter::Impl {
             current->eos_request_registrations.end());
     }
 
-    static uint64_t __fastcall HookEosAddNotifyEstablished(
+    static uint64_t __stdcall HookEosAddNotifyEstablished(
         void* handle, const eos::EosAddNotifyPeerConnectionEstablishedOptions* options, void* client_data,
         void* callback) {
         if (current == nullptr) return 0;
@@ -2429,7 +2342,7 @@ struct SteamSnsAdapter::Impl {
         return notification_id;
     }
 
-    static void __fastcall HookEosRemoveNotifyEstablished(void* handle, uint64_t notification_id) {
+    static void __stdcall HookEosRemoveNotifyEstablished(void* handle, uint64_t notification_id) {
         if (current == nullptr) return;
         if (current->eos_remove_established_original != nullptr) {
             current->eos_remove_established_original(handle, notification_id);
@@ -2443,7 +2356,7 @@ struct SteamSnsAdapter::Impl {
             current->eos_established_registrations.end());
     }
 
-    static bool __fastcall HookLegacySendP2PPacket(void* self, uint64_t steam_id, const void* data, uint32_t size,
+    static bool __fastcall HookLegacySendP2PPacket(SLB_STEAM_SELF, uint64_t steam_id, const void* data, uint32_t size,
                                                     int send_type, int channel) {
         if (current == nullptr || steam_id == 0) return false;
         std::shared_ptr<Connection> connection;
@@ -2491,7 +2404,7 @@ struct SteamSnsAdapter::Impl {
         return current->SendLegacyPacket(connection, data, size, channel);
     }
 
-    static bool __fastcall HookLegacyIsP2PPacketAvailable(void* self, uint32_t* size, int channel) {
+    static bool __fastcall HookLegacyIsP2PPacketAvailable(SLB_STEAM_SELF, uint32_t* size, int channel) {
         if (current != nullptr && !current->legacy_poll_logged.exchange(true)) {
             SLB_LOG_INFO("Steam legacy P2P polling intercepted");
         }
@@ -2501,7 +2414,7 @@ struct SteamSnsAdapter::Impl {
         return original != nullptr ? original(self, size, channel) : false;
     }
 
-    static bool __fastcall HookLegacyReadP2PPacket(void* self, void* destination, uint32_t destination_size,
+    static bool __fastcall HookLegacyReadP2PPacket(SLB_STEAM_SELF, void* destination, uint32_t destination_size,
                                                     uint32_t* out_size, uint64_t* remote_steam_id, int channel) {
         if (current != nullptr &&
             current->LegacyRead(destination, destination_size, out_size, remote_steam_id, channel)) {
@@ -2514,7 +2427,7 @@ struct SteamSnsAdapter::Impl {
             : false;
     }
 
-    static bool __fastcall HookLegacyAcceptP2PSessionWithUser(void* self, uint64_t steam_id) {
+    static bool __fastcall HookLegacyAcceptP2PSessionWithUser(SLB_STEAM_SELF, uint64_t steam_id) {
         if (current == nullptr) return false;
         std::shared_ptr<Connection> connection = current->FindLegacyConnection(steam_id);
         if (!connection) {
@@ -2537,7 +2450,7 @@ struct SteamSnsAdapter::Impl {
         return true;
     }
 
-    static bool __fastcall HookLegacyCloseP2PSessionWithUser(void* self, uint64_t steam_id) {
+    static bool __fastcall HookLegacyCloseP2PSessionWithUser(SLB_STEAM_SELF, uint64_t steam_id) {
         if (current == nullptr) return false;
         std::shared_ptr<Connection> connection = current->FindLegacyConnection(steam_id);
         if (!connection) {
@@ -2559,7 +2472,7 @@ struct SteamSnsAdapter::Impl {
         return true;
     }
 
-    static bool __fastcall HookLegacyCloseP2PChannelWithUser(void* self, uint64_t steam_id, int channel) {
+    static bool __fastcall HookLegacyCloseP2PChannelWithUser(SLB_STEAM_SELF, uint64_t steam_id, int channel) {
         if (current == nullptr) return false;
         std::shared_ptr<Connection> connection = current->FindLegacyConnection(steam_id);
         if (!connection) {
@@ -2575,7 +2488,7 @@ struct SteamSnsAdapter::Impl {
         return true;
     }
 
-    static bool __fastcall HookLegacyGetP2PSessionState(void* self, uint64_t steam_id, void* state_pointer) {
+    static bool __fastcall HookLegacyGetP2PSessionState(SLB_STEAM_SELF, uint64_t steam_id, void* state_pointer) {
         if (current == nullptr) return false;
         std::shared_ptr<Connection> connection = current->FindLegacyConnection(steam_id);
         if (!connection) {
@@ -2598,13 +2511,13 @@ struct SteamSnsAdapter::Impl {
         return true;
     }
 
-    static bool __fastcall HookLegacyAllowP2PPacketRelay(void* self, bool allow) {
+    static bool __fastcall HookLegacyAllowP2PPacketRelay(SLB_STEAM_SELF, bool allow) {
         auto original = reinterpret_cast<FnLegacyAllowP2PPacketRelay>(current != nullptr
             ? current->legacy_original_vtable[7] : nullptr);
         return original != nullptr ? original(self, allow) : allow;
     }
 
-    static uint64_t __fastcall HookSteamCreateLobby(void* self, int lobby_type, int max_members) {
+    static uint64_t __fastcall HookSteamCreateLobby(SLB_STEAM_SELF, int lobby_type, int max_members) {
         if (current == nullptr) return 0;
         if (!current->host_prompt_started.exchange(true)) {
             SLB_LOG_INFO("Steam Matchmaking CreateLobby intercepted; showing host settings");
@@ -2615,7 +2528,7 @@ struct SteamSnsAdapter::Impl {
             : 0;
     }
 
-    static uint32_t __fastcall HookCreateListenSocketP2P(void*, int virtual_port, int, const void*) {
+    static uint32_t __fastcall HookCreateListenSocketP2P(SLB_STEAM_SELF, int virtual_port, int, const void*) {
         if (current == nullptr) return k_HSteamListenSocket_Invalid;
         ListenSocket listen;
         listen.handle = current->next_listen_socket.fetch_add(1);
@@ -2631,7 +2544,7 @@ struct SteamSnsAdapter::Impl {
         return listen.handle;
     }
 
-    static uint32_t __fastcall HookConnectP2P(void* self, const SteamNetworkingIdentity* identity, int virtual_port,
+    static uint32_t __fastcall HookConnectP2P(SLB_STEAM_SELF, const SteamNetworkingIdentity* identity, int virtual_port,
                                               int options, const void* config) {
         if (current == nullptr) return k_HSteamNetConnection_Invalid;
         if (current->options.host && (current->host_prompt_started.load() || !current->options.prompt_on_join)) {
@@ -2643,7 +2556,7 @@ struct SteamSnsAdapter::Impl {
                 ? original(self, identity, virtual_port, options, config)
                 : k_HSteamNetConnection_Invalid;
         }
-        if (current->options.join_listen_port == 0 && !current->options.prompt_on_join) {
+        if (current->options.suggested_port == 0 && !current->options.prompt_on_join) {
             return k_HSteamNetConnection_Invalid;
         }
         auto connection = std::make_shared<Connection>();
@@ -2660,7 +2573,7 @@ struct SteamSnsAdapter::Impl {
         return connection->handle;
     }
 
-    static int __fastcall HookAcceptConnection(void* self, uint32_t handle) {
+    static int __fastcall HookAcceptConnection(SLB_STEAM_SELF, uint32_t handle) {
         if (current == nullptr) return k_EResultFail;
         std::shared_ptr<Connection> connection = current->FindConnection(handle);
         if (!connection) {
@@ -2680,7 +2593,7 @@ struct SteamSnsAdapter::Impl {
         return k_EResultOK;
     }
 
-    static bool __fastcall HookCloseConnection(void* self, uint32_t handle, int reason, const char* debug, bool linger) {
+    static bool __fastcall HookCloseConnection(SLB_STEAM_SELF, uint32_t handle, int reason, const char* debug, bool linger) {
         if (current == nullptr) return false;
         std::shared_ptr<Connection> connection;
         {
@@ -2703,7 +2616,7 @@ struct SteamSnsAdapter::Impl {
         return true;
     }
 
-    static bool __fastcall HookCloseListenSocket(void* self, uint32_t handle) {
+    static bool __fastcall HookCloseListenSocket(SLB_STEAM_SELF, uint32_t handle) {
         if (current == nullptr) return false;
         std::lock_guard<std::mutex> lock(current->registry.mutex);
         if (current->registry.listen_sockets.erase(handle) > 0) return true;
@@ -2711,7 +2624,7 @@ struct SteamSnsAdapter::Impl {
         return original != nullptr ? original(self, handle) : false;
     }
 
-    static bool __fastcall HookSetConnectionUserData(void* self, uint32_t handle, int64_t data) {
+    static bool __fastcall HookSetConnectionUserData(SLB_STEAM_SELF, uint32_t handle, int64_t data) {
         auto connection = current != nullptr ? current->FindConnection(handle) : nullptr;
         if (!connection) {
             auto original = reinterpret_cast<FnSetConnectionUserData>(current != nullptr
@@ -2723,7 +2636,7 @@ struct SteamSnsAdapter::Impl {
         return true;
     }
 
-    static int64_t __fastcall HookGetConnectionUserData(void* self, uint32_t handle) {
+    static int64_t __fastcall HookGetConnectionUserData(SLB_STEAM_SELF, uint32_t handle) {
         auto connection = current != nullptr ? current->FindConnection(handle) : nullptr;
         if (!connection) {
             auto original = reinterpret_cast<FnGetConnectionUserData>(current != nullptr
@@ -2734,7 +2647,7 @@ struct SteamSnsAdapter::Impl {
         return connection->user_data;
     }
 
-    static void __fastcall HookSetConnectionName(void* self, uint32_t handle, const char* name) {
+    static void __fastcall HookSetConnectionName(SLB_STEAM_SELF, uint32_t handle, const char* name) {
         auto connection = current != nullptr ? current->FindConnection(handle) : nullptr;
         if (!connection) {
             auto original = reinterpret_cast<FnSetConnectionName>(current != nullptr
@@ -2746,7 +2659,7 @@ struct SteamSnsAdapter::Impl {
         connection->name = name != nullptr ? name : "";
     }
 
-    static bool __fastcall HookGetConnectionName(void* self, uint32_t handle, char* name, int max_length) {
+    static bool __fastcall HookGetConnectionName(SLB_STEAM_SELF, uint32_t handle, char* name, int max_length) {
         auto connection = current != nullptr ? current->FindConnection(handle) : nullptr;
         if (!connection) {
             auto original = reinterpret_cast<FnGetConnectionName>(current != nullptr
@@ -2759,7 +2672,7 @@ struct SteamSnsAdapter::Impl {
         return true;
     }
 
-    static int __fastcall HookSendMessageToConnection(void* self, uint32_t handle, const void* data, uint32_t length,
+    static int __fastcall HookSendMessageToConnection(SLB_STEAM_SELF, uint32_t handle, const void* data, uint32_t length,
                                                        int flags, int64_t* out_number) {
         auto connection = current != nullptr ? current->FindConnection(handle) : nullptr;
         if (!connection) {
@@ -2770,7 +2683,7 @@ struct SteamSnsAdapter::Impl {
         return current->SendData(connection, data, length, flags, out_number);
     }
 
-    static void __fastcall HookSendMessages(void* self, int count, SteamNetworkingMessage_t* const* messages,
+    static void __fastcall HookSendMessages(SLB_STEAM_SELF, int count, SteamNetworkingMessage_t* const* messages,
                                              int64_t* results) {
         if (current == nullptr || messages == nullptr) return;
         for (int i = 0; i < count; ++i) {
@@ -2798,7 +2711,7 @@ struct SteamSnsAdapter::Impl {
         }
     }
 
-    static int __fastcall HookFlushMessagesOnConnection(void* self, uint32_t handle) {
+    static int __fastcall HookFlushMessagesOnConnection(SLB_STEAM_SELF, uint32_t handle) {
         auto connection = current != nullptr ? current->FindConnection(handle) : nullptr;
         if (connection) return k_EResultOK;
         auto original = reinterpret_cast<FnFlushMessagesOnConnection>(current != nullptr
@@ -2806,7 +2719,7 @@ struct SteamSnsAdapter::Impl {
         return original != nullptr ? original(self, handle) : k_EResultFail;
     }
 
-    static int __fastcall HookReceiveMessagesOnConnection(void* self, uint32_t handle, SteamNetworkingMessage_t** out_messages,
+    static int __fastcall HookReceiveMessagesOnConnection(SLB_STEAM_SELF, uint32_t handle, SteamNetworkingMessage_t** out_messages,
                                                           int max_messages) {
         if (current == nullptr) return 0;
         if (current->FindConnection(handle)) return current->PopMessages(handle, out_messages, max_messages);
@@ -2814,7 +2727,7 @@ struct SteamSnsAdapter::Impl {
         return original != nullptr ? original(self, handle, out_messages, max_messages) : 0;
     }
 
-    static bool __fastcall HookGetConnectionInfo(void* self, uint32_t handle, SteamNetConnectionInfo_t* info) {
+    static bool __fastcall HookGetConnectionInfo(SLB_STEAM_SELF, uint32_t handle, SteamNetConnectionInfo_t* info) {
         auto connection = current != nullptr ? current->FindConnection(handle) : nullptr;
         if (!connection) {
             auto original = reinterpret_cast<FnGetConnectionInfo>(current != nullptr
@@ -2827,7 +2740,7 @@ struct SteamSnsAdapter::Impl {
         return true;
     }
 
-    static int __fastcall HookGetConnectionRealTimeStatus(void* self, uint32_t handle,
+    static int __fastcall HookGetConnectionRealTimeStatus(SLB_STEAM_SELF, uint32_t handle,
                                                            SteamNetConnectionRealTimeStatus_t* status, int lane_count,
                                                            SteamNetConnectionRealTimeLaneStatus_t* lanes) {
         auto connection = current != nullptr ? current->FindConnection(handle) : nullptr;
@@ -2851,7 +2764,7 @@ struct SteamSnsAdapter::Impl {
         return k_EResultOK;
     }
 
-    static int __fastcall HookGetDetailedConnectionStatus(void* self, uint32_t handle, char* buffer, int buffer_size) {
+    static int __fastcall HookGetDetailedConnectionStatus(SLB_STEAM_SELF, uint32_t handle, char* buffer, int buffer_size) {
         auto connection = current != nullptr ? current->FindConnection(handle) : nullptr;
         if (!connection) {
             auto original = reinterpret_cast<FnGetDetailedConnectionStatus>(current != nullptr
@@ -2868,7 +2781,7 @@ struct SteamSnsAdapter::Impl {
         return static_cast<int>(text.size()) < buffer_size ? 0 : static_cast<int>(text.size()) + 1;
     }
 
-    static bool __fastcall HookGetListenSocketAddress(void* self, uint32_t handle, SteamNetworkingIPAddr* address) {
+    static bool __fastcall HookGetListenSocketAddress(SLB_STEAM_SELF, uint32_t handle, SteamNetworkingIPAddr* address) {
         if (current == nullptr) return false;
         std::lock_guard<std::mutex> lock(current->registry.mutex);
         if (current->registry.listen_sockets.find(handle) == current->registry.listen_sockets.end()) {
@@ -2886,7 +2799,7 @@ struct SteamSnsAdapter::Impl {
         return true;
     }
 
-    static uint32_t __fastcall HookCreatePollGroup(void*) {
+    static uint32_t __fastcall HookCreatePollGroup(SLB_STEAM_SELF) {
         if (current == nullptr) return k_HSteamNetPollGroup_Invalid;
         uint32_t handle = current->next_poll_group.fetch_add(1);
         std::lock_guard<std::mutex> lock(current->registry.mutex);
@@ -2894,7 +2807,7 @@ struct SteamSnsAdapter::Impl {
         return handle;
     }
 
-    static bool __fastcall HookDestroyPollGroup(void* self, uint32_t handle) {
+    static bool __fastcall HookDestroyPollGroup(SLB_STEAM_SELF, uint32_t handle) {
         if (current == nullptr) return false;
         std::lock_guard<std::mutex> lock(current->registry.mutex);
         if (current->registry.poll_groups.erase(handle) > 0) return true;
@@ -2902,7 +2815,7 @@ struct SteamSnsAdapter::Impl {
         return original != nullptr ? original(self, handle) : false;
     }
 
-    static bool __fastcall HookSetConnectionPollGroup(void* self, uint32_t connection_handle, uint32_t group_handle) {
+    static bool __fastcall HookSetConnectionPollGroup(SLB_STEAM_SELF, uint32_t connection_handle, uint32_t group_handle) {
         if (current == nullptr) return false;
         {
             std::lock_guard<std::mutex> lock(current->registry.mutex);
@@ -2921,7 +2834,7 @@ struct SteamSnsAdapter::Impl {
         return original != nullptr ? original(self, connection_handle, group_handle) : false;
     }
 
-    static int __fastcall HookReceiveMessagesOnPollGroup(void* self, uint32_t group_handle, SteamNetworkingMessage_t** out_messages,
+    static int __fastcall HookReceiveMessagesOnPollGroup(SLB_STEAM_SELF, uint32_t group_handle, SteamNetworkingMessage_t** out_messages,
                                                           int max_messages) {
         if (current == nullptr || out_messages == nullptr || max_messages <= 0) return 0;
         std::vector<uint32_t> handles;
@@ -2947,7 +2860,7 @@ struct SteamSnsAdapter::Impl {
         return total;
     }
 
-    static void __fastcall HookRunCallbacks(void* self) {
+    static void __fastcall HookRunCallbacks(SLB_STEAM_SELF) {
         if (current == nullptr) return;
         current->DispatchCallbacks();
         if (current->original_vtable[kSlotRunCallbacks] != nullptr) {
@@ -2962,7 +2875,7 @@ SteamSnsAdapter::Impl* SteamSnsAdapter::Impl::current = nullptr;
 SteamSnsAdapter::SteamSnsAdapter() : impl_(std::make_unique<Impl>()) {}
 SteamSnsAdapter::~SteamSnsAdapter() { Stop(); }
 
-bool SteamSnsAdapter::Start(const Options& options, uint16_t& host_tunnel_port, std::string& error) {
+bool SteamSnsAdapter::Start(const Options& options, std::string& error) {
     if (impl_->running.load()) {
         error = "Steam SNS adapter already started";
         return false;
@@ -2970,23 +2883,29 @@ bool SteamSnsAdapter::Start(const Options& options, uint16_t& host_tunnel_port, 
     impl_->options = options;
     impl_->stop.store(false);
     impl_->current = impl_.get();
+    impl_->host_port.store(options.host_listen_port);
     if (options.host) {
-        if (!impl_->StartServer(host_tunnel_port, error)) {
+        if (!impl_->StartServer(options.host_listen_port, error)) {
             impl_->current = nullptr;
             return false;
         }
-    } else {
-        host_tunnel_port = 0;
-        if (options.join_listen_port == 0 && !options.prompt_on_join) {
-            error = "Steam SNS join mode needs the local TCP listener port";
-            impl_->current = nullptr;
-            return false;
-        }
+    } else if (!options.prompt_on_join && (options.suggested_host.empty() || options.suggested_port == 0)) {
+        error = "missing join endpoint";
+        impl_->current = nullptr;
+        return false;
     }
     impl_->running.store(true);
     impl_->hook_thread = std::thread([impl = impl_.get()] { impl->HookLoop(); });
     SLB_LOG_INFO("Steam SNS adapter started (%s)", options.host ? "host" : "join");
     return true;
+}
+
+bool SteamSnsAdapter::ChangeHostPort(uint16_t port, std::string& error) {
+    if (!Running() || !impl_->options.host) {
+        error = "host tunnel is not running";
+        return false;
+    }
+    return port == impl_->host_port.load() || impl_->StartServer(port, error);
 }
 
 void SteamSnsAdapter::Stop() {
@@ -2995,6 +2914,7 @@ void SteamSnsAdapter::Stop() {
     if (impl_->eos_hooks_installed || impl_->steam_lobby_hook_installed) {
         MH_DisableHook(MH_ALL_HOOKS);
     }
+    if (impl_->accept_thread.joinable()) impl_->accept_thread.join();
     if (impl_->listen_socket != INVALID_SOCKET) {
         closesocket(impl_->listen_socket);
         impl_->listen_socket = INVALID_SOCKET;
@@ -3003,7 +2923,6 @@ void SteamSnsAdapter::Stop() {
         std::lock_guard<std::mutex> lock(impl_->registry.mutex);
         for (auto& entry : impl_->registry.connections) impl_->CloseConnectionSocket(*entry.second);
     }
-    if (impl_->accept_thread.joinable()) impl_->accept_thread.join();
     if (impl_->hook_thread.joinable()) impl_->hook_thread.join();
     {
         std::lock_guard<std::mutex> lock(impl_->workers_mutex);
@@ -3032,7 +2951,5 @@ uint64_t SteamSnsAdapter::ConnectionCount() const {
     }
     return count;
 }
-
-#endif
 
 }  // namespace slb

@@ -23,8 +23,7 @@ bool SendAll(SOCKET socket_handle,
              const char* data,
              int length,
              const std::atomic<bool>& stop,
-             std::string& error,
-             std::atomic<uint64_t>* bytes_sent = nullptr);
+             std::string& error);
 
 }  // namespace slb
 
