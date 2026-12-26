@@ -33,6 +33,7 @@ public sealed partial class MainForm : Form
     private readonly ContextMenuStrip _gameContextMenu;
     private readonly ToolStripMenuItem _openFileLocationItem;
     private GuiState _state = new();
+    private List<GameEntry> _listedGames = new();
     private bool _scanning;
     private bool _initialWindowLayoutApplied;
     private bool _columnResizePending;
@@ -239,7 +240,7 @@ public sealed partial class MainForm : Form
 
         LoadState();
         Diagnostics.Trace("state loaded");
-        RefreshList();
+        RefreshLibrary();
         _activityTimer.Start();
         Diagnostics.Trace("list refreshed");
         var checks = _checkOnStartup ? StartupChecks() : Task.CompletedTask;
@@ -320,7 +321,7 @@ public sealed partial class MainForm : Form
             SaveState();
             // A temporarily locked icon may be available again after a refresh.
             if (_rowIconImages.ContainsValue(null)) ClearRowIcons();
-            RefreshList();
+            RefreshLibrary();
             if (result.SteamRoot is null)
             {
                 _statusLabel.Text = I18n.Get("SteamNotFound");
@@ -373,7 +374,7 @@ public sealed partial class MainForm : Form
 
         GameEntry game = GameLibrary.AddManual(_state, path, _engineDetector, out bool alreadyExists);
         SaveState();
-        RefreshList(game);
+        RefreshLibrary(game);
         if (alreadyExists)
         {
             _statusLabel.Text = I18n.Get("AlreadyAdded");
@@ -388,6 +389,13 @@ public sealed partial class MainForm : Form
         }
     }
 
+    private void RefreshLibrary(GameEntry? select = null)
+    {
+        // Check the filesystem on library changes, not on every search keystroke.
+        _listedGames = GameLibrary.ListedGames(_state.Games);
+        RefreshList(select);
+    }
+
     private void RefreshList(GameEntry? select = null)
     {
         string? selectedId = select?.Id;
@@ -398,11 +406,11 @@ public sealed partial class MainForm : Form
         }
 
         List<GameEntry> sorted = GameLibraryQuery.Apply(
-            _state.Games,
+            _listedGames,
             _searchBox.Text,
             GameSortField.Name,
             false);
-        UpdateGameIcons(_state.Games);
+        UpdateGameIcons(_listedGames);
         _rowLayouts.Clear();
         HideRowToolTip();
         _gameList.BeginUpdate();
@@ -890,7 +898,7 @@ public sealed partial class MainForm : Form
             ModInstaller.Uninstall(game, AppPaths.InstallsRoot);
             _activeStates.Remove(game.Id);
             SaveState();
-            RefreshList(game);
+            RefreshLibrary(game);
             _statusLabel.Text = I18n.Format("Uninstalled", game.Name);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)

@@ -6,6 +6,27 @@ namespace SteamLanBridge.Gui;
 
 public static class GameLibrary
 {
+    // Keep saved per-game settings when a library drive is offline or a game is reinstalled.
+    public static List<GameEntry> ListedGames(IEnumerable<GameEntry> games) =>
+        games.Where(game => (game.IsInstalled && Directory.Exists(game.InstallDir)) || HasGameFiles(game)).ToList();
+
+    private static bool HasGameFiles(GameEntry game)
+    {
+        if (!game.IsAvailable) return false;
+        if (game.Source != GameSource.Steam || string.IsNullOrWhiteSpace(game.SteamAppId)) return true;
+
+        // Steam can leave executables behind after removing the game's manifest.
+        for (DirectoryInfo? dir = Directory.GetParent(game.ExecutablePath); dir is not null; dir = dir.Parent)
+        {
+            if (dir.Name.Equals("common", StringComparison.OrdinalIgnoreCase) &&
+                dir.Parent is { } apps && apps.Name.Equals("steamapps", StringComparison.OrdinalIgnoreCase))
+            {
+                return File.Exists(Path.Combine(apps.FullName, $"appmanifest_{game.SteamAppId}.acf"));
+            }
+        }
+        return true;
+    }
+
     public static string ManualId(string executablePath)
     {
         string normalized = Path.GetFullPath(executablePath).ToLowerInvariant();

@@ -17,6 +17,7 @@ internal static partial class Program
         string data = NewTempDirectory();
         Environment.SetEnvironmentVariable("SLB_DATA_DIR", data);
         Run("Manager preferences and reset scope", TestPreferences);
+        Run("Library visibility after game and mod removal", TestLibraryVisibility);
         if (args is ["--settings-only"]) {
             Run("Update checks, progress and integrity", () => TestUpdates().GetAwaiter().GetResult());
             Directory.Delete(data, true);
@@ -445,6 +446,54 @@ internal static partial class Program
                 new[] { appId.ToString() });
             Check(names.TryGetValue(appId.ToString(), out string? name) && name == "边缘世界",
                 "sharded appinfo localized name was not read from the index");
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    private static void TestLibraryVisibility()
+    {
+        string root = NewTempDirectory();
+        try
+        {
+            string apps = Path.Combine(root, "steamapps");
+            string bin = Directory.CreateDirectory(Path.Combine(apps, "common", "Demo", "bin")).FullName;
+            string manifest = Path.Combine(apps, "appmanifest_42.acf");
+            GameEntry steam = new()
+            {
+                Id = "steam:42", Source = GameSource.Steam, SteamAppId = "42",
+                ExecutablePath = Path.Combine(bin, "Demo.exe"), PhotonPort = 32123,
+            };
+            GameEntry manual = new()
+            {
+                Id = "manual:demo", Source = GameSource.Manual, ExecutablePath = Path.Combine(root, "Manual.exe"),
+            };
+            GuiState state = new();
+            state.Games.AddRange(new[] { steam, manual });
+            List<GameEntry> Listed() => GameLibrary.ListedGames(state.Games);
+
+            File.WriteAllText(manifest, "");
+            File.WriteAllText(steam.ExecutablePath, "");
+            File.WriteAllText(manual.ExecutablePath, "");
+            Check(Listed().Count == 2, "games without mods should be listed while installed");
+            File.Delete(manifest);
+            Check(Listed().Single() == manual, "leftover Steam executable kept an uninstalled game visible");
+            File.Delete(manual.ExecutablePath);
+            File.Delete(steam.ExecutablePath);
+            File.WriteAllText(manifest, "");
+            Check(Listed().Count == 0, "missing executables should be hidden");
+
+            string installs = Path.Combine(root, "installs");
+            steam.InstallDir = ModInstaller.InstallDirectoryFor(installs, steam.Id);
+            Check(Listed().Count == 0, "stale install path counted as a mod");
+            Directory.CreateDirectory(steam.InstallDir);
+            Check(Listed().Single() == steam, "installed mod must remain accessible");
+            ModInstaller.Uninstall(steam, installs);
+            Check(Listed().Count == 0, "game stayed visible after the mod was removed");
+            File.WriteAllText(steam.ExecutablePath, "");
+            Check(Listed().Single().PhotonPort == 32123, "reinstalled game lost its saved settings");
         }
         finally
         {
