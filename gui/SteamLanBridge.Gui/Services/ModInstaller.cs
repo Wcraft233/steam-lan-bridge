@@ -45,7 +45,7 @@ public static class ModInstaller
     {
         if (!game.IsInstalled || string.IsNullOrWhiteSpace(game.InstallDir))
         {
-            throw new InvalidOperationException("请先安装模组。");
+            throw new InvalidOperationException(I18n.Get("InstallFirst"));
         }
         BridgeSettings settings = BridgeConfigFile.Load(game.ConfigPath);
         settings.Role = "host";
@@ -68,9 +68,9 @@ public static class ModInstaller
 
     public static void Install(GameEntry game, string payloadRoot, string installsRoot)
     {
-        if (!game.IsAvailable) throw new InvalidOperationException("找不到游戏可执行文件，请重新添加游戏。");
+        if (!game.IsAvailable) throw new InvalidOperationException(I18n.Get("AddAgain"));
         string arch = PayloadArch(game.Bitness);
-        if (arch.Length == 0) throw new InvalidOperationException("当前安装包支持 x64 和 Win32 游戏。");
+        if (arch.Length == 0) throw new InvalidOperationException(I18n.Get("ArchSupport"));
 
         string sourceDirectory = Path.Combine(payloadRoot, arch);
         string dllSource = Path.Combine(sourceDirectory, DllFileName);
@@ -78,7 +78,7 @@ public static class ModInstaller
         string proxySource = Path.Combine(sourceDirectory, ProxyFileName);
         if (!File.Exists(dllSource) || !File.Exists(launcherSource))
         {
-            throw new FileNotFoundException($"安装包缺少 {arch} 模组文件。请使用完整的 SteamLanBridge GUI 发布包运行。");
+            throw new FileNotFoundException(I18n.Format("MissingPayload", arch));
         }
 
         ModLoaderInfo? loader = ModLoaderDetector.Detect(game);
@@ -86,12 +86,12 @@ public static class ModInstaller
         {
             if (!LoaderPayloadExists(loader, sourceDirectory))
             {
-                throw new FileNotFoundException($"安装包缺少 {loader.Name} 模组文件。请使用完整的 SteamLanBridge GUI 发布包运行。");
+                throw new FileNotFoundException(I18n.Format("MissingPayload", loader.Name));
             }
         }
         else if (!File.Exists(proxySource))
         {
-            throw new FileNotFoundException($"安装包缺少 {ProxyFileName} 自动注入文件。请使用完整的 SteamLanBridge GUI 发布包运行。");
+            throw new FileNotFoundException(I18n.Format("MissingProxy", ProxyFileName));
         }
 
         string installDirectory = InstallDirectoryFor(installsRoot, game.Id);
@@ -99,12 +99,12 @@ public static class ModInstaller
         string proxy = AutoInjectProxyPath(game);
         bool ownsProxy = IsOurAutoInjectPointer(pointer, installDirectory);
         if (loader is null && !ownsProxy && (File.Exists(proxy) || File.Exists(pointer)))
-            throw new InvalidOperationException("游戏目录已有其他安装的 version.dll 或 slb_auto.txt，已取消安装。");
+            throw new InvalidOperationException(I18n.Get("ProxyConflict"));
         if (loader is not null &&
             !IsOurAutoInjectPointer(Path.Combine(loader.PluginDirectory, AutoInjectPointerFileName), installDirectory) &&
             LoaderFiles(loader.Kind).Append(DllFileName).Append(AutoInjectPointerFileName)
                 .Any(name => File.Exists(Path.Combine(loader.PluginDirectory, name))))
-            throw new InvalidOperationException("加载器目录中已有其他安装的模组文件，已取消安装。");
+            throw new InvalidOperationException(I18n.Get("LoaderConflict"));
 
         string installsFull = Path.GetFullPath(installsRoot);
         string staging = installDirectory + ".installing";
@@ -158,7 +158,7 @@ public static class ModInstaller
             game.InstallArch = null;
             game.InstalledVersion = null;
             game.LoaderName = string.Empty;
-            throw new IOException("无法写入安装目录或游戏目录。请检查写入权限，并先退出游戏后重试。", ex);
+            throw new IOException(I18n.Get("WriteFailed"), ex);
         }
     }
 
@@ -167,7 +167,7 @@ public static class ModInstaller
         if (string.IsNullOrWhiteSpace(game.InstallDir)) return;
         string directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(game.InstallDir));
         if (!string.Equals(directory, InstallDirectoryFor(installsRoot, game.Id), StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("安装目录与此游戏不匹配，已取消卸载。");
+            throw new InvalidOperationException(I18n.Get("WrongFolder"));
 
         // The executable may already have been removed by the game's uninstaller.
         ModLoaderInfo? loader = string.IsNullOrWhiteSpace(game.ExecutablePath)
@@ -213,12 +213,12 @@ public static class ModInstaller
 
     public static void Launch(GameEntry game)
     {
-        if (!game.IsInstalled) throw new InvalidOperationException("请先安装模组。");
+        if (!game.IsInstalled) throw new InvalidOperationException(I18n.Get("InstallFirst"));
         if (!File.Exists(game.ConfigPath))
         {
-            throw new FileNotFoundException("安装目录缺少模组配置，请卸载后重新安装。");
+            throw new FileNotFoundException(I18n.Get("MissingConfig"));
         }
-        if (!File.Exists(game.ExecutablePath)) throw new FileNotFoundException("找不到游戏可执行文件。");
+        if (!File.Exists(game.ExecutablePath)) throw new FileNotFoundException(I18n.Get("MissingExe"));
 
         if (IsAutoInjectReady(game) || IsLoaderFormReady(game))
         {
@@ -227,12 +227,12 @@ public static class ModInstaller
                 WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(game.ExecutablePath))!,
                 UseShellExecute = false,
             };
-            if (Process.Start(directStart) is null) throw new InvalidOperationException("无法启动游戏。");
+            if (Process.Start(directStart) is null) throw new InvalidOperationException(I18n.Get("LaunchFailed"));
             return;
         }
         if (!File.Exists(game.LauncherPath))
         {
-            throw new FileNotFoundException("安装目录缺少启动器，请卸载后重新安装。");
+            throw new FileNotFoundException(I18n.Get("MissingLauncher"));
         }
 
         ProcessStartInfo startInfo = new(game.LauncherPath)
@@ -244,7 +244,7 @@ public static class ModInstaller
         startInfo.ArgumentList.Add(game.ExecutablePath);
         startInfo.ArgumentList.Add("--config");
         startInfo.ArgumentList.Add(game.ConfigPath);
-        if (Process.Start(startInfo) is null) throw new InvalidOperationException("无法启动游戏。");
+        if (Process.Start(startInfo) is null) throw new InvalidOperationException(I18n.Get("LaunchFailed"));
     }
 
     public static bool IsAutoInjectReady(GameEntry game) =>
@@ -279,7 +279,7 @@ public static class ModInstaller
         ModLoaderKind.BepInEx5 => [BepInExPluginFileName],
         ModLoaderKind.MelonLoader => [MelonLoaderPluginFileName],
         ModLoaderKind.UE4SS => [Path.Combine("Scripts", "main.lua"), "enabled.txt"],
-        _ => throw new InvalidOperationException("不支持的模组加载器。"),
+        _ => throw new InvalidOperationException(I18n.Get("UnsupportedLoader")),
     };
 
     private static string LoaderSource(ModLoaderInfo loader, string sourceDirectory) =>
@@ -365,7 +365,7 @@ public static class ModInstaller
 
     public static void OpenInstallFolder(GameEntry game)
     {
-        if (!game.IsInstalled || !Directory.Exists(game.InstallDir)) throw new DirectoryNotFoundException("找不到安装目录。");
+        if (!game.IsInstalled || !Directory.Exists(game.InstallDir)) throw new DirectoryNotFoundException(I18n.Get("MissingFolder"));
         Process.Start(new ProcessStartInfo("explorer.exe")
         {
             UseShellExecute = true,

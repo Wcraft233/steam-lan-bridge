@@ -9,6 +9,7 @@ internal static class Program
     {
         Diagnostics.Trace("program start");
         ApplicationConfiguration.Initialize();
+        I18n.Load(AppPaths.LanguageFile);
         Diagnostics.Trace("application initialized");
         Application.SetDefaultFont(Theme.Ui(9.25F));
         Diagnostics.Trace("default font set");

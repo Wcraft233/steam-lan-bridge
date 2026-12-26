@@ -31,7 +31,8 @@ internal sealed class ConfigEditorForm : Form
             _settings.StatusFile = Path.Combine(logDirectory, "slb_status.txt");
         }
 
-        Text = string.IsNullOrWhiteSpace(gameName) ? "启动设置" : "启动设置 - " + gameName;
+        Text = I18n.Get("LaunchSettings");
+        if (!string.IsNullOrWhiteSpace(gameName)) Text += " - " + gameName;
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -47,9 +48,9 @@ internal sealed class ConfigEditorForm : Form
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
             Width = 180,
-            AccessibleName = "本机角色",
+            AccessibleName = I18n.Get("LocalRole"),
         };
-        _roleCombo.Items.AddRange(new object[] { "主机端", "加入端" });
+        _roleCombo.Items.AddRange(new object[] { I18n.Get("Host"), I18n.Get("Join") });
         _roleHint = new Label
         {
             AutoSize = true,
@@ -58,13 +59,13 @@ internal sealed class ConfigEditorForm : Form
             UseMnemonic = false,
         };
 
-        _tcpEnabled = CreateCheckBox("启用 TCP");
+        _tcpEnabled = CreateCheckBox(I18n.Get("EnableTcp"));
         _tcpListenHost = CreateTextBox();
         _tcpListenPort = CreateNumber(30001);
         _tcpTargetHost = CreateTextBox();
         _tcpTargetPort = CreateOptionalPort();
         _tcpConnectTimeout = CreateNumber(3000, 100, 60000);
-        _udpEnabled = CreateCheckBox("启用 UDP");
+        _udpEnabled = CreateCheckBox(I18n.Get("EnableUdp"));
         _udpListenHost = CreateTextBox();
         _udpListenPort = CreateNumber(30002);
         _udpTargetHost = CreateTextBox();
@@ -82,8 +83,8 @@ internal sealed class ConfigEditorForm : Form
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         for (int i = 0; i < 4; i++) root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.Controls.Add(BuildRoleSection(), 0, 0);
-        root.Controls.Add(BuildProtocolSection("TCP", _tcpEnabled, _tcpListenHost, _tcpListenPort, _tcpTargetHost, _tcpTargetPort, _tcpConnectTimeout, "连接超时 (ms)"), 0, 1);
-        root.Controls.Add(BuildProtocolSection("UDP", _udpEnabled, _udpListenHost, _udpListenPort, _udpTargetHost, _udpTargetPort, _udpIdleTimeout, "空闲回收 (秒)"), 0, 2);
+        root.Controls.Add(BuildProtocolSection("TCP", _tcpEnabled, _tcpListenHost, _tcpListenPort, _tcpTargetHost, _tcpTargetPort, _tcpConnectTimeout, I18n.Get("ConnectTimeout")), 0, 1);
+        root.Controls.Add(BuildProtocolSection("UDP", _udpEnabled, _udpListenHost, _udpListenPort, _udpTargetHost, _udpTargetPort, _udpIdleTimeout, I18n.Get("IdleTimeout")), 0, 2);
         root.Controls.Add(BuildButtons(), 0, 3);
         Controls.Add(root);
 
@@ -130,7 +131,7 @@ internal sealed class ConfigEditorForm : Form
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        Label label = new() { Text = "本机角色", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 6, 12, 0) };
+        Label label = new() { Text = I18n.Get("LocalRole"), AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 6, 12, 0) };
         layout.Controls.Add(label, 0, 0);
         layout.Controls.Add(_roleCombo, 1, 0);
         layout.Controls.Add(_roleHint, 0, 1);
@@ -172,8 +173,8 @@ internal sealed class ConfigEditorForm : Form
         enabled.Margin = new Padding(0, 2, 0, 6);
         layout.Controls.Add(enabled, 3, 0);
 
-        AddFieldRow(layout, 1, "监听地址", listenHost, "监听端口", listenPort);
-        AddFieldRow(layout, 2, "目标地址", targetHost, "目标端口", targetPort);
+        AddFieldRow(layout, 1, I18n.Get("ListenAddress"), listenHost, I18n.Get("ListenPort"), listenPort);
+        AddFieldRow(layout, 2, I18n.Get("TargetAddress"), targetHost, I18n.Get("TargetPort"), targetPort);
         Label timeoutText = new() { Text = timeoutLabel, AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Theme.Muted };
         layout.Controls.Add(timeoutText, 0, 3);
         timeout.Anchor = AnchorStyles.Left;
@@ -195,8 +196,8 @@ internal sealed class ConfigEditorForm : Form
 
     private Control BuildButtons()
     {
-        Button save = CreateButton("保存", primary: true);
-        Button cancel = CreateButton("取消", primary: false);
+        Button save = CreateButton(I18n.Get("Save"), primary: true);
+        Button cancel = CreateButton(I18n.Get("Cancel"), primary: false);
         save.Margin = new Padding(0);
         save.Click += (_, _) => SaveAndClose();
         cancel.Click += (_, _) =>
@@ -240,8 +241,8 @@ internal sealed class ConfigEditorForm : Form
     private void UpdateRoleHint()
     {
         _roleHint.Text = _roleCombo.SelectedIndex == 1
-            ? "加入端将本地游戏的流量转发到主机的 IP 或域名和端口。"
-            : "主机端将朋友的连接转发到本地游戏端口。目标地址通常为 127.0.0.1。";
+            ? I18n.Get("JoinHint")
+            : I18n.Get("HostHint");
     }
 
     private void ApplyRoleDefaults()
@@ -307,7 +308,7 @@ internal sealed class ConfigEditorForm : Form
         List<string> errors = BridgeConfigFile.Validate(updated);
         if (errors.Count > 0)
         {
-            MessageBox.Show(this, string.Join(Environment.NewLine, errors), "无法保存配置", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            UiDialogs.ShowError(this, I18n.Get("SaveConfigFailed"), string.Join(Environment.NewLine, errors), TaskDialogIcon.Warning);
             return;
         }
         try
@@ -318,7 +319,7 @@ internal sealed class ConfigEditorForm : Form
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            MessageBox.Show(this, ex.Message, "无法保存配置", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            UiDialogs.ShowError(this, I18n.Get("SaveConfigFailed"), ex.Message);
         }
     }
 
@@ -343,7 +344,7 @@ internal sealed class ConfigEditorForm : Form
         Maximum = 65535,
         ThousandsSeparator = false,
         Margin = new Padding(0, 2, 0, 4),
-        AccessibleName = "目标端口",
+        AccessibleName = I18n.Get("TargetPort"),
     };
 
     private static NumericUpDown CreateNumber(int value, int minimum = 1, int maximum = 65535) => new()

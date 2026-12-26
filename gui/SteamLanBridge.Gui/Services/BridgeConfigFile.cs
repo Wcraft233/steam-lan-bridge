@@ -86,20 +86,20 @@ public static class BridgeConfigFile
     public static List<string> Validate(BridgeSettings settings)
     {
         List<string> errors = new();
-        if (settings.Role != "host" && settings.Role != "join") errors.Add("角色只能是主机端或加入端。");
+        if (settings.Role != "host" && settings.Role != "join") errors.Add(I18n.Get("InvalidRole"));
         ValidateEndpoint("TCP", settings.Tcp, settings.Role, errors);
         ValidateEndpoint("UDP", settings.Udp, settings.Role, errors);
-        if (settings.DetectIntervalMs < 100 || settings.DetectIntervalMs > 60000) errors.Add("检测间隔范围为 100–60000 毫秒。");
+        if (settings.DetectIntervalMs < 100 || settings.DetectIntervalMs > 60000) errors.Add(I18n.Get("InvalidInterval"));
         if (settings.DetectMinPort < 1 || settings.DetectMaxPort > 65535 || settings.DetectMinPort > settings.DetectMaxPort)
         {
-            errors.Add("检测端口范围无效。");
+            errors.Add(I18n.Get("InvalidPorts"));
         }
         bool promptJoin = settings.SteamEnabled && settings.Role == "join" && settings.SteamPromptOnJoin;
         if (!settings.Tcp.Enabled && !settings.Udp.Enabled && !settings.DetectEnabled && !promptJoin)
-            errors.Add("请至少启用 TCP、UDP、检测或加入端地址弹窗。");
+            errors.Add(I18n.Get("EnableTransport"));
         if (settings.SteamEnabled && !settings.Tcp.Enabled && !promptJoin)
         {
-            errors.Add("接管 Steam / EOS P2P 需要启用 TCP，加入端也可启用弹窗输入地址。");
+            errors.Add(I18n.Get("RequireTcp"));
         }
         return errors;
     }
@@ -110,7 +110,7 @@ public static class BridgeConfigFile
         if (errors.Count > 0) throw new InvalidOperationException(string.Join(Environment.NewLine, errors));
 
         StringBuilder text = new();
-        text.AppendLine("# SteamLanBridge 配置（由 GUI 保存）");
+        text.AppendLine("# SteamLanBridge (GUI)");
         text.AppendLine("[bridge]");
         text.AppendLine("role=" + settings.Role);
         text.AppendLine("log_level=" + settings.LogLevel);
@@ -158,15 +158,15 @@ public static class BridgeConfigFile
     private static void ValidateEndpoint(string name, EndpointSettings endpoint, string role, List<string> errors)
     {
         if (!endpoint.Enabled) return;
-        if (string.IsNullOrWhiteSpace(endpoint.ListenHost)) errors.Add($"{name} 监听地址不能为空。");
-        if (endpoint.ListenPort < 1 || endpoint.ListenPort > 65535) errors.Add($"{name} 监听端口范围为 1–65535。");
+        if (string.IsNullOrWhiteSpace(endpoint.ListenHost)) errors.Add(I18n.Format("ListenRequired", name));
+        if (endpoint.ListenPort < 1 || endpoint.ListenPort > 65535) errors.Add(I18n.Format("ListenRange", name));
         if (string.IsNullOrWhiteSpace(endpoint.TargetHost))
         {
-            errors.Add(role == "join" ? $"{name} 加入端需要填写对方的直连 IP 或域名。" : $"{name} 目标地址不能为空。");
+            errors.Add(role == "join" ? I18n.Format("PeerRequired", name) : I18n.Format("TargetRequired", name));
         }
-        if (endpoint.TargetPort < 1 || endpoint.TargetPort > 65535) errors.Add($"{name} 目标端口范围为 1–65535。");
-        if (endpoint.ConnectTimeoutMs < 100 || endpoint.ConnectTimeoutMs > 60000) errors.Add($"{name} 连接超时范围为 100–60000 毫秒。");
-        if (endpoint.IdleTimeoutSec < 1 || endpoint.IdleTimeoutSec > 86400) errors.Add($"{name} 空闲回收范围为 1–86400 秒。");
+        if (endpoint.TargetPort < 1 || endpoint.TargetPort > 65535) errors.Add(I18n.Format("TargetRange", name));
+        if (endpoint.ConnectTimeoutMs < 100 || endpoint.ConnectTimeoutMs > 60000) errors.Add(I18n.Format("ConnectRange", name));
+        if (endpoint.IdleTimeoutSec < 1 || endpoint.IdleTimeoutSec > 86400) errors.Add(I18n.Format("IdleRange", name));
     }
 
     private static void AppendEndpoint(StringBuilder text, string name, EndpointSettings endpoint, bool includeIdle)

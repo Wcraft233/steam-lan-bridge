@@ -51,7 +51,7 @@ public sealed class SteamScanner
         SteamScanResult result = new() { SteamRoot = _steamRootOverride ?? FindSteamRoot() };
         if (string.IsNullOrEmpty(result.SteamRoot) || !Directory.Exists(result.SteamRoot))
         {
-            result.Warnings.Add("未找到 Steam 安装目录。");
+            result.Warnings.Add(I18n.Get("MissingSteam"));
             return result;
         }
 
@@ -178,7 +178,7 @@ public sealed class SteamScanner
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            warnings?.Add("无法读取 Steam 游戏清单。");
+            warnings?.Add(I18n.Get("ManifestError"));
             return games;
         }
 
@@ -202,21 +202,21 @@ public sealed class SteamScanner
                 string gameDirectory = Path.Combine(steamApps, "common", installDir);
                 if (!Directory.Exists(gameDirectory))
                 {
-                    warnings?.Add($"未找到游戏目录：{name}");
+                    warnings?.Add(I18n.Format("MissingGameDir", name));
                     continue;
                 }
 
                 string? executable = FindGameExecutable(gameDirectory, name);
                 if (executable is null)
                 {
-                    warnings?.Add($"未找到可执行文件：{name}");
+                    warnings?.Add(I18n.Format("MissingGameExe", name));
                     continue;
                 }
                 games.Add(new SteamGameCandidate(appId, name, gameDirectory, executable, name));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
-                warnings?.Add($"无法读取清单：{Path.GetFileName(manifestPath)}");
+                warnings?.Add(I18n.Format("ManifestReadFailed", Path.GetFileName(manifestPath)));
             }
         }
         return games;

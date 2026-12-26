@@ -7,7 +7,7 @@ public static class ModVersioning
     public static string Current { get; } = ReadCurrentVersion();
 
     public static string Installed(GameEntry game) =>
-        string.IsNullOrWhiteSpace(game.InstalledVersion) ? "未知" : "v" + game.InstalledVersion;
+        string.IsNullOrWhiteSpace(game.InstalledVersion) ? I18n.Get("Unknown") : "v" + game.InstalledVersion;
 
     public static bool IsUpgradeAvailable(GameEntry game)
     {

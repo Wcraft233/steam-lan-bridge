@@ -56,22 +56,22 @@ public static class GameLibraryQuery
     public static string GroupName(GameEntry game, GameGroupField field) => field switch
     {
         GameGroupField.InstallStatus => !game.IsInstalled
-            ? "未安装"
+            ? I18n.Get("NotInstalled")
             : ModVersioning.IsUpgradeAvailable(game)
-                ? "有更新"
-                : "已安装",
+                ? I18n.Get("UpdateAvailable")
+                : I18n.Get("Installed"),
         GameGroupField.Source => SourceLabel(game.Source),
         GameGroupField.Engine => game.EngineLabel,
-        _ => "全部游戏",
+        _ => I18n.Get("AllGames"),
     };
 
     public static string StatusLabel(GameEntry game) => game.IsInstalled
-        ? "已安装"
+        ? I18n.Get("Installed")
         : !game.IsAvailable
-            ? "文件缺失"
+            ? I18n.Get("FileMissing")
             : !game.CanInstall
-                ? "不支持"
-                : "未安装";
+                ? I18n.Get("Unsupported")
+                : I18n.Get("NotInstalled");
 
     public static string SourceIconName(GameSource source) => source switch
     {
@@ -86,7 +86,7 @@ public static class GameLibraryQuery
         GameSource.Steam => "Steam",
         GameSource.Epic => "Epic Games",
         GameSource.Uplay => "Uplay",
-        _ => "导入",
+        _ => I18n.Get("Imported"),
     };
 
     public static string EngineIconName(string? engineName)
@@ -108,6 +108,7 @@ public static class GameLibraryQuery
             game.ExecutablePath,
             game.SteamAppId,
             game.EngineName,
+            game.EngineLabel,
             game.LoaderName,
         }.Any(value => value?.Contains(query, StringComparison.CurrentCultureIgnoreCase) == true);
     }

@@ -51,7 +51,6 @@ internal sealed class ToastForm : Form
             Image = UiIcons.Load("close", DpiScale.For(96, 18)),
             ImageAlign = ContentAlignment.MiddleCenter,
             Cursor = Cursors.Hand,
-            AccessibleName = "关闭提示",
         };
         _hideTimer = new System.Windows.Forms.Timer { Interval = 4200 };
         _hideTimer.Tick += (_, _) => HideToast();
@@ -90,6 +89,7 @@ internal sealed class ToastForm : Form
 
     public void ShowMessage(Form owner, string title, string body)
     {
+        _closeLabel.AccessibleName = I18n.Get("CloseToast");
         _titleLabel.Text = title;
         _bodyLabel.Text = body;
         PositionToast(Screen.FromControl(owner).WorkingArea, owner.DeviceDpi);

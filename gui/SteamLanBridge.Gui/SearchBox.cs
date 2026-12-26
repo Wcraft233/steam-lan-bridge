@@ -15,7 +15,6 @@ internal sealed class SearchBox : UserControl
         BackColor = Theme.Surface;
         Margin = new Padding(0);
         TabStop = false;
-        AccessibleName = "搜索游戏";
 
         _input = new TextBox
         {
@@ -23,8 +22,6 @@ internal sealed class SearchBox : UserControl
             BackColor = Theme.Surface,
             ForeColor = Theme.Text,
             Font = Theme.Ui(9.25F),
-            PlaceholderText = "搜索游戏、AppID 或路径…",
-            AccessibleName = "搜索游戏",
         };
         _icon = new PictureBox
         {
@@ -44,6 +41,12 @@ internal sealed class SearchBox : UserControl
     {
         get => _input.Text;
         set => _input.Text = value;
+    }
+
+    public void ApplyLanguage()
+    {
+        AccessibleName = _input.AccessibleName = I18n.Get("Search");
+        _input.PlaceholderText = I18n.Get("SearchPlaceholder");
     }
 
     public void FocusInput()

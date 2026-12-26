@@ -51,11 +51,12 @@ public sealed class GameEntry
         GameBitness.X86 => "Win32",
         GameBitness.X64 => "x64",
         GameBitness.Arm64 => "ARM64",
-        _ => "未知",
+        _ => I18n.Get("Unknown"),
     };
 
     [JsonIgnore]
-    public string EngineLabel => string.IsNullOrWhiteSpace(EngineName) ? "未识别" : EngineName;
+    public string EngineLabel => string.IsNullOrWhiteSpace(EngineName) || EngineName == "未识别"
+        ? I18n.Get("UnknownEngine") : EngineName;
 
     [JsonIgnore]
     public string ConfigPath => IsInstalled

@@ -9,9 +9,9 @@ public sealed record BridgeActivitySnapshot(int TcpConnections, int UdpSessions,
     public string Describe()
     {
         List<string> parts = new();
-        if (TcpConnections > 0) parts.Add($"TCP {TcpConnections} 个连接");
-        if (UdpSessions > 0) parts.Add($"UDP {UdpSessions} 个会话");
-        if (SteamAdapterConnections > 0) parts.Add($"Steam 接管 {SteamAdapterConnections} 个连接");
+        if (TcpConnections > 0) parts.Add(I18n.Format("TcpCount", TcpConnections));
+        if (UdpSessions > 0) parts.Add(I18n.Format("UdpCount", UdpSessions));
+        if (SteamAdapterConnections > 0) parts.Add(I18n.Format("SteamConnections", SteamAdapterConnections));
         return string.Join(" · ", parts);
     }
 }

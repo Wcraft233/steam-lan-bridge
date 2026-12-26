@@ -3,6 +3,7 @@
 #include "config.h"
 #include "dpi.h"
 #include "log.h"
+#include "ui_text.h"
 
 #include <windows.h>
 #include <d3d11.h>
@@ -62,7 +63,7 @@ IDXGISwapChain* g_swapchain = nullptr;
 HWND g_window = nullptr;
 WNDPROC g_old_window_proc = nullptr;
 bool g_imgui_initialized = false;
-bool g_use_chinese = false;
+ui::Language g_overlay_language = ui::Language::English;
 float g_dpi_scale = 1.0f;
 bool g_ui_state_initialized = false;
 uint64_t g_ui_generation = 0;
@@ -179,8 +180,8 @@ VKAPI_ATTR VkResult VKAPI_CALL HookVkQueuePresentKHR(VkQueue, const VkPresentInf
 VKAPI_ATTR void VKAPI_CALL HookVkGetDeviceQueue(VkDevice, uint32_t, uint32_t, VkQueue*);
 VKAPI_ATTR void VKAPI_CALL HookVkGetDeviceQueue2(VkDevice, const VkDeviceQueueInfo2*, VkQueue*);
 
-const char* T(const char* chinese, const char* english) {
-    return g_use_chinese ? chinese : english;
+const char* T(const ui::Translation& text) {
+    return text.Get(g_overlay_language);
 }
 
 float Dip(float value) {
@@ -296,7 +297,8 @@ void DrawPrompt(PromptResult& result, bool& submitted) {
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize |
                                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove;
     bool open = true;
-    if (!ImGui::Begin(T("联机设置###slb_prompt", "Connection settings###slb_prompt"), &open, flags)) {
+    const std::string title = std::string(T(ui::Settings)) + "###slb_prompt";
+    if (!ImGui::Begin(title.c_str(), &open, flags)) {
         ImGui::End();
         if (!open) {
             result = PromptResult{};
@@ -305,38 +307,34 @@ void DrawPrompt(PromptResult& result, bool& submitted) {
         return;
     }
 
-    ImGui::TextWrapped("%s", T("设置立即生效，下次启动时保留。",
-                               "Settings apply now and are saved for next time."));
+    ImGui::TextWrapped("%s", T(ui::Persistence));
     ImGui::Spacing();
 
-    const char* roles[] = {T("主机端", "Host"), T("加入端", "Join")};
+    const char* roles[] = {T(ui::Host), T(ui::Join)};
     int role_index = g_ui_host_role ? 0 : 1;
-    ImGui::TextUnformatted(T("角色", "Role"));
+    ImGui::TextUnformatted(T(ui::RoleLabel));
     ImGui::SetNextItemWidth(-1.0f);
     if (ImGui::Combo("##slb_role", &role_index, roles, 2)) {
         g_ui_host_role = role_index == 0;
         g_ui_error.clear();
     }
 
-    ImGui::TextWrapped("%s", g_ui_host_role ? T("主机监听端口（TCP）", "Host listen port (TCP)")
-                                           : T("对方直连地址（IP 或域名）", "Peer address (IP or domain)"));
+    ImGui::TextWrapped("%s", T(g_ui_host_role ? ui::HostPort : ui::Address));
     if (g_ui_focus_first) ImGui::SetKeyboardFocusHere();
     g_ui_focus_first = false;
     ImGui::SetNextItemWidth(-1.0f);
     if (g_ui_host_role) {
         ImGui::InputText("##slb_host_port", g_ui_host_port, sizeof(g_ui_host_port),
                          ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_AutoSelectAll);
-        ImGui::TextWrapped("%s", T("端口范围为 1–65535。朋友或 FRP 将连接到这个 TCP 端口。",
-                             "The host's public TCP port (1-65535). Friends or FRP connect to this port."));
+        ImGui::TextWrapped("%s", T(ui::HostHint));
     } else {
         ImGui::InputText("##slb_join_host", g_ui_join_host, sizeof(g_ui_join_host),
                          ImGuiInputTextFlags_AutoSelectAll);
-        ImGui::TextUnformatted(T("端口", "Port"));
+        ImGui::TextUnformatted(T(ui::Port));
         ImGui::SetNextItemWidth(-1.0f);
         ImGui::InputText("##slb_join_port", g_ui_join_port, sizeof(g_ui_join_port),
                          ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_AutoSelectAll);
-        ImGui::TextWrapped("%s", T("使用 FRP 等端口映射时，请填写映射后的域名或 IP 和端口。",
-                             "For internet play, enter the host IP/domain and the mapped FRP port."));
+        ImGui::TextWrapped("%s", T(ui::JoinHint));
     }
 
     if (!g_ui_error.empty()) {
@@ -350,9 +348,9 @@ void DrawPrompt(PromptResult& result, bool& submitted) {
     const bool stack = available < Dip(190.0f);
     const float button_width = stack ? available : (available - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
     const ImVec2 button_size(button_width, std::max(ImGui::GetFrameHeight(), Dip(34.0f)));
-    bool submit = ImGui::Button(T("确定", "OK"), button_size);
+    bool submit = ImGui::Button(T(ui::Ok), button_size);
     if (!stack) ImGui::SameLine();
-    bool cancel = ImGui::Button(T("取消", "Cancel"), button_size);
+    bool cancel = ImGui::Button(T(ui::Cancel), button_size);
     if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) submit = true;
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) cancel = true;
 
@@ -360,7 +358,7 @@ void DrawPrompt(PromptResult& result, bool& submitted) {
         uint16_t port = 0;
         if (g_ui_host_role) {
             if (!ParsePort(g_ui_host_port, port)) {
-                g_ui_error = T("请填主机监听端口，范围 1–65535。", "Enter a host listen port in 1-65535.");
+                g_ui_error = T(ui::InvalidHostPort);
             } else {
                 result.accepted = true;
                 result.host_role = true;
@@ -371,9 +369,9 @@ void DrawPrompt(PromptResult& result, bool& submitted) {
             std::string host(g_ui_join_host);
             host.erase(0, host.find_first_not_of(" \t\r\n"));
             if (host.empty()) {
-                g_ui_error = T("请填对方直连 IP 或域名。", "Enter the peer IP or domain.");
+                g_ui_error = T(ui::InvalidAddress);
             } else if (!ParsePort(g_ui_join_port, port)) {
-                g_ui_error = T("请填端口，范围 1–65535。", "Enter a port in 1-65535.");
+                g_ui_error = T(ui::InvalidPort);
             } else {
                 result.accepted = true;
                 result.host_role = false;
@@ -401,10 +399,10 @@ void DrawToast(bool& closed) {
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
                                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav;
     if (ImGui::Begin("##slb_loaded_toast", nullptr, flags)) {
-        ImGui::TextWrapped(T("SteamLanBridge %s 已加载", "SteamLanBridge %s loaded"), g_toast_version.c_str());
-        if (ImGui::Button(T("关闭", "Close"))) closed = true;
+        ImGui::TextWrapped("SteamLanBridge %s %s", g_toast_version.c_str(), T(ui::Loaded));
+        if (ImGui::Button(T(ui::Close))) closed = true;
         ImGui::SameLine();
-        ImGui::TextWrapped("%s", T("或按任意键关闭", "or press any key"));
+        ImGui::TextWrapped("%s", T(ui::Dismiss));
     }
     ImGui::End();
 }
@@ -413,23 +411,37 @@ void LoadOverlayFonts(float scale) {
     ImGuiIO& io = ImGui::GetIO();
     io.FontDefault = nullptr;
     io.Fonts->Clear();
-    g_use_chinese = false;
+    g_overlay_language = ui::language.load();
 
     wchar_t windows_directory[MAX_PATH]{};
-    if (GetWindowsDirectoryW(windows_directory, MAX_PATH) != 0) {
-        std::wstring font_path = std::wstring(windows_directory) + L"\\Fonts\\msyh.ttc";
-        ImFontConfig font_config{};
-        font_config.FontNo = 0;
-        font_config.OversampleH = 2;
-        font_config.OversampleV = 2;
-        ImFont* font = io.Fonts->AddFontFromFileTTF(WideToUtf8(font_path).c_str(), 18.0f * scale, &font_config,
-                                                    io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
-        if (font != nullptr) {
-            io.FontDefault = font;
-            g_use_chinese = true;
+    if (g_overlay_language != ui::Language::English && GetWindowsDirectoryW(windows_directory, MAX_PATH) != 0) {
+        const std::wstring fonts = std::wstring(windows_directory) + L"\\Fonts\\";
+        const bool traditional = g_overlay_language == ui::Language::Traditional;
+        std::wstring font_path = fonts + (traditional ? L"msjh.ttc" : L"msyh.ttc");
+        if (GetFileAttributesW(font_path.c_str()) == INVALID_FILE_ATTRIBUTES)
+            font_path = fonts + (traditional ? L"msyh.ttc" : L"msjh.ttc");
+        if (GetFileAttributesW(font_path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            // ImGui retains the range pointer until the atlas is built. Include every
+            // localized label instead of relying on the simplified Chinese preset.
+            static ImVector<ImWchar> ranges;
+            ImFontGlyphRangesBuilder builder;
+            builder.AddRanges(io.Fonts->GetGlyphRangesDefault());
+            for (const auto& label : {ui::Settings, ui::Persistence, ui::RoleLabel, ui::Host, ui::Join,
+                                      ui::HostPort, ui::Address, ui::Port, ui::HostHint, ui::JoinHint,
+                                      ui::Ok, ui::Cancel, ui::InvalidHostPort, ui::InvalidAddress,
+                                      ui::InvalidPort, ui::Loaded, ui::Close, ui::Dismiss})
+                builder.AddText(T(label));
+            ranges.clear();
+            builder.BuildRanges(&ranges);
+            ImFontConfig font_config{};
+            font_config.OversampleH = 2;
+            font_config.OversampleV = 2;
+            io.FontDefault = io.Fonts->AddFontFromFileTTF(WideToUtf8(font_path).c_str(), 18.0f * scale,
+                                                         &font_config, ranges.Data);
         }
     }
     if (io.Fonts->Fonts.empty()) {
+        g_overlay_language = ui::Language::English;
         ImFontConfig font_config{};
         font_config.SizePixels = 13.0f * scale;
         io.Fonts->AddFontDefault(&font_config);

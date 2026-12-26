@@ -7,13 +7,13 @@ internal sealed class AntiCheatWarningForm : Form
     private readonly Label _title;
     private readonly Label _body;
     private readonly Panel _message;
-    private const string ConfirmText = "我已了解风险，继续安装";
+    private static string ConfirmText => I18n.Get("AcceptRisk");
     private readonly System.Windows.Forms.Timer _countdownTimer = new() { Interval = 100 };
     private long _deadline;
 
     public AntiCheatWarningForm(string gameName, string antiCheatName)
     {
-        Text = "反作弊警告";
+        Text = I18n.Get("WarningTitle");
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -29,7 +29,7 @@ internal sealed class AntiCheatWarningForm : Form
         _title = new()
         {
             AutoSize = true,
-            Text = "检测到反作弊组件",
+            Text = I18n.Get("AntiCheatDetected"),
             Font = Theme.Ui(13F, FontStyle.Bold),
             ForeColor = Theme.Danger,
             Margin = new Padding(0, 0, 0, 10),
@@ -38,16 +38,16 @@ internal sealed class AntiCheatWarningForm : Form
         _body = new()
         {
             AutoSize = true,
-            Text = $"在《{gameName}》的目录中检测到 {antiCheatName}。\n\n" +
-                   "安装或升级模组会修改游戏目录，可能触发反作弊检测，导致无法联机、账号受限或封禁。\n\n" +
-                   "请确认游戏规则允许使用模组。继续操作表示你已了解上述风险。",
+            Text = I18n.Format("WarningGame", gameName, antiCheatName) +
+                   I18n.Get("WarningRisk") +
+                   I18n.Get("WarningConsent"),
             ForeColor = Theme.Text,
             Margin = new Padding(0),
             UseMnemonic = false,
         };
-        _cancelButton = CreateButton("取消", primary: false);
+        _cancelButton = CreateButton(I18n.Get("Cancel"), primary: false);
         _cancelButton.DialogResult = DialogResult.Cancel;
-        _continueButton = CreateButton("请阅读警告（5 秒）", primary: true);
+        _continueButton = CreateButton(I18n.Format("ReadWarning", 5), primary: true);
         _continueButton.Enabled = false;
         _continueButton.BackColor = Theme.Surface;
         _continueButton.FlatAppearance.BorderColor = Theme.Border;
@@ -128,7 +128,7 @@ internal sealed class AntiCheatWarningForm : Form
             return;
         }
         int seconds = (int)((remaining + 999) / 1000);
-        _continueButton.Text = $"请阅读警告（{seconds} 秒）";
+        _continueButton.Text = I18n.Format("ReadWarning", seconds);
     }
 
     private static Button CreateButton(string text, bool primary)

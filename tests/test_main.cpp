@@ -8,6 +8,7 @@
 #include "runtime.h"
 #include "tcp_bridge.h"
 #include "udp_bridge.h"
+#include "ui_text.h"
 
 #include <algorithm>
 #include <atomic>
@@ -530,6 +531,31 @@ bool TestRuntimeJoinDirectDisplay() {
     return true;
 }
 
+bool TestUiLanguage() {
+    using namespace slb::ui;
+    SLB_CHECK(Resolve("auto", 0x0804) == Language::Simplified);   // zh-CN
+    SLB_CHECK(Resolve("auto", 0x1004) == Language::Simplified);   // zh-SG
+    SLB_CHECK(Resolve("auto", 0x0404) == Language::Traditional);  // zh-TW
+    SLB_CHECK(Resolve("auto", 0x0c04) == Language::Traditional);  // zh-HK
+    SLB_CHECK(Resolve("auto", 0x1404) == Language::Traditional);  // zh-MO
+    SLB_CHECK(Resolve("unknown", 0x040c) == Language::English);
+    SLB_CHECK(Resolve("en", 0x0404) == Language::English);
+    const std::filesystem::path dir(TempPath(L"ui_languages"));
+    SLB_CHECK(std::filesystem::create_directory(dir));
+    const auto file = dir / L"ui-language.txt";
+    const std::string root = slb::WideToUtf8(dir.wstring());
+    SLB_CHECK(ReadLanguage(root) == Resolve("auto", GetUserDefaultUILanguage()));
+    SLB_CHECK(WriteFileBytes(file.wstring(), "\xef\xbb\xbfzh-Hant\r\n"));
+    SLB_CHECK(ReadLanguage(root) == Language::Traditional);
+    SLB_CHECK(WriteFileBytes(file.wstring(), "zh-Hans"));
+    SLB_CHECK(ReadLanguage(root) == Language::Simplified);
+    SLB_CHECK(WriteFileBytes(file.wstring(), "en"));
+    SLB_CHECK(ReadLanguage(root) == Language::English);
+    std::filesystem::remove(file);
+    std::filesystem::remove(dir);
+    return true;
+}
+
 bool TestDpiScale() {
     SLB_CHECK(slb::dpi::Scale(18, 96) == 18);
     SLB_CHECK(slb::dpi::Scale(18, 144) == 27);
@@ -562,6 +588,7 @@ int main() {
         {"socket protocol detector", TestSocketDetector},
         {"runtime join direct-address display", TestRuntimeJoinDirectDisplay},
         {"DIP scaling", TestDpiScale},
+        {"UI language preference", TestUiLanguage},
     };
 
     for (const TestCase& test : tests) {

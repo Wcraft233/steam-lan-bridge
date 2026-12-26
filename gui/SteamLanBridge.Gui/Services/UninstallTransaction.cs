@@ -32,7 +32,7 @@ internal sealed class UninstallTransaction : IDisposable
             }
         }
         if (errors.Count > 0)
-            throw new IOException("恢复原安装时出错，请检查安装目录和游戏目录中的 .bak 备份文件。", new AggregateException(errors));
+            throw new IOException(I18n.Get("RestoreFailed"), new AggregateException(errors));
     }
 
     public static void DeleteIfEmpty(string directory)

@@ -7,6 +7,7 @@
 #include "steam_sns_adapter.h"
 #include "tcp_bridge.h"
 #include "udp_bridge.h"
+#include "ui_text.h"
 
 #include <windows.h>
 
@@ -99,6 +100,7 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
     }
 
     config_ = config;
+    ui::language = ui::ReadLanguage(config_.config_dir);
     InitLogger(config_.log_file, config_.log_level);
     SLB_LOG_INFO("SteamLanBridge %s starting (pid=%lu, role=%s)", SLB_VERSION,
                  static_cast<unsigned long>(GetCurrentProcessId()), RoleName(config_.role));

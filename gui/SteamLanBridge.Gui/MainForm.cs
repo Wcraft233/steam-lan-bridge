@@ -9,6 +9,8 @@ public sealed class MainForm : Form
     private readonly EngineDetector _engineDetector = new();
     private readonly Button _scanButton;
     private readonly Button _addButton;
+    private readonly Button _languageButton;
+    private readonly ContextMenuStrip _languageMenu = new();
     private readonly SearchBox _searchBox;
     private readonly TableLayoutPanel _toolbar;
     private readonly ToolTip _toolTip = new();
@@ -48,10 +50,24 @@ public sealed class MainForm : Form
         BackColor = Theme.Window;
         Font = Theme.Ui(9.25F);
 
-        _scanButton = CreateToolbarButton("刷新");
-        _addButton = CreateToolbarButton("添加本地游戏");
-        _scanButton.Margin = new Padding(0, 0, 8, 0);
-        _addButton.Margin = new Padding(0);
+        _scanButton = CreateToolbarButton();
+        _addButton = CreateToolbarButton();
+        _languageButton = CreateToolbarButton();
+        _languageButton.Margin = Padding.Empty;
+        foreach ((string code, string name) in new[]
+        {
+            (I18n.Auto, I18n.Get("SystemLanguage")),
+            (I18n.Simplified, "简体中文"),
+            (I18n.Traditional, "繁體中文"),
+            (I18n.English, "English"),
+        })
+        {
+            var item = new ToolStripMenuItem(name) { Tag = code };
+            item.Click += (_, _) => ChangeLanguage(code);
+            _languageMenu.Items.Add(item);
+        }
+        _languageButton.Click += (_, _) => _languageMenu.Show(_languageButton,
+            new Point(_languageButton.Width, _languageButton.Height), ToolStripDropDownDirection.BelowLeft);
         _scanButton.Click += async (_, _) => await ScanSteamAsync();
         _addButton.Click += (_, _) => AddGameFromDialog();
 
@@ -60,13 +76,10 @@ public sealed class MainForm : Form
             Dock = DockStyle.Fill,
             Margin = new Padding(0, 0, 8, 0),
         };
-        _openFileLocationItem = new ToolStripMenuItem("打开文件位置");
+        _openFileLocationItem = new ToolStripMenuItem();
         _openFileLocationItem.Click += (_, _) => OpenFileLocationForSelected();
         _gameContextMenu = new ContextMenuStrip();
         _gameContextMenu.Items.Add(_openFileLocationItem);
-        _toolTip.SetToolTip(_searchBox, "搜索名称、AppID、路径、引擎或加载器（Ctrl+F）");
-        _toolTip.SetToolTip(_scanButton, "重新扫描 Steam 游戏库");
-        _toolTip.SetToolTip(_addButton, "选择本地游戏的可执行文件");
 
         _gameIconList = new ImageList
         {
@@ -91,9 +104,8 @@ public sealed class MainForm : Form
             OwnerDraw = true,
             UseCompatibleStateImageBehavior = false,
             SmallImageList = _gameIconList,
-            AccessibleName = "游戏列表",
         };
-        _gameList.Columns.Add("游戏", 320);
+        _gameList.Columns.Add(string.Empty, 320);
         _gameList.SelectedIndexChanged += (_, _) => UpdateDetails();
         _gameList.DrawSubItem += DrawGameSubItem;
         _gameList.ClientSizeChanged += (_, _) => QueueColumnResize();
@@ -105,7 +117,7 @@ public sealed class MainForm : Form
         _toolbar = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
-            ColumnCount = 3,
+            ColumnCount = 4,
             RowCount = 1,
             BackColor = Theme.Window,
             Padding = new Padding(0, 0, 0, 10),
@@ -114,10 +126,12 @@ public sealed class MainForm : Form
         _toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         _toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         _toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         _toolbar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         _toolbar.Controls.Add(_searchBox, 0, 0);
         _toolbar.Controls.Add(_scanButton, 1, 0);
         _toolbar.Controls.Add(_addButton, 2, 0);
+        _toolbar.Controls.Add(_languageButton, 3, 0);
 
         Panel listHost = new() { Dock = DockStyle.Fill, BackColor = Theme.Surface };
         listHost.Controls.Add(_gameList);
@@ -151,7 +165,7 @@ public sealed class MainForm : Form
 
         _statusLabel = new Label { Visible = false };
         Controls.Add(mainHost);
-        UpdateToolbarIcons();
+        ApplyLanguage();
         Diagnostics.Trace("MainForm ctor controls ready");
 
         _activityTimer = new System.Windows.Forms.Timer { Interval = 700 };
@@ -165,7 +179,51 @@ public sealed class MainForm : Form
             _toast.Dispose();
             _toolTip.Dispose();
             _gameContextMenu.Dispose();
+            _languageMenu.Dispose();
         };
+    }
+
+    private void ApplyLanguage()
+    {
+        _toolbar.SuspendLayout();
+        _scanButton.Text = _scanButton.AccessibleName = I18n.Get("Refresh");
+        _addButton.Text = _addButton.AccessibleName = I18n.Get("AddGame");
+        _searchBox.ApplyLanguage();
+        _toolTip.SetToolTip(_searchBox, I18n.Get("SearchTip"));
+        _toolTip.SetToolTip(_scanButton, I18n.Get("RefreshTip"));
+        _toolTip.SetToolTip(_addButton, I18n.Get("AddTip"));
+        _languageButton.AccessibleName = I18n.Get("Language");
+        _toolTip.SetToolTip(_languageButton, I18n.Get("Language"));
+
+        foreach (ToolStripMenuItem item in _languageMenu.Items)
+        {
+            string? code = item.Tag as string;
+            if (code == I18n.Auto) item.Text = I18n.Get("SystemLanguage");
+            if (code == I18n.Language) _languageButton.Text = item.Text + " ▾";
+            item.Checked = code == I18n.Preference;
+        }
+        UpdateToolbarIcons();
+        _toolbar.ResumeLayout(true);
+        _openFileLocationItem.Text = I18n.Get("OpenFileLocation");
+        _gameList.AccessibleName = I18n.Get("GameList");
+        _gameList.Columns[0].Text = I18n.Get("Game");
+        _toast.HideToast();
+        _details.ApplyLanguage();
+    }
+
+    private void ChangeLanguage(string code)
+    {
+        try
+        {
+            I18n.Save(AppPaths.LanguageFile, code);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ShowError(I18n.Get("LanguageSaveFailed"), ex.Message);
+            return;
+        }
+        ApplyLanguage();
+        RefreshList();
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -230,7 +288,7 @@ public sealed class MainForm : Form
         _state = _store.Load(out string? error);
         if (error is not null)
         {
-            _statusLabel.Text = "无法读取上次的游戏库，已从空列表开始。";
+            _statusLabel.Text = I18n.Get("LibraryReadFailed");
         }
         bool changed = false;
         foreach (GameEntry game in _state.Games)
@@ -255,7 +313,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            ShowError("无法保存游戏库", ex.Message);
+            ShowError(I18n.Get("LibrarySaveFailed"), ex.Message);
         }
     }
 
@@ -264,7 +322,7 @@ public sealed class MainForm : Form
         if (_scanning) return;
         _scanning = true;
         _scanButton.Enabled = false;
-        _statusLabel.Text = "正在扫描 Steam 游戏…";
+        _statusLabel.Text = I18n.Get("Scanning");
         Diagnostics.Trace("ScanSteamAsync begin");
         try
         {
@@ -282,15 +340,15 @@ public sealed class MainForm : Form
             RefreshList();
             if (result.SteamRoot is null)
             {
-                _statusLabel.Text = "未找到 Steam。可使用“添加本地游戏”选择可执行文件。";
+                _statusLabel.Text = I18n.Get("SteamNotFound");
             }
             else if (result.Games.Count == 0)
             {
-                _statusLabel.Text = "没有找到可扫描的 Steam 游戏。可使用“添加本地游戏”选择可执行文件。";
+                _statusLabel.Text = I18n.Get("NoSteamGames");
             }
             else
             {
-                _statusLabel.Text = $"已从 Steam 读取 {result.Games.Count} 个游戏。";
+                _statusLabel.Text = I18n.Format("SteamCount", result.Games.Count);
             }
             Diagnostics.Trace("ScanSteamAsync updated UI");
         }
@@ -298,8 +356,8 @@ public sealed class MainForm : Form
         {
             if (!IsDisposed)
             {
-                _statusLabel.Text = "扫描 Steam 游戏失败。";
-                ShowError("扫描 Steam 游戏失败", ex.Message);
+                _statusLabel.Text = I18n.Get("ScanFailed");
+                ShowError(I18n.Get("ScanFailed"), ex.Message);
             }
         }
         finally
@@ -314,8 +372,8 @@ public sealed class MainForm : Form
     {
         using OpenFileDialog dialog = new()
         {
-            Title = "选择游戏可执行文件",
-            Filter = "Windows 可执行文件 (*.exe)|*.exe|所有文件 (*.*)|*.*",
+            Title = I18n.Get("SelectExecutable"),
+            Filter = I18n.Get("FileFilter"),
             CheckFileExists = true,
             Multiselect = false,
             RestoreDirectory = true,
@@ -326,7 +384,7 @@ public sealed class MainForm : Form
         GameBitness bitness = PeInspector.Inspect(path);
         if (bitness == GameBitness.Unknown)
         {
-            ShowError("无法识别可执行文件", "请选择游戏的 .exe 主程序。");
+            ShowError(I18n.Get("InvalidExecutable"), I18n.Get("ChooseExe"));
             return;
         }
 
@@ -335,15 +393,15 @@ public sealed class MainForm : Form
         RefreshList(game);
         if (alreadyExists)
         {
-            _statusLabel.Text = "已在游戏库中，已选中该游戏。";
+            _statusLabel.Text = I18n.Get("AlreadyAdded");
         }
         else if (!game.CanInstall)
         {
-            _statusLabel.Text = "已添加游戏；当前模组仅支持 x64 / Win32。";
+            _statusLabel.Text = I18n.Get("UnsupportedGame");
         }
         else
         {
-            _statusLabel.Text = $"已添加 {game.Name}。";
+            _statusLabel.Text = I18n.Format("GameAdded", game.Name);
         }
     }
 
@@ -372,7 +430,7 @@ public sealed class MainForm : Form
             Dictionary<string, ListViewGroup> groups = new(StringComparer.CurrentCultureIgnoreCase);
             if (SelectedGroup == GameGroupField.InstallStatus)
             {
-                foreach (string name in new[] { "已安装", "有更新", "未安装" })
+                foreach (string name in new[] { I18n.Get("Installed"), I18n.Get("UpdateAvailable"), I18n.Get("NotInstalled") })
                 {
                     ListViewGroup group = new(name, name);
                     groups.Add(name, group);
@@ -528,7 +586,7 @@ public sealed class MainForm : Form
         if (!layout.GameIcon.IsEmpty && layout.GameIcon.Contains(e.Location))
         {
             key = "game:" + game.Id;
-            text = "游戏图标";
+            text = I18n.Get("GameIcon");
         }
         else if (layout.Name.Contains(e.Location))
         {
@@ -538,12 +596,12 @@ public sealed class MainForm : Form
         else if (layout.SourceIcon.Contains(e.Location))
         {
             key = "source:" + game.Id;
-            text = $"来源：{GameLibraryQuery.SourceLabel(game.Source)}";
+            text = I18n.Format("Source", GameLibraryQuery.SourceLabel(game.Source));
         }
         else if (!layout.EngineIcon.IsEmpty && layout.EngineIcon.Contains(e.Location))
         {
             key = "engine:" + game.Id;
-            text = $"引擎：{game.EngineLabel}";
+            text = I18n.Format("Engine", game.EngineLabel);
         }
         else
         {
@@ -630,7 +688,7 @@ public sealed class MainForm : Form
         SetButtonImage(_scanButton, "refresh");
         SetButtonImage(_addButton, "add");
         int height = Math.Max(Theme.ButtonHeight(_scanButton, 36), Theme.ButtonHeight(_addButton, 36));
-        foreach (Button button in new[] { _scanButton, _addButton })
+        foreach (Button button in new[] { _scanButton, _addButton, _languageButton })
         {
             int content = TextRenderer.MeasureText(button.Text, button.Font).Width +
                           (button.Image?.Width ?? 0) + DpiScale.Dip(DeviceDpi, 30);
@@ -638,7 +696,7 @@ public sealed class MainForm : Form
         }
         _searchBox.MinimumSize = new Size(0, height);
         _toolbar.Padding = new Padding(0, 0, 0, DpiScale.Dip(DeviceDpi, 10));
-        _searchBox.Margin = _scanButton.Margin = new Padding(0, 0, DpiScale.Dip(DeviceDpi, 8), 0);
+        _searchBox.Margin = _scanButton.Margin = _addButton.Margin = new Padding(0, 0, DpiScale.Dip(DeviceDpi, 8), 0);
         _toolbar.Height = Math.Max(height, _searchBox.PreferredSize.Height) + _toolbar.Padding.Vertical;
     }
 
@@ -687,7 +745,7 @@ public sealed class MainForm : Form
             _activeStates[game.Id] = active;
             if (active && !wasActive)
             {
-                _toast.ShowMessage(this, "已接管联机转发", $"{game.Name} 正在通过直连桥传输（{activity.Describe()}）。");
+                _toast.ShowMessage(this, I18n.Get("ForwardingTitle"), I18n.Format("ForwardingBody", game.Name, activity.Describe()));
             }
         }
     }
@@ -720,12 +778,12 @@ public sealed class MainForm : Form
             SaveState();
             RefreshList(game);
             _statusLabel.Text = upgrade
-                ? $"已将 {game.Name} 的模组升级到 v{ModVersioning.Current}。"
-                : $"已安装 {game.Name} 的模组，已启用自动注入；可直接从 Steam 或桌面启动。";
+                ? I18n.Format("Upgraded", game.Name, ModVersioning.Current)
+                : I18n.Format("InstallComplete", game.Name);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            ShowError(upgrade ? "升级失败" : "安装失败", ex.Message);
+            ShowError(upgrade ? I18n.Get("UpgradeFailed") : I18n.Get("InstallFailed"), ex.Message);
         }
     }
 
@@ -741,13 +799,13 @@ public sealed class MainForm : Form
             {
                 if (!(ModInstaller.IsAutoInjectReady(game) || ModInstaller.IsLoaderFormReady(game)))
                 {
-                    throw new InvalidOperationException("自动注入文件缺失，请重新安装或升级模组。");
+                    throw new InvalidOperationException(I18n.Get("MissingAutoFiles"));
                 }
                 ProcessStartInfo steamStart = new($"steam://rungameid/{Uri.EscapeDataString(game.SteamAppId!)}")
                 {
                     UseShellExecute = true,
                 };
-                if (Process.Start(steamStart) is null) throw new InvalidOperationException("无法请求 Steam 启动游戏。");
+                if (Process.Start(steamStart) is null) throw new InvalidOperationException(I18n.Get("SteamLaunchFailed"));
             }
             else
             {
@@ -755,12 +813,12 @@ public sealed class MainForm : Form
             }
             _activeStates.Remove(game.Id);
             _statusLabel.Text = throughSteam
-                ? $"已请求 Steam 启动 {game.Name}，等待模组加载。"
-                : $"已通过模组启动 {game.Name}，等待模组加载。";
+                ? I18n.Format("SteamLaunching", game.Name)
+                : I18n.Format("Launching", game.Name);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            ShowError("无法启动游戏", ex.Message);
+            ShowError(I18n.Get("LaunchFailed"), ex.Message);
         }
     }
 
@@ -774,7 +832,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            ShowError("无法打开安装目录", ex.Message);
+            ShowError(I18n.Get("OpenFolderFailed"), ex.Message);
         }
     }
 
@@ -793,7 +851,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            ShowError("无法打开文件位置", ex.Message);
+            ShowError(I18n.Get("OpenLocationFailed"), ex.Message);
         }
     }
 
@@ -801,14 +859,7 @@ public sealed class MainForm : Form
     {
         GameEntry? game = SelectedGame;
         if (game is null || !game.IsInstalled) return;
-        DialogResult confirmation = MessageBox.Show(
-            this,
-            $"卸载“{game.Name}”的模组？\n\n将删除模组、日志和状态文件。保留联机设置、游戏本体和存档。",
-            "卸载模组",
-            MessageBoxButtons.YesNo,
-            MessageBoxIcon.Warning,
-            MessageBoxDefaultButton.Button2);
-        if (confirmation != DialogResult.Yes) return;
+        if (!UiDialogs.ConfirmUninstall(this, game.Name)) return;
 
         try
         {
@@ -816,19 +867,18 @@ public sealed class MainForm : Form
             _activeStates.Remove(game.Id);
             SaveState();
             RefreshList(game);
-            _statusLabel.Text = $"已卸载 {game.Name} 的模组。游戏文件未改动。";
+            _statusLabel.Text = I18n.Format("Uninstalled", game.Name);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            ShowError("卸载失败", ex.Message);
+            ShowError(I18n.Get("UninstallFailed"), ex.Message);
         }
     }
 
-    private static Button CreateToolbarButton(string text)
+    private static Button CreateToolbarButton()
     {
         Button button = new()
         {
-            Text = text,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Padding = new Padding(8, 2, 8, 2),
@@ -844,7 +894,6 @@ public sealed class MainForm : Form
             ImageAlign = ContentAlignment.MiddleCenter,
             TextAlign = ContentAlignment.MiddleCenter,
             TabStop = true,
-            AccessibleName = text,
         };
         button.FlatAppearance.BorderSize = 1;
         button.FlatAppearance.BorderColor = Theme.Border;
@@ -855,6 +904,6 @@ public sealed class MainForm : Form
 
     private void ShowError(string title, string message)
     {
-        MessageBox.Show(this, message, title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        UiDialogs.ShowError(this, title, message);
     }
 }

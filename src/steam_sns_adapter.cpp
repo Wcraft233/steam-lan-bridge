@@ -7,6 +7,7 @@
 #include "net.h"
 #include "overlay_ui.h"
 #include "steam_sns_compat.h"
+#include "ui_text.h"
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -689,14 +690,13 @@ struct SteamSnsAdapter::Impl {
 
     static void ApplyPromptMode(HWND window, JoinPromptState* state) {
         if (state == nullptr) return;
-        SetWindowTextW(window, state->host_mode ? L"SteamLanBridge 主机设置" : L"SteamLanBridge 加入联机");
+        SetWindowTextW(window, (state->host_mode ? ui::HostTitle : ui::JoinTitle).Wide().c_str());
         SetWindowTextW(GetDlgItem(window, 1005),
-                       state->host_mode ? L"主机监听端口（TCP）" : L"对方直连地址（IP 或域名）");
+                       (state->host_mode ? ui::HostPort : ui::Address).Wide().c_str());
         ShowWindow(GetDlgItem(window, 1006), state->host_mode ? SW_HIDE : SW_SHOW);
         ShowWindow(GetDlgItem(window, 1002), state->host_mode ? SW_HIDE : SW_SHOW);
         SetWindowTextW(GetDlgItem(window, 1007),
-                       state->host_mode ? L"端口范围为 1–65535。朋友或 FRP 将连接到这个 TCP 端口。"
-                                        : L"使用 FRP 等端口映射时，请填写映射后的域名或 IP 和端口。");
+                       (state->host_mode ? ui::HostHint : ui::JoinHint).Wide().c_str());
         SetWindowTextW(GetDlgItem(window, 1001),
                        state->host_mode ? state->host_port_default.c_str() : state->join_host_default.c_str());
         SetWindowTextW(GetDlgItem(window, 1002), state->host_mode ? L"" : state->join_port_default.c_str());
@@ -748,7 +748,8 @@ struct SteamSnsAdapter::Impl {
         if (state == nullptr) return;
         HFONT font = CreateFontW(-MulDiv(9, state->dpi, 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                                  DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                                 DEFAULT_PITCH, L"Microsoft YaHei UI");
+                                 DEFAULT_PITCH, ui::language == ui::Language::Traditional
+                                     ? L"Microsoft JhengHei UI" : L"Microsoft YaHei UI");
         if (font == nullptr) font = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
         for (HWND child = GetWindow(window, GW_CHILD); child != nullptr; child = GetWindow(child, GW_HWNDNEXT)) {
             SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
@@ -778,19 +779,19 @@ struct SteamSnsAdapter::Impl {
                 };
                 const int host_id = 1001;
                 const int port_id = 1002;
-                create_control(0, L"STATIC", L"角色", 0, 16, 14, 40, 20, 1003);
+                create_control(0, L"STATIC", ui::RoleLabel.Wide().c_str(), 0, 16, 14, 40, 20, 1003);
                 HWND role_combo = create_control(0, L"COMBOBOX", L"",
                                                 WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 60, 10, 150, 200, 1004);
-                SendMessageW(role_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"主机端"));
-                SendMessageW(role_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"加入端"));
-                create_control(0, L"STATIC", L"对方直连地址（IP 或域名）", 0, 16, 46, 360, 20, 1005);
+                SendMessageW(role_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(ui::Host.Wide().c_str()));
+                SendMessageW(role_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(ui::Join.Wide().c_str()));
+                create_control(0, L"STATIC", L"", 0, 16, 46, 360, 20, 1005);
                 create_control(WS_EX_CLIENTEDGE, L"EDIT", L"",
                                                WS_TABSTOP | ES_AUTOHSCROLL, 16, 68, 360, 24, host_id);
-                create_control(0, L"STATIC", L"端口", 0, 16, 108, 40, 20, 1006);
+                create_control(0, L"STATIC", ui::Port.Wide().c_str(), 0, 16, 108, 40, 20, 1006);
                 create_control(WS_EX_CLIENTEDGE, L"EDIT", L"",
                                                WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL, 60, 104, 100, 24, port_id);
-                create_control(0, L"BUTTON", L"确定", WS_TABSTOP | BS_DEFPUSHBUTTON, 190, 102, 90, 28, IDOK);
-                create_control(0, L"BUTTON", L"取消", WS_TABSTOP | BS_PUSHBUTTON, 290, 102, 90, 28, IDCANCEL);
+                create_control(0, L"BUTTON", ui::Ok.Wide().c_str(), WS_TABSTOP | BS_DEFPUSHBUTTON, 190, 102, 90, 28, IDOK);
+                create_control(0, L"BUTTON", ui::Cancel.Wide().c_str(), WS_TABSTOP | BS_PUSHBUTTON, 290, 102, 90, 28, IDCANCEL);
                 create_control(0, L"STATIC", L"", SS_LEFT, 0, 0, 0, 0, 1007);
                 UpdatePromptFont(window, state);
                 if (state != nullptr) {
@@ -846,7 +847,7 @@ struct SteamSnsAdapter::Impl {
                         wchar_t* end = nullptr;
                         const unsigned long port_value = wcstoul(host.c_str(), &end, 10);
                         if (host.empty() || end == nullptr || *end != L'\0' || port_value < 1 || port_value > 65535) {
-                            MessageBoxW(window, L"请填写主机监听端口，范围 1–65535。", L"SteamLanBridge",
+                            MessageBoxW(window, ui::InvalidHostPort.Wide().c_str(), L"SteamLanBridge",
                                         MB_OK | MB_ICONWARNING);
                             SetFocus(GetDlgItem(window, host_id));
                             return 0;
@@ -862,7 +863,7 @@ struct SteamSnsAdapter::Impl {
                     const bool valid = !host.empty() && !port.empty() && end != nullptr && *end == L'\0' &&
                                        port_value >= 1 && port_value <= 65535;
                     if (!valid) {
-                        MessageBoxW(window, L"请填写对方直连 IP 或域名，端口范围 1–65535。", L"SteamLanBridge",
+                        MessageBoxW(window, (host.empty() ? ui::InvalidAddress : ui::InvalidPort).Wide().c_str(), L"SteamLanBridge",
                                     MB_OK | MB_ICONWARNING);
                         SetFocus(GetDlgItem(window, host.empty() ? host_id : port_id));
                         return 0;

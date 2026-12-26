@@ -4,9 +4,19 @@
 
 GUI 从发布包 `SteamLanBridge-Gui-win-x64.zip` 运行，自包含 .NET 运行环境。包内的 `payload/x64` 和 `payload/x86` 分别用于 x64、Win32 游戏。
 
+## 界面语言
+
+点击右上角的语言名称，选择 **跟随系统**、**简体中文**、**繁體中文** 或 **English**。首次启动默认跟随 Windows 显示语言。简体和繁体中文系统分别使用对应的中文界面，其他语言系统使用英语。
+
+切换后，桌面界面立即更新，搜索词保持不变。游戏名仍使用 Steam 客户端的语言或手动添加时的名称。Windows 文件选择器和系统错误详情可能使用系统语言。
+
+游戏内联机设置、原生联机弹窗和加载提示会在游戏下次启动时读取偏好。已安装旧版模组的游戏需要先更新模组。游戏内覆盖层优先使用对应的微软雅黑或微软正黑体，两种字体都不可用时显示英语。
+
+偏好保存在 `installs/runtime/ui-language.txt`，与游戏的 INI 分开。独立安装可在实际使用的 INI 旁放置同名 UTF-8 文本文件，内容为 `auto`、`zh-Hans`、`zh-Hant` 或 `en`。文件缺失或值无效时跟随系统。
+
 ## 主窗口
 
-顶部一行从左到右为搜索框、**刷新**、**添加本地游戏**，不再显示额外的内部标题栏、列表表头或排序/分组下拉框。搜索框使用与界面一致的圆角边框和搜索图标。**刷新**启动时自动执行一次，也可手动重新扫描 Steam 游戏库；**添加本地游戏**选择一个 `.exe`，用于非 Steam 游戏或 Steam 自动选错主程序的情况。
+顶部一行从左到右为搜索框、**刷新**、**添加本地游戏** 和语言菜单。启动时会自动扫描 Steam 游戏库，点击 **刷新** 可重新扫描。使用 **添加本地游戏** 可为非 Steam 游戏或 Steam 自动选错主程序的游戏选择 `.exe`。
 
 主窗口默认大小为 850×520 DIP，最小为 640×380 DIP，均以当前显示器的可用工作区为上限。搜索框与按钮等高，按钮按字体和图标尺寸留出空间，搜索框随窗口宽度伸缩。按 **Ctrl+F** 聚焦搜索框并选中已有文字，在搜索框中按 **Esc** 清空搜索。可按名称、AppID、路径、引擎或加载器筛选。
 
@@ -87,6 +97,7 @@ Unity / Unreal 游戏（`ui.mode=overlay`）在 D3D11 / D3D12 Present、OpenGL `
 ├── state.json
 └── installs\
     ├── runtime\
+    │   ├── ui-language.txt
     │   └── steam_<AppID>.ini
     ├── steam_<AppID>\
     │   ├── SteamLanBridge.dll
@@ -106,7 +117,7 @@ Unity / Unreal 游戏（`ui.mode=overlay`）在 D3D11 / D3D12 Present、OpenGL `
 
 ## 已知范围
 
-- 界面为中文，支持 Windows 10/11 x64；可管理 Win32 和 x64 游戏。
+- 支持 Windows 10/11 x64，可管理 Win32 和 x64 游戏。
 - Steam / EOS P2P 接管在 x64 游戏中始终启用，没有关闭开关；旧版 Steam / EOS 接口见 [SNS_ADAPTER.md](SNS_ADAPTER.md) 和 [EOS_ADAPTER.md](EOS_ADAPTER.md)。
 - GUI 管理直连桥、配置、日志和 Steam 扫描；BepInEx 5 / MelonLoader / UE4SS 外壳见 [INTEGRATIONS.md](INTEGRATIONS.md)。
 - 扫描和安装依赖本机 Steam 文件与本地磁盘，不联网下载游戏或模组。
@@ -115,6 +126,7 @@ Unity / Unreal 游戏（`ui.mode=overlay`）在 D3D11 / D3D12 Present、OpenGL `
 
 `gui/SteamLanBridge.Gui.Tests` 在 GitHub Actions 中运行，不依赖真实 Steam 安装：
 
+- 三语资源键与格式占位符一致性、系统语言匹配、偏好保存与无效值回退；
 - PE 头 x86/x64/ARM64/无效文件识别；
 - Unity、Unreal、Godot 探测与未知结果；
 - VDF 库目录和 ACF 清单解析、主 exe 选择、Steam 图标发现；

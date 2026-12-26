@@ -1,4 +1,6 @@
 using System.Text;
+using System.Globalization;
+using System.Text.Json;
 using System.Drawing.Imaging;
 using SteamLanBridge.Gui;
 
@@ -11,6 +13,7 @@ internal static class Program
     private static int Main()
     {
         Console.OutputEncoding = Encoding.UTF8;
+        Run("UI languages, catalogs and persistence", TestLanguages);
         Run("PE bitness", TestPeBitness);
         Run("engine probes", TestEngineProbes);
         Run("Steam library scan", TestSteamScan);
@@ -54,6 +57,65 @@ internal static class Program
         string path = Path.Combine(Path.GetTempPath(), "slb_gui_tests_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(path);
         return path;
+    }
+
+    private static void TestLanguages()
+    {
+        foreach (var (culture, expected) in new[]
+        {
+            ("zh-CN", "zh-Hans"), ("zh-SG", "zh-Hans"), ("zh-TW", "zh-Hant"),
+            ("zh-HK", "zh-Hant"), ("zh-MO", "zh-Hant"), ("en-GB", "en"), ("fr-FR", "en"),
+        })
+        {
+            var system = CultureInfo.GetCultureInfo(culture);
+            Check(I18n.Resolve("auto", system) == expected, $"system language {culture}");
+            Check(I18n.Resolve("invalid", system) == expected, $"unknown preference {culture}");
+            Check(I18n.Resolve("zh-Hant", system) == "zh-Hant", $"manual override {culture}");
+        }
+        string root = NewTempDirectory();
+        string path = Path.Combine(root, "runtime", "ui-language.txt");
+        try
+        {
+            I18n.Load(path);
+            Check(I18n.Preference == "auto", "new user should follow Windows");
+            Dictionary<string, string>? reference = null;
+            var game = new GameEntry { EngineName = "未识别" };
+            foreach (var (language, refresh, unknown) in new[]
+            {
+                ("en", "Refresh", "Unrecognized"), ("zh-Hant", "重新整理", "無法辨識"), ("zh-Hans", "刷新", "未识别"),
+            })
+            {
+                I18n.Save(path, language);
+                Check(File.ReadAllText(path) == language, "preference file must match the native format");
+                I18n.Load(path);
+                Check(I18n.Language == language && I18n.Get("Refresh") == refresh, "saved language not restored");
+                Check(game.EngineLabel == unknown && game.EngineName == "未识别", "translated a persisted engine ID");
+                Check(GameLibraryQuery.Apply([game], unknown, GameSortField.Name, false).Count == 1, "localized search");
+                string warning = I18n.Format("WarningGame", "Game {1}", "Vendor");
+                Check(warning.Contains("Game {1}") && warning.Contains("Vendor"), "warning format arguments");
+
+                using Stream stream = typeof(I18n).Assembly.GetManifestResourceStream($"Locales/{language}.json")!;
+                var catalog = JsonSerializer.Deserialize<Dictionary<string, string>>(stream)!;
+                reference ??= catalog;
+                Check(catalog.Keys.ToHashSet().SetEquals(reference.Keys), $"mismatched keys in {language}");
+                foreach (var (key, text) in catalog)
+                {
+                    Check(!string.IsNullOrWhiteSpace(text) && text == I18n.Get(key), $"empty or missing {language}/{key}");
+                    int count = CompositeFormat.Parse(reference[key]).MinimumArgumentCount;
+                    Check(CompositeFormat.Parse(text).MinimumArgumentCount == count, $"invalid format {language}/{key}");
+                    for (int n = 0; n < count; n++)
+                        Check(text.Contains("{" + n + "}"), $"missing argument {n} for {language}/{key}");
+                }
+            }
+            File.WriteAllText(path, "bad preference");
+            I18n.Load(path);
+            Check(I18n.Preference == "auto", "invalid file must use Windows language");
+        }
+        finally
+        {
+            I18n.Load(Path.Combine(root, "missing.txt"));
+            Directory.Delete(root, true);
+        }
     }
 
     private static void WritePe(string path, ushort machine)
@@ -393,10 +455,10 @@ internal static class Program
         Check(GameLibraryQuery.Apply(games, "", GameSortField.Engine, false).First().Id == beta.Id,
             "engine sort failed");
         Check(GameLibraryQuery.GroupName(alpha, GameGroupField.Source) == "Steam" &&
-              GameLibraryQuery.GroupName(beta, GameGroupField.Source) == "导入",
+              GameLibraryQuery.GroupName(beta, GameGroupField.Source) == I18n.Get("Imported"),
             "source grouping failed");
         Check(GameLibraryQuery.GroupName(beta, GameGroupField.Engine) == "Godot" &&
-              GameLibraryQuery.GroupName(gamma, GameGroupField.InstallStatus) == "已安装",
+              GameLibraryQuery.GroupName(gamma, GameGroupField.InstallStatus) == I18n.Get("Installed"),
             "engine or install status grouping failed");
         Check(GameLibraryQuery.EngineIconName("Unity IL2CPP") == "unity" &&
               GameLibraryQuery.EngineIconName("Unreal Engine") == "unreal" &&
@@ -410,11 +472,11 @@ internal static class Program
               GameLibraryQuery.SourceIconName(GameSource.Epic) == "epic" &&
               GameLibraryQuery.SourceIconName(GameSource.Uplay) == "uplay",
             "game source icon selection failed");
-        Check(GameLibraryQuery.GroupName(gamma, GameGroupField.InstallStatus) == "已安装" &&
-              GameLibraryQuery.GroupName(alpha, GameGroupField.InstallStatus) == "未安装",
+        Check(GameLibraryQuery.GroupName(gamma, GameGroupField.InstallStatus) == I18n.Get("Installed") &&
+              GameLibraryQuery.GroupName(alpha, GameGroupField.InstallStatus) == I18n.Get("NotInstalled"),
             "installed or uninstalled grouping failed");
         gamma.InstalledVersion = "0.0.1";
-        Check(GameLibraryQuery.GroupName(gamma, GameGroupField.InstallStatus) == "有更新",
+        Check(GameLibraryQuery.GroupName(gamma, GameGroupField.InstallStatus) == I18n.Get("UpdateAvailable"),
             "update-available grouping failed");
     }
 
@@ -492,7 +554,7 @@ internal static class Program
     {
         GameEntry game = new() { InstallDir = @"C:\SteamLanBridge\Game" };
         Check(ModVersioning.Current.Length > 0, "package version missing");
-        Check(ModVersioning.Installed(game) == "未知", "legacy install should have an unknown version");
+        Check(ModVersioning.Installed(game) == I18n.Get("Unknown"), "legacy install should have an unknown version");
         Check(ModVersioning.IsUpgradeAvailable(game), "unknown installed version should offer an upgrade");
         game.InstalledVersion = ModVersioning.Current;
         Check(!ModVersioning.IsUpgradeAvailable(game), "current version should not offer an upgrade");
@@ -836,8 +898,8 @@ internal static class Program
             BridgeActivitySnapshot active = BridgeStatusReader.Read(path);
             Check(active.TcpConnections == 2 && active.UdpSessions == 1 && active.SteamAdapterConnections == 3 && active.Pid == 1234, "status fields were not parsed");
             Check(active.Version == "0.22.4", "status version was not parsed");
-            Check(active.IsActive && active.Describe().Contains("TCP 2 个连接", StringComparison.Ordinal), "active status summary incorrect");
-            Check(active.Describe().Contains("Steam 接管 3 个连接", StringComparison.Ordinal), "adapter connection summary incorrect");
+            Check(active.IsActive && active.Describe().Contains(I18n.Format("TcpCount", 2), StringComparison.Ordinal), "active status summary incorrect");
+            Check(active.Describe().Contains(I18n.Format("SteamConnections", 3), StringComparison.Ordinal), "adapter connection summary incorrect");
             File.WriteAllText(path, "pid=1234\ntcp.active_connections=0\nudp.active_sessions=0\nsteam.adapter.connections=1\n");
             BridgeActivitySnapshot adapterOnly = BridgeStatusReader.Read(path);
             Check(adapterOnly.IsActive, "adapter-only status should be active");

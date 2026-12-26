@@ -2,6 +2,7 @@
 
 #include "config.h"
 #include "dpi.h"
+#include "ui_text.h"
 
 #include <windows.h>
 
@@ -57,7 +58,7 @@ LRESULT CALLBACK ToastWindowProc(HWND window, UINT message, WPARAM w_param, LPAR
             HBRUSH close_background = CreateSolidBrush(RGB(68, 79, 92));
             FillRect(dc, &close_bounds, close_background);
             DeleteObject(close_background);
-            DrawTextW(dc, L"关闭", -1, &close_bounds, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            DrawTextW(dc, ui::Close.Wide().c_str(), -1, &close_bounds, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             SelectObject(dc, previous);
             DeleteObject(font);
             EndPaint(window, &paint);
@@ -140,7 +141,7 @@ void ShowToastThread(std::wstring text) {
 }  // namespace
 
 void ShowModuleLoadedToast(const std::string& version) {
-    std::wstring text = L"SteamLanBridge " + Utf8ToWide(version) + L" 已加载";
+    std::wstring text = L"SteamLanBridge " + Utf8ToWide(version) + L" " + ui::Loaded.Wide();
     std::thread([text = std::move(text)] { ShowToastThread(text); }).detach();
 }
 

@@ -74,14 +74,14 @@ internal sealed class DetailsView : UserControl
         _metaPanel.WrapContents = true;
         _versionPanel = CreateIconLine(out _versionIcon, out _versionLabel);
         _rule = new Panel { BackColor = Theme.Border, Height = 1 };
-        _pathHeader = CreateFieldHeader("可执行文件");
-        _installHeader = CreateFieldHeader("安装位置");
-        _pathText = CreatePathBox("可执行文件路径");
-        _installText = CreatePathBox("安装位置路径");
-        _primaryButton = CreateButton("安装模组", primary: true);
-        _upgradeButton = CreateButton("升级模组");
-        _openFolderButton = CreateButton("打开安装目录");
-        _uninstallButton = CreateButton("卸载模组");
+        _pathHeader = CreateFieldHeader();
+        _installHeader = CreateFieldHeader();
+        _pathText = CreatePathBox();
+        _installText = CreatePathBox();
+        _primaryButton = CreateButton(primary: true);
+        _upgradeButton = CreateButton();
+        _openFolderButton = CreateButton();
+        _uninstallButton = CreateButton();
         _uninstallButton.ForeColor = Theme.Danger;
         _uninstallButton.FlatAppearance.BorderSize = 0;
         _uninstallButton.BackColor = Theme.Surface;
@@ -103,6 +103,17 @@ internal sealed class DetailsView : UserControl
         ShowGame(null);
     }
 
+    public void ApplyLanguage()
+    {
+        _pathHeader.Text = I18n.Get("Executable");
+        _installHeader.Text = I18n.Get("InstallLocation");
+        _pathText.AccessibleName = I18n.Get("ExecutablePath");
+        _installText.AccessibleName = I18n.Get("InstallPath");
+        _openFolderButton.Text = I18n.Get("OpenInstallFolder");
+        _uninstallButton.Text = I18n.Get("Uninstall");
+        _uninstallButton.AccessibleName = I18n.Get("UninstallMod");
+    }
+
     public void ShowGame(GameEntry? game, bool noMatches = false)
     {
         SuspendLayout();
@@ -115,8 +126,8 @@ internal sealed class DetailsView : UserControl
         if (game is null)
         {
             _emptyLabel.Text = noMatches
-                ? "没有匹配的游戏。请更换关键词，或在搜索框中按 Esc 清空搜索。"
-                : "请从左侧选择游戏。也可以刷新游戏库，或点击“添加本地游戏”选择可执行文件。";
+                ? I18n.Get("NoMatches")
+                : I18n.Get("EmptyLibrary");
             ResumeLayout(true);
             PerformLayout();
             return;
@@ -134,14 +145,14 @@ internal sealed class DetailsView : UserControl
             GameBitness.Arm64 => "ARM64",
             _ => "?",
         };
-        _bitnessBadge.AccessibleName = $"架构：{game.BitnessLabel}";
-        _engineIcon.AccessibleName = $"引擎：{game.EngineLabel}";
+        _bitnessBadge.AccessibleName = I18n.Format("Architecture", game.BitnessLabel);
+        _engineIcon.AccessibleName = I18n.Format("Engine", game.EngineLabel);
         _toolTip.SetToolTip(_bitnessBadge, _bitnessBadge.AccessibleName);
         _toolTip.SetToolTip(_engineIcon, _engineIcon.AccessibleName);
         _versionPanel.Visible = game.IsInstalled;
-        _versionLabel.Text = $"模组版本 {ModVersioning.Installed(game)}";
+        _versionLabel.Text = I18n.Format("ModVersion", ModVersioning.Installed(game));
         _upgradeButton.Visible = game.IsInstalled && ModVersioning.IsUpgradeAvailable(game);
-        _upgradeButton.Text = $"升级到 {ModVersioning.Current}";
+        _upgradeButton.Text = I18n.Format("UpgradeTo", ModVersioning.Current);
 
         _pathText.Text = game.ExecutablePath;
         _toolTip.SetToolTip(_pathText, game.ExecutablePath);
@@ -154,13 +165,13 @@ internal sealed class DetailsView : UserControl
 
         if (game.IsInstalled)
         {
-            _primaryButton.Text = "启动游戏";
+            _primaryButton.Text = I18n.Get("LaunchGame");
             _primaryButton.Enabled = game.IsAvailable && File.Exists(game.LauncherPath);
             _openFolderButton.Enabled = Directory.Exists(game.InstallDir);
         }
         else
         {
-            _primaryButton.Text = "安装模组";
+            _primaryButton.Text = I18n.Get("InstallMod");
             _primaryButton.Enabled = game.CanInstall;
         }
         _primaryButton.AccessibleName = _primaryButton.Text;
@@ -215,7 +226,8 @@ internal sealed class DetailsView : UserControl
         int D(int value) => DpiScale.Dip(DeviceDpi, value);
         int x = D(16);
         int width = Math.Max(1, _content.ClientSize.Width - 2 * x);
-        int y = x;
+        bool compact = _scroll.ClientSize.Height < D(150);
+        int y = compact ? D(8) : x;
 
         void Place(Control control, int height, int gap)
         {
@@ -238,8 +250,8 @@ internal sealed class DetailsView : UserControl
         else
         {
             int titleHeight = _nameLabel.GetPreferredSize(new Size(width, 0)).Height;
-            Place(_nameLabel, Math.Clamp(titleHeight, _nameLabel.Font.Height, _nameLabel.Font.Height * 2) + D(4), 7);
-            Place(_metaPanel, _metaPanel.GetPreferredSize(new Size(width, 0)).Height + D(2), 8);
+            Place(_nameLabel, Math.Clamp(titleHeight, _nameLabel.Font.Height, _nameLabel.Font.Height * 2) + D(4), compact ? 3 : 7);
+            Place(_metaPanel, _metaPanel.GetPreferredSize(new Size(width, 0)).Height + D(2), compact ? 4 : 8);
             if (_game.IsInstalled)
                 Place(_versionPanel, _versionPanel.GetPreferredSize(new Size(width, 0)).Height + D(2), 8);
 
@@ -267,7 +279,7 @@ internal sealed class DetailsView : UserControl
         if (antiCheat is not null)
         {
             SetPictureImage(_antiCheatIcon, AntiCheatDetector.IconNameFor(antiCheat));
-            _antiCheatIcon.AccessibleName = "反作弊：" + antiCheat;
+            _antiCheatIcon.AccessibleName = I18n.Get("AntiCheat") + antiCheat;
             _toolTip.SetToolTip(_antiCheatIcon, _antiCheatIcon.AccessibleName);
         }
         else
@@ -364,16 +376,15 @@ internal sealed class DetailsView : UserControl
         UseMnemonic = false,
     };
 
-    private static Label CreateFieldHeader(string text) => new()
+    private static Label CreateFieldHeader() => new()
     {
         AutoSize = false,
         Font = Theme.Ui(8.5F),
         ForeColor = Theme.Muted,
-        Text = text,
         UseMnemonic = false,
     };
 
-    private static TextBox CreatePathBox(string accessibleName) => new()
+    private static TextBox CreatePathBox() => new()
     {
         ReadOnly = true,
         BorderStyle = BorderStyle.None,
@@ -384,14 +395,12 @@ internal sealed class DetailsView : UserControl
         WordWrap = true,
         ScrollBars = ScrollBars.None,
         TabStop = true,
-        AccessibleName = accessibleName,
     };
 
-    private static Button CreateButton(string text, bool primary = false)
+    private static Button CreateButton(bool primary = false)
     {
         Button button = new()
         {
-            Text = text,
             FlatStyle = FlatStyle.Flat,
             Font = Theme.Ui(9.25F, primary ? FontStyle.Bold : FontStyle.Regular),
             Cursor = Cursors.Hand,
@@ -400,7 +409,6 @@ internal sealed class DetailsView : UserControl
             ImageAlign = ContentAlignment.MiddleCenter,
             TextAlign = ContentAlignment.MiddleCenter,
             TabStop = true,
-            AccessibleName = text,
         };
         button.FlatAppearance.BorderSize = 1;
         if (primary)
