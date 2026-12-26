@@ -2,7 +2,7 @@
 
 [项目首页](../README.md) · [管理器设置](GUI.md) · [配置参考](CONFIG.md)
 
-SteamLanBridge 0.24.1 为使用 Unity Mono、Photon PUN 2 和 BepInEx 5 的 Windows 游戏提供实验性房主直连。大厅、邀请、房间及成员身份由游戏原有服务管理。房主使用自己的游戏进程转发实时状态，玩家无需另行部署 Photon Server。
+SteamLanBridge 为使用 Unity Mono、Photon PUN 2 和 BepInEx 5 的 Windows 游戏提供实验性房主直连。大厅、邀请、房间及成员身份由游戏原有服务管理。房主使用自己的游戏进程转发实时状态，玩家无需另行部署 Photon Server。
 
 ## 识别游戏
 
