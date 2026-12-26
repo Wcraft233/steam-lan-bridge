@@ -4,6 +4,7 @@
 #include "dpi.h"
 #include "log.h"
 #include "ui_text.h"
+#include "prompt_cursor.h"
 
 #include <windows.h>
 #include <d3d11.h>
@@ -73,7 +74,10 @@ char g_ui_join_host[512]{};
 char g_ui_join_port[16]{};
 char g_ui_host_port[16]{};
 std::string g_ui_error;
-bool g_cursor_activated = false;
+ui::PromptCursor g_cursor;
+std::string g_ui_info;
+std::string g_port_notice;
+std::chrono::steady_clock::time_point g_port_deadline;
 std::atomic<bool> g_unsupported_logged{false};
 
 enum class RendererKind {
@@ -231,6 +235,16 @@ LRESULT CALLBACK OverlayWindowProc(HWND window, UINT message, WPARAM w_param, LP
     const bool prompt_active = g_prompt_active.load();
     const bool toast_active = g_toast_active.load();
     if (prompt_active || toast_active) {
+        if (prompt_active && (message == WM_MOUSEMOVE || message == WM_INPUT)) {
+            g_cursor.Input(message, l_param);
+            if (message == WM_INPUT) return DefWindowProcW(window, message, w_param, l_param);
+            const POINT pos = g_cursor.Position();
+            l_param = MAKELPARAM(pos.x, pos.y);
+        }
+        if (prompt_active && message == WM_SETCURSOR && LOWORD(l_param) == HTCLIENT) {
+            SetCursor(nullptr);
+            return TRUE;
+        }
         if (ImGui::GetCurrentContext() != nullptr) {
             ImGui_ImplWin32_WndProcHandler(window, message, w_param, l_param);
         }
@@ -274,6 +288,7 @@ LRESULT CALLBACK OverlayWindowProc(HWND window, UINT message, WPARAM w_param, LP
 
 void InitializeUiState(const PromptRequest& request) {
     g_ui_generation = g_request_generation;
+    g_ui_info = request.info;
     g_ui_state_initialized = true;
     g_ui_host_role = request.kind == PromptKind::Host;
     g_ui_error.clear();
@@ -282,6 +297,21 @@ void InitializeUiState(const PromptRequest& request) {
     CopyText(g_ui_join_port, sizeof(g_ui_join_port), join_port);
     const std::string host_port = request.host_port != 0 ? std::to_string(request.host_port) : "30001";
     CopyText(g_ui_host_port, sizeof(g_ui_host_port), host_port);
+}
+
+int EditEndpoint(ImGuiInputTextCallbackData* data) {
+    const bool pasted = ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeyShift ||
+        data->BufTextLen > static_cast<int>(std::strlen(g_ui_join_host)) + 1;
+    if (!pasted) return 0;
+    std::string name;
+    uint16_t port = 0;
+    if (ui::SplitEndpoint(data->Buf, name, port)) {
+        data->DeleteChars(0, data->BufTextLen);
+        data->InsertChars(0, name.c_str());
+        CopyText(g_ui_join_port, sizeof(g_ui_join_port), std::to_string(port));
+        g_ui_error.clear();
+    }
+    return 0;
 }
 
 void DrawPrompt(PromptResult& result, bool& submitted) {
@@ -307,6 +337,7 @@ void DrawPrompt(PromptResult& result, bool& submitted) {
         return;
     }
 
+    if (!g_ui_info.empty()) ImGui::TextWrapped("%s", g_ui_info.c_str());
     ImGui::TextWrapped("%s", T(ui::Persistence));
     ImGui::Spacing();
 
@@ -329,7 +360,8 @@ void DrawPrompt(PromptResult& result, bool& submitted) {
         ImGui::TextWrapped("%s", T(ui::HostHint));
     } else {
         ImGui::InputText("##slb_join_host", g_ui_join_host, sizeof(g_ui_join_host),
-                         ImGuiInputTextFlags_AutoSelectAll);
+                         ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_CallbackEdit, EditEndpoint);
+        ImGui::TextWrapped("%s", T(ui::Paste));
         ImGui::TextUnformatted(T(ui::Port));
         ImGui::SetNextItemWidth(-1.0f);
         ImGui::InputText("##slb_join_port", g_ui_join_port, sizeof(g_ui_join_port),
@@ -366,9 +398,15 @@ void DrawPrompt(PromptResult& result, bool& submitted) {
                 submitted = true;
             }
         } else {
-            std::string host(g_ui_join_host);
-            host.erase(0, host.find_first_not_of(" \t\r\n"));
-            if (host.empty()) {
+            std::string host(ui::TrimEndpoint(g_ui_join_host));
+            std::string split_host;
+            if (ui::SplitEndpoint(host, split_host, port)) {
+                host = split_host;
+                CopyText(g_ui_join_port, sizeof(g_ui_join_port), std::to_string(port));
+            }
+            if (host.find(':') != std::string::npos) {
+                g_ui_error = T(ui::InvalidPort);
+            } else if (host.empty()) {
                 g_ui_error = T(ui::InvalidAddress);
             } else if (!ParsePort(g_ui_join_port, port)) {
                 g_ui_error = T(ui::InvalidPort);
@@ -387,7 +425,7 @@ void DrawPrompt(PromptResult& result, bool& submitted) {
     ImGui::End();
 }
 
-void DrawToast(bool& closed) {
+void DrawToast(bool& closed, const std::string& notice) {
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     const float margin = Dip(12.0f);
     const float width = std::clamp(viewport->WorkSize.x - margin * 2, 1.0f, Dip(396.0f));
@@ -398,6 +436,12 @@ void DrawToast(bool& closed) {
     ImGui::SetNextWindowBgAlpha(0.94f);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
                                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav;
+    if (!notice.empty()) {
+        if (ImGui::Begin("##slb_port_notice", nullptr, flags | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing))
+            ImGui::TextWrapped("%s", notice.c_str());
+        ImGui::End();
+        return;
+    }
     if (ImGui::Begin("##slb_loaded_toast", nullptr, flags)) {
         ImGui::TextWrapped("SteamLanBridge %s %s", g_toast_version.c_str(), T(ui::Loaded));
         if (ImGui::Button(T(ui::Close))) closed = true;
@@ -429,7 +473,8 @@ void LoadOverlayFonts(float scale) {
             for (const auto& label : {ui::Settings, ui::Persistence, ui::RoleLabel, ui::Host, ui::Join,
                                       ui::HostPort, ui::Address, ui::Port, ui::HostHint, ui::JoinHint,
                                       ui::Ok, ui::Cancel, ui::InvalidHostPort, ui::InvalidAddress,
-                                      ui::InvalidPort, ui::Loaded, ui::Close, ui::Dismiss})
+                                      ui::InvalidPort, ui::Loaded, ui::Close, ui::Dismiss, ui::Paste,
+                                      ui::Listening, ui::Reopen, ui::PortFailed})
                 builder.AddText(T(label));
             ranges.clear();
             builder.BuildRanges(&ranges);
@@ -1132,10 +1177,12 @@ void RenderOverlayFrame(const OverlaySurface& surface) {
     bool prompt_active = false;
     bool toast_active = false;
     bool toast_close = g_toast_close_requested.exchange(false);
+    std::string notice;
     {
         std::lock_guard<std::mutex> lock(g_state_mutex);
         prompt_active = g_prompt_pending && !g_prompt_done;
         toast_active = g_toast_pending;
+        if (!prompt_active && std::chrono::steady_clock::now() < g_port_deadline) notice = g_port_notice;
         if (toast_close && toast_active) {
             g_toast_pending = false;
             toast_active = false;
@@ -1147,35 +1194,34 @@ void RenderOverlayFrame(const OverlaySurface& surface) {
         }
     }
 
-    if (!prompt_active && !toast_active) {
-        if (g_cursor_activated) {
-            g_cursor_activated = false;
-            ShowCursor(FALSE);
-        }
+    if (!prompt_active && !toast_active && notice.empty()) {
+        g_cursor.Update(g_window, false);
         return;
     }
-
     g_prompt_active.store(prompt_active);
     g_toast_active.store(toast_active);
-    if (!g_cursor_activated) {
-        g_cursor_activated = true;
-        ShowCursor(TRUE);
-        ClipCursor(nullptr);
-    }
-
     bool submitted = false;
     PromptResult submitted_result{};
     bool toast_closed = false;
     if (EnsureImGuiForSurface(surface)) {
         {
             std::lock_guard<std::mutex> lock(g_state_mutex);
+            if (prompt_active && !g_prompt_pending) return;
             if (prompt_active && (!g_ui_state_initialized || g_ui_generation != g_request_generation)) {
                 InitializeUiState(g_request);
+                g_state_cv.notify_all();
                 g_ui_focus_first = true;
             }
         }
         UpdateDpiScaling();
+        auto& io = ImGui::GetIO();
+        io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+        io.MouseDrawCursor = g_cursor.Update(g_window, prompt_active);
         ImGui_ImplWin32_NewFrame();
+        if (io.MouseDrawCursor) {
+            const auto pos = g_cursor.Position();
+            io.AddMousePosEvent(static_cast<float>(pos.x), static_cast<float>(pos.y));
+        }
         if (g_renderer == RendererKind::D3D12) {
             ImGui_ImplDX12_NewFrame();
         } else if (g_renderer == RendererKind::OpenGL) {
@@ -1187,7 +1233,7 @@ void RenderOverlayFrame(const OverlaySurface& surface) {
         }
         ImGui::NewFrame();
         if (prompt_active) DrawPrompt(submitted_result, submitted);
-        if (toast_active) DrawToast(toast_closed);
+        if (toast_active || !notice.empty()) DrawToast(toast_closed, notice);
         ImGui::Render();
         if (g_renderer == RendererKind::D3D12) {
             RenderD3D12(surface.swapchain);
@@ -1203,6 +1249,8 @@ void RenderOverlayFrame(const OverlaySurface& surface) {
     }
 
     if (submitted) {
+        g_cursor.Update(g_window, false);
+        ImGui::GetIO().MouseDrawCursor = false;
         std::lock_guard<std::mutex> lock(g_state_mutex);
         if (g_prompt_pending && g_request_generation == g_ui_generation) {
             g_result = submitted_result;
@@ -1486,6 +1534,9 @@ PromptStatus ShowPrompt(const PromptRequest& request, PromptResult& result, cons
         std::lock_guard<std::mutex> lock(g_state_mutex);
         if (g_prompt_pending) return PromptStatus::Unavailable;
         g_request = request;
+        g_toast_pending = false;
+        g_toast_active.store(false);
+        g_port_deadline = {};
         g_prompt_pending = true;
         g_prompt_done = false;
         g_ui_state_initialized = false;
@@ -1496,13 +1547,13 @@ PromptStatus ShowPrompt(const PromptRequest& request, PromptResult& result, cons
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
     std::unique_lock<std::mutex> lock(g_state_mutex);
-    while (!g_prompt_done && !g_overlay_ready.load()) {
+    while (!g_prompt_done && !g_ui_state_initialized) {
         if (stop.load() || !g_enabled.load()) {
             g_prompt_pending = false;
             g_prompt_active.store(false);
             return PromptStatus::Unavailable;
         }
-        if (g_state_cv.wait_until(lock, deadline) == std::cv_status::timeout && !g_overlay_ready.load()) {
+        if (g_state_cv.wait_until(lock, deadline) == std::cv_status::timeout && !g_ui_state_initialized) {
             g_prompt_pending = false;
             g_prompt_active.store(false);
             return PromptStatus::Unavailable;
@@ -1521,6 +1572,16 @@ PromptStatus ShowPrompt(const PromptRequest& request, PromptResult& result, cons
     g_prompt_pending = false;
     g_prompt_active.store(false);
     return result.accepted ? PromptStatus::Accepted : PromptStatus::Cancelled;
+}
+
+bool ShowPortToast(const std::string& text) {
+    if (!g_enabled.load() || !g_overlay_ready.load()) return false;
+    std::lock_guard lock(g_state_mutex);
+    g_toast_pending = false;
+    g_toast_active.store(false);
+    g_port_notice = text;
+    g_port_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(4500);
+    return true;
 }
 
 void ShowLoadedToast(const std::string& version) {

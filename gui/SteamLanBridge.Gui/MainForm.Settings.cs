@@ -33,9 +33,24 @@ public sealed partial class MainForm
             direct = dialog.Field(new CheckBox { Text = T("PhotonDirect"), Checked = game.PhotonDirect, AutoSize = true });
             dialog.Caption(T("PhotonHint"));
             dialog.Caption(T("HostAddress"));
-            address = dialog.Field(new TextBox { PlaceholderText = "192.168.1.50", Text = game.PhotonAddress });
+            address = dialog.Field(new TextBox { PlaceholderText = "192.168.1.50:30001", Text = game.PhotonAddress });
             dialog.Caption(T("PhotonPort"));
             port = dialog.Field(new NumericUpDown { Minimum = 1, Maximum = 65535, Value = Math.Clamp(game.PhotonPort, 1, 65535) });
+            void FillEndpoint() {
+                if (!ConnectionSettings.SplitEndpoint(address.Text, out string name, out int number)) return;
+                address.Text = name;
+                address.SelectionStart = name.Length;
+                port.Value = number;
+            }
+            string previous = address.Text;
+            address.TextChanged += (_, _) => {
+                bool bulk = address.Text.Length > previous.Length + 1 || ModifierKeys.HasFlag(Keys.Control) ||
+                    !address.Text.StartsWith(previous, StringComparison.Ordinal);
+                previous = address.Text;
+                if (bulk) FillEndpoint();
+            };
+            address.Leave += (_, _) => FillEndpoint();
+            dialog.Caption(T("PasteEndpoint"));
             dialog.Caption(T("PhotonPairEvent"));
             pairEvent = dialog.Field(new NumericUpDown { Minimum = 1, Maximum = 199, Value = Math.Clamp(game.PhotonPairEvent, 1, 199) });
             void Enable() {
@@ -49,6 +64,10 @@ public sealed partial class MainForm
         export.Click += (_, _) => ExportReport(dialog, game);
         dialog.Save(() => {
             string host = address?.Text.Trim() ?? "";
+            if (port != null && ConnectionSettings.SplitEndpoint(host, out var name, out var number)) {
+                host = name;
+                port.Value = number;
+            }
             if (host.Length > 0 && Uri.CheckHostName(host) is not (UriHostNameType.IPv4 or UriHostNameType.Dns))
                 throw new InvalidDataException(T("InvalidJoin"));
             if (direct?.Checked == true && (game.IsInstalled ? ModLoaderDetector.Installed(game) : ModLoaderDetector.Detect(game))?.Kind != ModLoaderKind.BepInEx5)

@@ -97,6 +97,17 @@ internal static partial class Program
 
     private static void TestPreferences()
     {
+        Check(ConnectionSettings.LoadShortcut() == "F8", "default connection shortcut");
+        ConnectionSettings.SaveShortcut("off");
+        Check(ConnectionSettings.LoadShortcut() == "off", "disable connection shortcut");
+        ConnectionSettings.SaveShortcut("Ctrl+F11");
+        Check(ConnectionSettings.LoadShortcut() == "Ctrl+F11", "connection shortcut round trip");
+        Check(ConnectionSettings.SplitEndpoint(" 192.168.1.2:30001 ", out string ip, out int port)
+            && ip == "192.168.1.2" && port == 30001, "paste IPv4 and port");
+        Check(ConnectionSettings.SplitEndpoint("game.example : 65535", out string domain, out port)
+            && domain == "game.example" && port == 65535, "paste domain and port");
+        foreach (string bad in new[] { "host", "host:0", "host:65536", ":124", "example:9:2", "http://host:100", "host:+8" })
+            Check(!ConnectionSettings.SplitEndpoint(bad, out _, out _), "do not split " + bad);
         var defaults = ManagerPreferences.Load();
         Check(defaults.CheckProgram && defaults.CheckProfiles && !defaults.UpdateMods &&
             !defaults.SkipCompatibility && !defaults.DiagnosticsOnly, "first run settings");
@@ -149,7 +160,8 @@ internal static partial class Program
         Check(reset.ListenPort == 30001 && reset.LastJoinHost == "" && !File.Exists(game.LaunchConfigPath) &&
             !File.Exists(Path.Combine(runtime, "old.ini")), "runtime configuration reset");
         Check(File.ReadAllText(foreign) == "keep" && File.ReadAllText(log) == "keep" &&
-            File.ReadAllText(AppPaths.LanguageFile) == "en" && ManagerPreferences.Load() == user, "preserve unrelated data");
+            File.ReadAllText(AppPaths.LanguageFile) == "en" && ConnectionSettings.LoadShortcut() == "Ctrl+F11" &&
+            ManagerPreferences.Load() == user, "preserve unrelated data");
         defaults.Save();
     }
 

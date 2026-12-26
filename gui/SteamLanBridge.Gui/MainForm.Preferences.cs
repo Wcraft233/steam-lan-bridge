@@ -99,6 +99,10 @@ public sealed partial class MainForm
         var language = general.Choice(T("Language"), Math.Max(0, Array.IndexOf(languages, I18n.Preference)),
             T("SystemLanguage"), "简体中文", "繁體中文", "English");
         general.Caption(T("AppearanceHint"));
+        var shortcuts = ConnectionSettings.Shortcuts;
+        var shortcut = general.Choice(T("PromptShortcut"), Array.IndexOf(shortcuts, ConnectionSettings.LoadShortcut()),
+            shortcuts.Select(key => key == "off" ? T("ShortcutOff") : key).ToArray());
+        general.Caption(T("ShortcutHint"));
         if (SelectedGame is { } current) {
             var game = general.Action(T("GameOptions") + "   ·   " + current.Name);
             game.AutoEllipsis = true;
@@ -174,6 +178,7 @@ public sealed partial class MainForm
             try {
                 Proxy().Save();
                 next.Save();
+                ConnectionSettings.SaveShortcut(shortcuts[shortcut.SelectedIndex]);
                 I18n.Save(AppPaths.LanguageFile, languages[language.SelectedIndex]);
             }
             catch (Exception ex) {

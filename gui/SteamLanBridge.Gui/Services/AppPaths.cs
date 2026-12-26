@@ -8,6 +8,7 @@ public static class AppPaths
     public static string InstallsRoot => Path.Combine(Root, "installs");
     // The native UI reads this next to its per-game configuration, including on direct Steam launches.
     public static string LanguageFile => Path.Combine(InstallsRoot, "runtime", "ui-language.txt");
+    public static string ShortcutFile => Path.Combine(InstallsRoot, "runtime", "ui-hotkey.txt");
     public static string PayloadRoot => Path.Combine(AppContext.BaseDirectory, "payload");
 
     private static string ResolveRoot()

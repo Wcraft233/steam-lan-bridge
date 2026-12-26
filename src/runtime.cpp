@@ -149,6 +149,7 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
             RememberJoinTarget(host, port);
         };
         sns_options.use_overlay_ui = overlay_enabled;
+        if (sns_options.host) sns_options.shortcut = ui::ReadShortcut(config_.config_dir).Label();
         sns_adapter_ = std::make_unique<SteamSnsAdapter>();
         if (!sns_adapter_->Start(sns_options, error)) {
             SLB_LOG_ERROR("Steam/EOS adapter failed to start: %s", error.c_str());
@@ -251,6 +252,8 @@ void BridgeRuntime::WriteStatusFile(const DetectionSnapshot& snapshot) {
 
 void BridgeRuntime::StatusLoop() {
     std::string last_observation;
+    const auto shortcut = ui::ReadShortcut(config_.config_dir);
+    bool key_down = false;
     while (!status_stop_.load()) {
         if (config_.ui_mode == "overlay" && !config_.diagnostics) overlay::PollBackends();
         if (pending_join_set_.exchange(false)) {
@@ -311,6 +314,21 @@ void BridgeRuntime::StatusLoop() {
         const auto interval = std::chrono::milliseconds(config_.detection.enabled ? config_.detection.interval_ms : 1000);
         const auto next = std::chrono::steady_clock::now() + interval;
         while (!status_stop_.load() && std::chrono::steady_clock::now() < next) {
+            if (pending_host_listen_port_set_.load()) break;
+            if (sns_adapter_ && config_.role == Role::Host && shortcut.function_key) {
+                DWORD pid = 0;
+                GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+                if (pid == GetCurrentProcessId()) {
+                    const auto down = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
+                    const bool pressed = down(VK_F1 + shortcut.function_key - 1);
+                    if (pressed && !key_down && down(VK_CONTROL) == shortcut.control &&
+                        !down(VK_SHIFT) && !down(VK_MENU) && !down(VK_LWIN) && !down(VK_RWIN))
+                        sns_adapter_->OpenSettings();
+                    key_down = pressed;
+                } else {
+                    key_down = true; // Require a fresh press after focus returns.
+                }
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
     }

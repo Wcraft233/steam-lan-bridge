@@ -16,6 +16,7 @@ struct PromptRequest {
     std::string join_host;
     uint16_t join_port = 0;
     uint16_t host_port = 30001;
+    std::string info;
 };
 
 struct PromptResult {
@@ -47,5 +48,6 @@ PromptStatus ShowPrompt(const PromptRequest& request, PromptResult& result,
 
 // Shows a short in-game notification that closes on any key or mouse click.
 void ShowLoadedToast(const std::string& version);
+bool ShowPortToast(const std::string& text);
 
 }  // namespace slb::overlay

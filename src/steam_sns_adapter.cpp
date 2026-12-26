@@ -5,6 +5,7 @@
 #include "eos_p2p_compat.h"
 #include "log.h"
 #include "net.h"
+#include "notify.h"
 #include "overlay_ui.h"
 #include "platform_abi.h"
 #include "steam_sns_compat.h"
@@ -258,7 +259,9 @@ struct SteamSnsAdapter::Impl {
     std::mutex prompt_mutex;
     std::string last_prompt_host;
     uint16_t last_prompt_port = 0;
-    std::atomic<bool> host_prompt_started{false};
+    std::atomic<bool> host_role_active{false};
+    ui::HostPrompt host_prompt;
+    std::atomic<ULONGLONG> last_reminder{0};
     std::atomic<bool> host_forward_logged{false};
     std::mutex join_target_mutex;
     std::string joined_peer_key;
@@ -683,6 +686,10 @@ struct SteamSnsAdapter::Impl {
         std::wstring join_host_default;
         std::wstring join_port_default;
         std::wstring host_port_default;
+        std::wstring info;
+        std::wstring previous_address;
+        RECT previous_clip{};
+        bool restore_clip = false;
         bool accepted = false;
         bool host_mode = false;
         UINT dpi = 96;
@@ -697,8 +704,9 @@ struct SteamSnsAdapter::Impl {
                        (state->host_mode ? ui::HostPort : ui::Address).Wide().c_str());
         ShowWindow(GetDlgItem(window, 1006), state->host_mode ? SW_HIDE : SW_SHOW);
         ShowWindow(GetDlgItem(window, 1002), state->host_mode ? SW_HIDE : SW_SHOW);
-        SetWindowTextW(GetDlgItem(window, 1007),
-                       (state->host_mode ? ui::HostHint : ui::JoinHint).Wide().c_str());
+        std::wstring hint = state->host_mode ? ui::HostHint.Wide() : ui::Paste.Wide() + L" " + ui::JoinHint.Wide();
+        if (!state->info.empty()) hint += L"\r\n" + state->info;
+        SetWindowTextW(GetDlgItem(window, 1007), hint.c_str());
         SetWindowTextW(GetDlgItem(window, 1001),
                        state->host_mode ? state->host_port_default.c_str() : state->join_host_default.c_str());
         SetWindowTextW(GetDlgItem(window, 1002), state->host_mode ? L"" : state->join_port_default.c_str());
@@ -799,7 +807,9 @@ struct SteamSnsAdapter::Impl {
                 if (state != nullptr) {
                     ApplyPromptMode(window, state);
                 }
-                SetTimer(window, 1, 200, nullptr);
+                SendDlgItemMessageW(window, 1001, EM_SETLIMITTEXT, 511, 0);
+                SendDlgItemMessageW(window, 1002, EM_SETLIMITTEXT, 10, 0);
+                SetTimer(window, 1, 50, nullptr);
                 return 0;
             }
             case WM_DPICHANGED: {
@@ -815,6 +825,10 @@ struct SteamSnsAdapter::Impl {
                 return 0;
             }
             case WM_TIMER: {
+                if (state && GetForegroundWindow() == window) {
+                    if (!state->restore_clip) state->restore_clip = GetClipCursor(&state->previous_clip) != FALSE;
+                    ClipCursor(nullptr);
+                }
                 if (state != nullptr && state->stop_flag != nullptr && state->stop_flag->load()) {
                     DestroyWindow(window);
                 }
@@ -822,6 +836,24 @@ struct SteamSnsAdapter::Impl {
             }
             case WM_COMMAND: {
                 if (state == nullptr) return 0;
+                if (LOWORD(w_param) == 1001 && HIWORD(w_param) == EN_CHANGE && !state->host_mode) {
+                    wchar_t input[512]{};
+                    GetDlgItemTextW(window, 1001, input, 512);
+                    std::wstring_view text(input);
+                    const bool bulk = text.size() > state->previous_address.size() + 1 ||
+                        !text.starts_with(state->previous_address) || (GetKeyState(VK_CONTROL) & 0x8000);
+                    state->previous_address = text;
+                    if (bulk) {
+                        std::string host;
+                        uint16_t port = 0;
+                        if (ui::SplitEndpoint(WideToUtf8(input), host, port)) {
+                            SetDlgItemTextW(window, 1001, Utf8ToWide(host).c_str());
+                            SetDlgItemInt(window, 1002, port, FALSE);
+                            SendDlgItemMessageW(window, 1001, EM_SETSEL, -1, -1);
+                        }
+                    }
+                    return 0;
+                }
                 if (LOWORD(w_param) == 1004 && HIWORD(w_param) == CBN_SELCHANGE) {
                     // Preserve unfinished edits when switching between host and join.
                     wchar_t address[512]{}, port[32]{};
@@ -860,6 +892,17 @@ struct SteamSnsAdapter::Impl {
                         DestroyWindow(window);
                         return 0;
                     }
+                    if (host.find(L':') != std::wstring::npos) {
+                        std::string address;
+                        uint16_t number = 0;
+                        if (!ui::SplitEndpoint(WideToUtf8(host), address, number)) {
+                            MessageBoxW(window, ui::InvalidPort.Wide().c_str(), L"SteamLanBridge", MB_OK | MB_ICONWARNING);
+                            SetFocus(GetDlgItem(window, host_id));
+                            return 0;
+                        }
+                        host = Utf8ToWide(address);
+                        port = std::to_wstring(number);
+                    }
                     wchar_t* end = nullptr;
                     const unsigned long port_value = wcstoul(port.c_str(), &end, 10);
                     const bool valid = !host.empty() && !port.empty() && end != nullptr && *end == L'\0' &&
@@ -887,6 +930,11 @@ struct SteamSnsAdapter::Impl {
                 return 0;
             case WM_DESTROY:
                 KillTimer(window, 1);
+                if (state && state->restore_clip) {
+                    DWORD pid = 0;
+                    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+                    if (pid == GetCurrentProcessId()) ClipCursor(&state->previous_clip);
+                }
                 if (state != nullptr && state->font != nullptr) {
                     DeleteObject(state->font);
                     state->font = nullptr;
@@ -923,7 +971,7 @@ struct SteamSnsAdapter::Impl {
         HWND window = CreateWindowExW(ex_style, window_class.lpszClassName, L"SteamLanBridge", style,
                                       cx, cy, 1, 1, nullptr, nullptr, instance, &state);
         if (window == nullptr) return nullptr;
-        RECT frame{0, 0, dpi::Scale(424, state.dpi), dpi::Scale(228, state.dpi)};
+        RECT frame{0, 0, dpi::Scale(468, state.dpi), dpi::Scale(266, state.dpi)};
         AdjustWindowRectExForDpi(&frame, style, FALSE, ex_style, state.dpi);
         const int width = std::min<int>(frame.right - frame.left, available_width);
         const int height = std::min<int>(frame.bottom - frame.top, available_height);
@@ -944,14 +992,12 @@ struct SteamSnsAdapter::Impl {
             request.join_host = initial_host;
             request.join_port = initial_port;
             request.host_port = host_port.load();
+            request.info = PromptInfo();
             overlay::PromptResult result;
             const overlay::PromptStatus status = overlay::ShowPrompt(request, result, stop);
             if (status == overlay::PromptStatus::Accepted) {
                 if (result.host_role) {
-                    host_prompt_started.store(true);
-                    if (options.request_host_listen_port && result.port != 0) {
-                        options.request_host_listen_port(result.port);
-                    }
+                    ApplyHostPort(result.port);
                     SLB_LOG_INFO("user selected host role in overlay join prompt; listen port %u",
                                  static_cast<unsigned>(result.port));
                     return false;
@@ -978,6 +1024,7 @@ struct SteamSnsAdapter::Impl {
         state.join_port_default = state.port;
         state.host_port_default = std::to_wstring(host_port.load());
         state.stop_flag = &stop;
+        state.info = Utf8ToWide(PromptInfo());
 
         dpi::ThreadAwarenessScope awareness;
         HWND window = CreatePromptWindow(state);
@@ -999,9 +1046,8 @@ struct SteamSnsAdapter::Impl {
         }
         if (!state.accepted) return false;
         if (state.host_mode) {
-            host_prompt_started.store(true);
             const uint16_t host_port = static_cast<uint16_t>(wcstoul(state.host.c_str(), nullptr, 10));
-            if (options.request_host_listen_port && host_port != 0) options.request_host_listen_port(host_port);
+            ApplyHostPort(host_port);
             SLB_LOG_INFO("user selected host role in join prompt; listen port %u", static_cast<unsigned>(host_port));
             return false;
         }
@@ -1015,7 +1061,6 @@ struct SteamSnsAdapter::Impl {
     }
 
     bool PromptForHostPort(uint16_t& port) {
-        std::lock_guard<std::mutex> prompt_lock(prompt_mutex);
         if (stop.load() || !options.request_host_listen_port) return false;
         JoinPromptState state;
         state.host_mode = true;
@@ -1026,6 +1071,7 @@ struct SteamSnsAdapter::Impl {
         state.host_port_default = std::to_wstring(host_port.load());
         state.host = state.host_port_default;
         state.stop_flag = &stop;
+        state.info = Utf8ToWide(PromptInfo());
 
         if (options.use_overlay_ui) {
             overlay::PromptRequest request;
@@ -1033,6 +1079,7 @@ struct SteamSnsAdapter::Impl {
             request.join_host = WideToUtf8(state.join_host_default);
             request.join_port = last_prompt_port != 0 ? last_prompt_port : options.suggested_port;
             request.host_port = host_port.load();
+            request.info = PromptInfo();
             overlay::PromptResult result;
             const overlay::PromptStatus status = overlay::ShowPrompt(request, result, stop);
             if (status == overlay::PromptStatus::Accepted) {
@@ -1047,7 +1094,8 @@ struct SteamSnsAdapter::Impl {
                     last_prompt_port = result.port;
                     if (options.remember_join_target) options.remember_join_target(result.host, result.port);
                 }
-                host_prompt_started.store(false);
+                host_role_active.store(false);
+                joined_peer_key.clear();
                 SLB_LOG_INFO("user selected join role in overlay host prompt; target saved");
                 return false;
             }
@@ -1084,7 +1132,8 @@ struct SteamSnsAdapter::Impl {
                 last_prompt_port = join_port;
                 if (options.remember_join_target) options.remember_join_target(join_host, join_port);
             }
-            host_prompt_started.store(false);
+            host_role_active.store(false);
+            joined_peer_key.clear();
             SLB_LOG_INFO("user selected join role in host prompt; target saved");
             return false;
         }
@@ -1093,15 +1142,55 @@ struct SteamSnsAdapter::Impl {
         return true;
     }
 
-    void HostPromptWorker() {
-        uint16_t port = 0;
-        if (!PromptForHostPort(port)) {
-            SLB_LOG_INFO("Steam P2P host settings cancelled; keeping current listen port");
+    std::string PromptInfo(bool failed = false) const {
+        return ui::PromptInfo(options.host ? host_port.load() : 0, options.shortcut, failed);
+    }
+
+    void PortNotice(bool failed = false, bool repeat = false) {
+        if (stop.load() || !options.host) return;
+        const auto now = GetTickCount64();
+        const auto last = last_reminder.exchange(now);
+        if (repeat && last && now - last < 1200) return;
+        if (!options.use_overlay_ui || !overlay::ShowPortToast(PromptInfo(failed)))
+            ShowPortToast(PromptInfo(failed));
+    }
+
+    void ApplyHostPort(uint16_t port) {
+        if (!options.host) { host_prompt.Finish(false); return; }
+        host_role_active.store(true);
+        if (port == host_port.load()) {
+            host_prompt.Finish(true);
+            PortNotice();
             return;
         }
-        if (!options.request_host_listen_port(port)) {
-            SLB_LOG_WARN("could not request host listen port change");
+        host_prompt.Applying();
+        if (!options.request_host_listen_port || !options.request_host_listen_port(port)) {
+            host_prompt.Finish(false);
+            PortNotice(true);
         }
+    }
+
+    void RequestSettings(bool manual) {
+        if (stop.load() || !options.host || !options.request_host_listen_port) return;
+        const auto action = host_prompt.Begin(manual);
+        if (action == ui::HostPrompt::Action::Remind) { PortNotice(false, true); return; }
+        if (action != ui::HostPrompt::Action::Open) return;
+        if (!manual) host_role_active.store(true);
+        SpawnWorker(std::thread([this, manual] {
+            // Use the same lock order as OutboundWorker. A shortcut must never queue
+            // a second dialog behind an active join prompt.
+            std::unique_lock join_lock(join_target_mutex, std::defer_lock);
+            if (manual && !join_lock.try_lock()) { host_prompt.Finish(false); return; }
+            if (!manual) join_lock.lock();
+            std::lock_guard prompt_lock(prompt_mutex);
+            uint16_t port = 0;
+            if (PromptForHostPort(port)) {
+                ApplyHostPort(port);
+            } else {
+                host_prompt.Finish(false);
+                SLB_LOG_INFO("Host prompt closed without confirming a port; prompt again on next room");
+            }
+        }));
     }
 
     void OutboundWorker(std::shared_ptr<Connection> connection) {
@@ -2107,7 +2196,7 @@ struct SteamSnsAdapter::Impl {
         if (!connection) {
             // Once this process has started hosting, outbound invite/handshake P2P
             // traffic must stay on real Steam instead of opening a join prompt.
-            if (current->options.host && (current->host_prompt_started.load() || !current->options.prompt_on_join)) {
+            if (current->options.host && (current->host_role_active.load() || !current->options.prompt_on_join)) {
                 if (!current->host_forward_logged.exchange(true)) {
                     SLB_LOG_INFO("hosting: forwarding outbound P2P invite traffic to Steam");
                 }
@@ -2377,7 +2466,7 @@ struct SteamSnsAdapter::Impl {
             current->registry.connections.erase(candidate->handle);
         }
         if (!connection) {
-            if (current->options.host && (current->host_prompt_started.load() || !current->options.prompt_on_join)) {
+            if (current->options.host && (current->host_role_active.load() || !current->options.prompt_on_join)) {
                 if (!current->host_forward_logged.exchange(true)) {
                     SLB_LOG_INFO("hosting: forwarding outbound P2P invite traffic to Steam");
                 }
@@ -2519,10 +2608,7 @@ struct SteamSnsAdapter::Impl {
 
     static uint64_t __fastcall HookSteamCreateLobby(SLB_STEAM_SELF, int lobby_type, int max_members) {
         if (current == nullptr) return 0;
-        if (!current->host_prompt_started.exchange(true)) {
-            SLB_LOG_INFO("Steam Matchmaking CreateLobby intercepted; showing host settings");
-            current->SpawnWorker(std::thread([impl = current] { impl->HostPromptWorker(); }));
-        }
+        current->RequestSettings(false);
         return current->steam_create_lobby_original != nullptr
             ? current->steam_create_lobby_original(self, lobby_type, max_members)
             : 0;
@@ -2538,16 +2624,14 @@ struct SteamSnsAdapter::Impl {
             current->registry.listen_sockets.emplace(listen.handle, listen);
         }
         SLB_LOG_INFO("Steam SNS virtual listener %u on port %d", listen.handle, virtual_port);
-        if (!current->host_prompt_started.exchange(true)) {
-            current->SpawnWorker(std::thread([impl = current] { impl->HostPromptWorker(); }));
-        }
+        current->RequestSettings(false);
         return listen.handle;
     }
 
     static uint32_t __fastcall HookConnectP2P(SLB_STEAM_SELF, const SteamNetworkingIdentity* identity, int virtual_port,
                                               int options, const void* config) {
         if (current == nullptr) return k_HSteamNetConnection_Invalid;
-        if (current->options.host && (current->host_prompt_started.load() || !current->options.prompt_on_join)) {
+        if (current->options.host && (current->host_role_active.load() || !current->options.prompt_on_join)) {
             if (!current->host_forward_logged.exchange(true)) {
                 SLB_LOG_INFO("hosting: forwarding outbound P2P invite traffic to Steam");
             }
@@ -2905,7 +2989,16 @@ bool SteamSnsAdapter::ChangeHostPort(uint16_t port, std::string& error) {
         error = "host tunnel is not running";
         return false;
     }
-    return port == impl_->host_port.load() || impl_->StartServer(port, error);
+    const bool changed = port == impl_->host_port.load() || impl_->StartServer(port, error);
+    if (impl_->options.request_host_listen_port) {
+        impl_->host_prompt.Finish(changed);
+        impl_->PortNotice(!changed);
+    }
+    return changed;
+}
+
+void SteamSnsAdapter::OpenSettings() {
+    if (Running()) impl_->RequestSettings(true);
 }
 
 void SteamSnsAdapter::Stop() {

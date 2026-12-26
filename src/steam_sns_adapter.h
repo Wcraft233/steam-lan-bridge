@@ -20,6 +20,7 @@ public:
         std::function<bool(uint16_t)> request_host_listen_port;
         std::function<void(const std::string&, uint16_t)> remember_join_target;
         bool use_overlay_ui = false;
+        std::string shortcut;
     };
 
     SteamSnsAdapter();
@@ -30,6 +31,7 @@ public:
 
     bool Start(const Options& options, std::string& error);
     bool ChangeHostPort(uint16_t port, std::string& error);
+    void OpenSettings();
     void Stop();
 
     bool Running() const;

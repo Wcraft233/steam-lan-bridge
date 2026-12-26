@@ -33,6 +33,47 @@ public sealed record ManagerPreferences
     public void Save() => Compatibility.SaveFile(PathName, JsonSerializer.SerializeToUtf8Bytes(this));
 }
 
+public static class ConnectionSettings
+{
+    public static readonly string[] Shortcuts = ["off", .. Enumerable.Range(1, 12).Select(i => $"F{i}"),
+        .. Enumerable.Range(1, 12).Select(i => $"Ctrl+F{i}")];
+
+    public static string LoadShortcut()
+    {
+        try {
+            if (File.Exists(AppPaths.ShortcutFile)) {
+                var key = File.ReadAllText(AppPaths.ShortcutFile).Trim();
+                if (Shortcuts.Contains(key)) return key;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            Diagnostics.Trace("Shortcut: " + ex.Message);
+        }
+        return "F8";
+    }
+
+    public static void SaveShortcut(string key)
+    {
+        if (!Shortcuts.Contains(key)) throw new ArgumentOutOfRangeException(nameof(key));
+        Compatibility.SaveFile(AppPaths.ShortcutFile, System.Text.Encoding.ASCII.GetBytes(key));
+    }
+
+    public static bool SplitEndpoint(string text, out string host, out int port)
+    {
+        host = "";
+        port = 0;
+        int colon = text.IndexOf(':');
+        if (colon < 1) return false;
+        string name = text[..colon].Trim();
+        if (Uri.CheckHostName(name) is not (UriHostNameType.IPv4 or UriHostNameType.Dns) ||
+            !ushort.TryParse(text[(colon + 1)..].Trim(), System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out ushort number) || number == 0) return false;
+        host = name;
+        port = number;
+        return true;
+    }
+}
+
 public static class ModConfiguration
 {
     public static string LogDirectory(GameEntry? game)

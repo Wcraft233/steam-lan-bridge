@@ -1,0 +1,50 @@
+#include "prompt_support.h"
+#include <iostream>
+
+#define CHECK(expr) do { if (!(expr)) { std::cerr << "Failed at line " << __LINE__ << ": " #expr "\n"; return 1; } } while (false)
+
+int main() {
+    using namespace slb::ui;
+    std::string host;
+    uint16_t port = 0;
+    CHECK(SplitEndpoint(" 192.168.1.50:30001\r\n", host, port) && host == "192.168.1.50" && port == 30001);
+    CHECK(SplitEndpoint("game.example : 65535", host, port) && host == "game.example" && port == 65535);
+    for (auto bad : {"host", "host:0", "host:65536", ":124", "host:9:2", "http://host:100", "host:+8", "host:15ab"})
+        CHECK(!SplitEndpoint(bad, host, port) && host == "game.example" && port == 65535);
+    CHECK(Shortcut::Parse("off").function_key == 0);
+    CHECK(Shortcut::Parse("Ctrl+F12\r\n").Label() == "Ctrl+F12");
+    CHECK(Shortcut::Parse("F13").Label() == "F8");
+    CHECK(Shortcut::Parse("F1").function_key == 1);
+
+    HostPrompt prompt;
+    using Action = HostPrompt::Action;
+    CHECK(prompt.Begin(false) == Action::Open);
+    CHECK(prompt.Begin(false) == Action::Ignore);
+    CHECK(prompt.Begin(true) == Action::Ignore);
+    prompt.Finish(false);
+    CHECK(prompt.Begin(false) == Action::Open);
+    prompt.Applying();
+    CHECK(prompt.Begin(true) == Action::Ignore);
+    prompt.Finish(true);
+    CHECK(prompt.Begin(false) == Action::Remind);
+    CHECK(prompt.Begin(true) == Action::Open);
+    prompt.Applying();
+    prompt.Finish(false);
+    CHECK(prompt.Begin(false) == Action::Open);
+
+    PromptPointer pointer;
+    pointer.Reset(500, 300, 1000, 600);
+    pointer.Move(550, 320);
+    pointer.Move(500, 300);
+    pointer.Move(510, 280);
+    CHECK(pointer.x == 560 && pointer.y == 300);
+    pointer.Raw(-20, -40);
+    pointer.Move(500, 300);
+    CHECK(pointer.x == 540 && pointer.y == 260);
+    pointer.Raw(9000, -9000);
+    CHECK(pointer.x == 999 && pointer.y == 0);
+    pointer.Reset(10, 10, 300, 200);
+    pointer.Move(50, 30);
+    CHECK(pointer.x == 50 && pointer.y == 30);
+    std::cout << "PASS: endpoint, shortcut, prompt lifecycle, pointer movement\n";
+}

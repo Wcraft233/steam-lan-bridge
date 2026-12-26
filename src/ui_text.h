@@ -1,6 +1,7 @@
 #pragma once
 
 #include "config.h"
+#include "prompt_support.h"
 
 #include <windows.h>
 
@@ -44,6 +45,14 @@ inline Language ReadLanguage(const std::string& config_dir) {
     return Resolve(value.substr(first, value.find_last_not_of(whitespace) - first + 1), system);
 }
 
+inline Shortcut ReadShortcut(const std::string& config_dir) {
+    if (config_dir.empty()) return {};
+    std::ifstream file(std::filesystem::path(Utf8ToWide(config_dir)) / L"ui-hotkey.txt", std::ios::binary);
+    char buffer[32];
+    if (!file || file.read(buffer, sizeof(buffer))) return {};
+    return Shortcut::Parse({buffer, static_cast<size_t>(file.gcount())});
+}
+
 inline std::atomic<Language> language{Language::English};
 
 struct Translation {
@@ -77,6 +86,10 @@ inline constexpr Translation HostHint{"端口范围为 1–65535。朋友或 FRP
 inline constexpr Translation JoinHint{"使用 FRP 等端口映射时，请填写映射后的域名或 IP 和端口。",
                                       "使用 FRP 等連接埠對應時，請填入對應後的網域名稱或 IP 和連接埠。",
                                       "For port forwarding, enter the mapped domain or IP and port."};
+inline constexpr Translation Listening{"正在监听", "正在監聽", "Listening"};
+inline constexpr Translation Reopen{"重新打开设置", "重新開啟設定", "Reopen settings"};
+inline constexpr Translation PortFailed{"端口切换失败，仍在监听", "連接埠切換失敗，仍在監聽", "Port change failed. Still listening"};
+inline constexpr Translation Paste{"可直接粘贴 IP:端口。", "可直接貼上 IP:連接埠。", "Paste an IP:port to fill both fields."};
 inline constexpr Translation Ok{"确定", "確定", "OK"};
 inline constexpr Translation Cancel{"取消", "取消", "Cancel"};
 inline constexpr Translation InvalidHostPort{"请填写主机监听端口，范围 1–65535。", "請輸入主機監聽連接埠，範圍 1–65535。",
@@ -88,5 +101,15 @@ inline constexpr Translation InvalidPort{"请填写端口，范围 1–65535。"
 inline constexpr Translation Loaded{"已加载", "已載入", "loaded"};
 inline constexpr Translation Close{"关闭", "關閉", "Close"};
 inline constexpr Translation Dismiss{"或按任意键关闭", "或按任意鍵關閉", "or press any key"};
+
+inline std::string PromptInfo(uint16_t port, const std::string& shortcut, bool failed = false) {
+    std::string text;
+    if (port) text = std::string((failed ? PortFailed : Listening).Get(language.load())) + " TCP " + std::to_string(port);
+    if (!shortcut.empty()) {
+        if (!text.empty()) text += "   |   ";
+        text += shortcut + " " + Reopen.Get(language.load());
+    }
+    return text;
+}
 
 }  // namespace slb::ui

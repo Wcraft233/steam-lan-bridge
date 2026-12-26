@@ -95,6 +95,8 @@ max_port=65535
 
 语言偏好写入 INI 同目录的 `ui-language.txt`。可填 `auto`、`zh-Hans`、`zh-Hant` 或 `en`。同目录下的游戏配置共用语言偏好。
 
+`ui-hotkey.txt` 保存同目录游戏共用的联机设置快捷键。可填 `F1` 至 `F12`、`Ctrl+F1` 至 `Ctrl+F12` 或 `off`。默认 `F8`，游戏启动时读取。
+
 ## 读取运行状态
 
 在管理器中点击 **打开安装目录**，查看 `slb_status.txt`。先核对 `pid` 和 `updated`，再查看隧道地址和会话数。

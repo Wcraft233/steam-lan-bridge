@@ -85,6 +85,11 @@ target_link_libraries(slb_launch PRIVATE shell32)
 
 if(SLB_BUILD_TESTS)
     enable_testing()
+    add_executable(slb_prompt_tests tests/prompt_test.cpp)
+    slb_target_defaults(slb_prompt_tests)
+    target_include_directories(slb_prompt_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    add_test(NAME slb_prompt_tests COMMAND slb_prompt_tests)
+
     add_executable(slb_tests tests/test_main.cpp)
     slb_target_defaults(slb_tests)
     target_link_libraries(slb_tests PRIVATE slb_core)

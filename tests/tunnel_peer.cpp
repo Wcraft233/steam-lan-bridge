@@ -63,7 +63,7 @@ struct TunnelPeerTest {
         api.local_steam_id.store(host ? host_steam : join_steam);
         api.eos_user_id_to_string = ToString;
         api.eos_user_id_from_string = FromString;
-        api.host_prompt_started.store(host);
+        api.host_role_active.store(host);
         uint32_t sns = 0;
         if (host) {
             auto listen = Steam<Impl::FnCreateListenSocketP2P>(&Impl::HookCreateListenSocketP2P);

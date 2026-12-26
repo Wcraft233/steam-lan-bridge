@@ -19,6 +19,7 @@ struct ToastState {
     std::wstring text;
     std::array<bool, 256> initial_keys{};
     UINT dpi = 96;
+    bool passive = false;
 };
 
 LRESULT CALLBACK ToastWindowProc(HWND window, UINT message, WPARAM w_param, LPARAM l_param) {
@@ -47,12 +48,16 @@ LRESULT CALLBACK ToastWindowProc(HWND window, UINT message, WPARAM w_param, LPAR
                                      DEFAULT_PITCH, L"Segoe UI");
             HGDIOBJ previous = SelectObject(dc, font);
             const wchar_t* text = state != nullptr ? state->text.c_str() : L"SteamLanBridge";
-            RECT text_bounds{dpi::Scale(18, window_dpi), 0, bounds.right - dpi::Scale(92, window_dpi), bounds.bottom};
+            RECT text_bounds{dpi::Scale(18, window_dpi), 0, bounds.right - dpi::Scale(state && state->passive ? 18 : 92, window_dpi), bounds.bottom};
             RECT measured = text_bounds;
             constexpr UINT format = DT_LEFT | DT_WORDBREAK | DT_NOPREFIX;
             DrawTextW(dc, text, -1, &measured, format | DT_CALCRECT);
             text_bounds.top = std::max<LONG>(0, (bounds.bottom - measured.bottom) / 2);
             DrawTextW(dc, text, -1, &text_bounds, format | DT_END_ELLIPSIS);
+            if (state && state->passive) {
+                EndPaint(window, &paint);
+                return 0;
+            }
             RECT close_bounds{bounds.right - dpi::Scale(78, window_dpi), dpi::Scale(12, window_dpi),
                               bounds.right - dpi::Scale(12, window_dpi), bounds.bottom - dpi::Scale(12, window_dpi)};
             HBRUSH close_background = CreateSolidBrush(RGB(68, 79, 92));
@@ -73,7 +78,11 @@ LRESULT CALLBACK ToastWindowProc(HWND window, UINT message, WPARAM w_param, LPAR
             InvalidateRect(window, nullptr, TRUE);
             return 0;
         }
+        case WM_NCHITTEST:
+            if (state && state->passive) return HTTRANSPARENT;
+            return DefWindowProcW(window, message, w_param, l_param);
         case WM_TIMER:
+            if (state && state->passive) { DestroyWindow(window); return 0; }
             if (state != nullptr) {
                 for (int key = 0x08; key < 0xFE; ++key) {
                     if (key >= 0x01 && key <= 0x06) continue;
@@ -100,7 +109,7 @@ LRESULT CALLBACK ToastWindowProc(HWND window, UINT message, WPARAM w_param, LPAR
     }
 }
 
-void ShowToastThread(std::wstring text) {
+void ShowToastThread(std::wstring text, bool passive = false) {
     HINSTANCE instance = GetModuleHandleW(nullptr);
     WNDCLASSW window_class{};
     window_class.lpfnWndProc = ToastWindowProc;
@@ -109,7 +118,8 @@ void ShowToastThread(std::wstring text) {
     RegisterClassW(&window_class);
 
     ToastState state{std::move(text)};
-    for (int key = 0x08; key < 0xFE; ++key) {
+    state.passive = passive;
+    for (int key = 0x08; !passive && key < 0xFE; ++key) {
         state.initial_keys[key] = (GetAsyncKeyState(key) & 0x8000) != 0;
     }
     dpi::ThreadAwarenessScope awareness;
@@ -118,10 +128,13 @@ void ShowToastThread(std::wstring text) {
     MONITORINFO monitor_info{sizeof(monitor_info)};
     HMONITOR monitor = MonitorFromWindow(reference_window, MONITOR_DEFAULTTOPRIMARY);
     if (GetMonitorInfoW(monitor, &monitor_info)) work_area = monitor_info.rcWork;
-    HWND window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+    DWORD style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+    if (passive) style |= WS_EX_TRANSPARENT | WS_EX_LAYERED;
+    HWND window = CreateWindowExW(style,
                                   window_class.lpszClassName, L"SteamLanBridge", WS_POPUP,
                                   work_area.left, work_area.top, 1, 1, nullptr, nullptr, instance, &state);
     if (window == nullptr) return;
+    if (passive) SetLayeredWindowAttributes(window, 0, 245, LWA_ALPHA);
     state.dpi = dpi::ForWindow(window);
     const int margin = dpi::Scale(16, state.dpi);
     const int width = std::min<int>(dpi::Scale(460, state.dpi), work_area.right - work_area.left - 2 * margin);
@@ -130,7 +143,7 @@ void ShowToastThread(std::wstring text) {
     const int y = work_area.top + margin;
     SetWindowPos(window, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     ShowWindow(window, SW_SHOWNOACTIVATE);
-    SetTimer(window, 1, 20, nullptr);
+    SetTimer(window, 1, passive ? 4500 : 20, nullptr);
     MSG message{};
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
         TranslateMessage(&message);
@@ -143,6 +156,10 @@ void ShowToastThread(std::wstring text) {
 void ShowModuleLoadedToast(const std::string& version) {
     std::wstring text = L"SteamLanBridge " + Utf8ToWide(version) + L" " + ui::Loaded.Wide();
     std::thread([text = std::move(text)] { ShowToastThread(text); }).detach();
+}
+
+void ShowPortToast(const std::string& text) {
+    std::thread([text = Utf8ToWide(text)] { ShowToastThread(text, true); }).detach();
 }
 
 }  // namespace slb

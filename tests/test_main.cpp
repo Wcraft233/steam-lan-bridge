@@ -348,6 +348,11 @@ bool TestUiLanguage() {
     SLB_CHECK(WriteFileBytes(file.wstring(), "en"));
     SLB_CHECK(ReadLanguage(root) == Language::English);
     std::filesystem::remove(file);
+    const auto shortcut = dir / L"ui-hotkey.txt";
+    SLB_CHECK(ReadShortcut(root).Label() == "F8");
+    SLB_CHECK(WriteFileBytes(shortcut.wstring(), "Ctrl+F11"));
+    SLB_CHECK(ReadShortcut(root).Label() == "Ctrl+F11");
+    std::filesystem::remove(shortcut);
     std::filesystem::remove(dir);
     return true;
 }
