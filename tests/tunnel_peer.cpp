@@ -53,6 +53,86 @@ struct TunnelPeerTest {
     template<typename Signature, typename Callback>
     static Signature Steam(Callback fn) { return reinterpret_cast<Signature>(fn); }
 
+    void Mesh(const std::string& role, uint16_t port) {
+        constexpr uint64_t other = 0x300000003ULL;
+        constexpr int control = 12;
+        const bool host = role == "mesh-host";
+        const uint64_t self = host ? host_steam : role == "mesh-a" ? join_steam : other;
+        Impl::current = &api;
+        api.running.store(true);
+        api.options.host = host;
+        api.options.listen_host = api.options.suggested_host = "127.0.0.1";
+        api.options.suggested_port = port;
+        api.local_steam_id.store(self);
+        auto send = [&](uint64_t to, int lane, uint32_t value) {
+            auto write = Steam<Impl::FnLegacySendP2PPacket>(&Impl::HookLegacySendP2PPacket);
+            Check(write(&api, to, &value, sizeof(value), 2, lane), "mesh send");
+        };
+        auto receive = [&](uint64_t from, int lane, uint32_t expected) {
+            uint32_t value = 0, size = 0;
+            uint64_t sender = 0;
+            Await([&] { return api.LegacyRead(&value, sizeof(value), &size, &sender, lane); }, "mesh receive");
+            Check(sender == from && size == sizeof(value) && value == expected, "mesh sender and payload");
+        };
+        auto accept = [&](uint64_t from) {
+            auto allow = Steam<Impl::FnLegacyAcceptP2PSessionWithUser>(&Impl::HookLegacyAcceptP2PSessionWithUser);
+            Await([&] { return allow(&api, from); }, "mesh accept");
+        };
+        if (host) {
+            std::string error;
+            Check(api.StartServer(port, error), "mesh listen");
+            std::cout << "READY" << std::endl;
+            accept(join_steam);
+            receive(join_steam, control, 1);
+            send(join_steam, control, 3);
+            // A sends its first packet while B still awaits host acceptance.
+            receive(join_steam, control, 8);
+            accept(other);
+            receive(other, control + 1, 2);
+            send(other, control, 3);
+            receive(join_steam, control, 4);
+            send(join_steam, control, 7);
+            receive(other, control + 1, 5);
+            Check(!api.LegacyIsAvailable(nullptr, channel) && !api.LegacyIsAvailable(nullptr, channel + 1),
+                  "host must not consume guest traffic");
+            send(other, control, 6);
+            Await([&] { return adapter.ConnectionCount() == 0; }, "all guests left");
+        } else {
+            const bool first = self == join_steam;
+            send(host_steam, first ? control : control + 1, first ? 1 : 2);
+            receive(host_steam, control, 3);
+            if (first) {
+                send(other, channel, request);
+                send(host_steam, control, 8);
+                send(other, channel + 1, reply);
+                receive(other, channel, reply);
+                Check(adapter.ConnectionCount() == 2, "host and peer active");
+                auto close = Steam<Impl::FnLegacyCloseP2PSessionWithUser>(&Impl::HookLegacyCloseP2PSessionWithUser);
+                Check(close(&api, other), "close virtual session");
+                send(host_steam, control, 4);
+                // Wait until the host reads the sentinel before leaving.
+                receive(host_steam, control, 7);
+            } else {
+                Await([&] {
+                    std::lock_guard lock(api.events_mutex);
+                    return std::find(api.pending_legacy_requests.begin(), api.pending_legacy_requests.end(), join_steam)
+                        != api.pending_legacy_requests.end();
+                }, "guest session request");
+                Check(!api.LegacyIsAvailable(nullptr, channel), "guest traffic awaits game acceptance");
+                accept(join_steam);
+                Check(adapter.ConnectionCount() == 2, "accepted guest visible");
+                receive(join_steam, channel + 1, reply);
+                receive(join_steam, channel, request);
+                send(join_steam, channel, reply);
+                Await([&] { return !api.FindLegacyConnection(join_steam); }, "guest departure");
+                Check(adapter.ConnectionCount() == 1, "host remains after guest departure");
+                send(host_steam, control + 1, 5);
+                receive(host_steam, control, 6);
+            }
+        }
+        std::cout << role << " OK (" << sizeof(void*) * 8 << " bit)" << std::endl;
+    }
+
     void Run(bool host, uint16_t port) {
         Impl::current = &api;
         api.running.store(true);
@@ -158,7 +238,10 @@ int main(int argc, char** argv) {
     if (argc != 3 || WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 2;
     int status = 0;
     try {
-        slb::TunnelPeerTest{}.Run(std::string(argv[1]) == "host", static_cast<uint16_t>(std::stoi(argv[2])));
+        const std::string role = argv[1];
+        const auto port = static_cast<uint16_t>(std::stoi(argv[2]));
+        if (role.starts_with("mesh-")) slb::TunnelPeerTest{}.Mesh(role, port);
+        else slb::TunnelPeerTest{}.Run(role == "host", port);
     } catch (const std::exception& error) {
         std::cerr << "FAIL " << error.what() << std::endl;
         status = 1;

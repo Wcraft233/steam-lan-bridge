@@ -46,6 +46,22 @@ constexpr uint32_t kFrameData = 3;
 constexpr uint32_t kFrameClose = 4;
 constexpr uint32_t kFrameLegacyData = 5;
 constexpr uint32_t kFrameEosData = 6;
+constexpr uint32_t kFrameLegacyPeer = 7;
+constexpr uint32_t kFrameLegacyJoined = 8;
+constexpr uint32_t kFrameLegacyLeft = 9;
+constexpr uint8_t kLegacyMeshV1 = 1;
+constexpr size_t kLegacyPeerHeader = 8;  // SteamID, two network-order words
+
+void WritePeerId(uint8_t* out, uint64_t id) {
+    const uint32_t words[] = {htonl(static_cast<uint32_t>(id >> 32)), htonl(static_cast<uint32_t>(id))};
+    std::memcpy(out, words, sizeof(words));
+}
+
+uint64_t ReadPeerId(const uint8_t* in) {
+    uint32_t words[2]{};
+    std::memcpy(words, in, sizeof(words));
+    return (static_cast<uint64_t>(ntohl(words[0])) << 32) | ntohl(words[1]);
+}
 constexpr uint32_t kMaxFramePayload = 8u * 1024u * 1024u;
 constexpr int kLegacySlotCount = 8;
 constexpr size_t kEosHelloUserIdBytes = 256;
@@ -81,6 +97,12 @@ struct SteamSnsAdapter::Impl {
         SteamNetworkingIdentity remote_identity{};
         bool legacy = false;
         uint64_t steam_id_remote = 0;
+        bool mesh_capable = false;
+        // A guest session shares its host link, never the socket's ownership.
+        std::shared_ptr<Connection> via_host;
+        size_t buffered_bytes = 0;
+        size_t pending_bytes = 0;
+        std::mutex legacy_order;
         bool eos = false;
         std::string eos_local_user_id;
         std::string eos_remote_user_id;
@@ -109,6 +131,9 @@ struct SteamSnsAdapter::Impl {
     struct Registry {
         std::mutex mutex;
         std::unordered_map<uint32_t, std::shared_ptr<Connection>> connections;
+        std::weak_ptr<Connection> legacy_host;
+        std::unordered_set<uint64_t> legacy_members;
+        bool legacy_pair_only = false;
         std::unordered_map<uint32_t, ListenSocket> listen_sockets;
         std::unordered_map<uint32_t, PollGroup> poll_groups;
     };
@@ -178,6 +203,9 @@ struct SteamSnsAdapter::Impl {
     SOCKET listen_socket = INVALID_SOCKET;
     std::atomic<uint16_t> host_port{0};
     Registry registry;
+    // Only guest links explicitly accepted by the host game are eligible.
+    std::mutex room_mutex;
+    std::unordered_map<uint64_t, std::shared_ptr<Connection>> room;
     std::atomic<uint32_t> next_connection{0x534C0001u};
     std::atomic<uint32_t> next_listen_socket{0x534D0001u};
     std::atomic<uint32_t> next_poll_group{0x534E0001u};
@@ -411,6 +439,10 @@ struct SteamSnsAdapter::Impl {
                 connection->pending_outbound.clear();
             }
         }
+        if (connection->legacy && !connection->via_host &&
+            (new_state == k_ESteamNetworkingConnectionState_ClosedByPeer ||
+             new_state == k_ESteamNetworkingConnectionState_ProblemDetectedLocally))
+            DetachLegacyLink(connection);
         if (!connection->legacy && !connection->eos) {
             std::lock_guard<std::mutex> lock(events_mutex);
             if (pending_events.size() >= 1024) pending_events.pop_front();
@@ -424,21 +456,26 @@ struct SteamSnsAdapter::Impl {
         }
     }
 
+    // Serialize publication of a legacy session with draining its queue so
+    // new sends cannot overtake packets buffered before the peer joined.
+    void ActivateLegacy(const std::shared_ptr<Connection>& connection) {
+        std::lock_guard order(connection->legacy_order);
+        SetState(connection, k_ESteamNetworkingConnectionState_Connected);
+        FlushPending(connection);
+    }
+
     void FlushPending(const std::shared_ptr<Connection>& connection) {
         std::vector<Message> pending;
         {
             std::lock_guard<std::mutex> lock(connection->mutex);
             if (connection->state != k_ESteamNetworkingConnectionState_Connected) return;
             pending.swap(connection->pending_outbound);
+            connection->pending_bytes = 0;
         }
         for (const Message& message : pending) {
             bool sent = false;
             if (connection->legacy) {
-                std::vector<uint8_t> payload(4 + message.data.size());
-                const uint32_t channel = htonl(static_cast<uint32_t>(message.channel));
-                std::memcpy(payload.data(), &channel, 4);
-                if (!message.data.empty()) std::memcpy(payload.data() + 4, message.data.data(), message.data.size());
-                sent = SendFrame(*connection, kFrameLegacyData, payload.data(), static_cast<uint32_t>(payload.size()));
+                sent = SendLegacyFrame(*connection, message.data, message.channel);
             } else if (connection->eos) {
                 std::vector<uint8_t> payload(1 + message.data.size());
                 payload[0] = static_cast<uint8_t>(message.channel);
@@ -554,7 +591,9 @@ struct SteamSnsAdapter::Impl {
             uint32_t type = 0;
             std::vector<uint8_t> payload;
             if (!ReceiveFrame(socket_handle, type, payload)) break;
-            if (type == kFrameData) {
+            if (type == kFrameLegacyPeer || type == kFrameLegacyJoined || type == kFrameLegacyLeft) {
+                if (!HandleLegacyMesh(connection, type, payload)) break;
+            } else if (type == kFrameData) {
                 std::lock_guard<std::mutex> lock(connection->mutex);
                 Message message;
                 message.number = connection->next_received_number++;
@@ -656,6 +695,8 @@ struct SteamSnsAdapter::Impl {
         connection->inbound = true;
         connection->remote_identity = remote_identity;
         connection->legacy = legacy;
+        connection->mesh_capable = legacy && hello.size() == 4 + sizeof(remote_identity) + 2 &&
+                                   hello.back() == kLegacyMeshV1 && remote_identity.m_steamID64 != 0;
         connection->steam_id_remote = remote_identity.m_steamID64;
         connection->eos = eos_transport;
         connection->eos_remote_user_id = eos_remote_user_id;
@@ -1246,7 +1287,7 @@ struct SteamSnsAdapter::Impl {
         }
 
         const size_t hello_extra = connection->legacy
-            ? 1
+            ? 2
             : (connection->eos ? 1 + sizeof(eos::EosSocketId) + kEosHelloUserIdBytes : 0);
         std::vector<uint8_t> hello(4 + sizeof(SteamNetworkingIdentity) + hello_extra);
         uint32_t virtual_port_network = htonl(connection->virtual_port);
@@ -1264,6 +1305,7 @@ struct SteamSnsAdapter::Impl {
             local_identity.m_cbSize = 8;
             local_identity.m_steamID64 = GetLocalSteamId();
             hello[kind_offset] = 1;
+            hello[kind_offset + 1] = kLegacyMeshV1;
         } else if (real_interface != nullptr && original_vtable[kSlotGetIdentity] != nullptr) {
             auto get_identity = reinterpret_cast<FnGetIdentity>(original_vtable[kSlotGetIdentity]);
             get_identity(real_interface, &local_identity);
@@ -1282,11 +1324,23 @@ struct SteamSnsAdapter::Impl {
             CloseConnectionSocket(*connection);
             return;
         }
+        if (connection->legacy) {
+            std::lock_guard lock(registry.mutex);
+            connection->mesh_capable = response.size() == 1 && response[0] == kLegacyMeshV1;
+            if (!connection->mesh_capable && registry.legacy_host.lock() == connection) {
+                registry.legacy_pair_only = true;
+                std::erase_if(registry.connections, [&](const auto& e) { return e.second->via_host == connection; });
+                SLB_LOG_INFO("Steam legacy: host supports direct packets only");
+            }
+        }
         SLB_LOG_INFO("%s outbound connection %u connected through tunnel",
                      connection->eos ? "EOS P2P" : (connection->legacy ? "Steam legacy" : "Steam SNS"),
                      connection->handle);
-        SetState(connection, k_ESteamNetworkingConnectionState_Connected);
-        FlushPending(connection);
+        if (connection->legacy) ActivateLegacy(connection);
+        else {
+            SetState(connection, k_ESteamNetworkingConnectionState_Connected);
+            FlushPending(connection);
+        }
         ReaderLoop(connection, socket_handle);
     }
 
@@ -1895,6 +1949,156 @@ struct SteamSnsAdapter::Impl {
         return 0;
     }
 
+    bool Announce(Connection& link, uint32_t type, uint64_t id) {
+        uint8_t peer[kLegacyPeerHeader];
+        WritePeerId(peer, id);
+        return SendFrame(link, type, peer, sizeof(peer));
+    }
+
+    bool AcceptLegacyLink(const std::shared_ptr<Connection>& link) {
+        if (!link->mesh_capable) return SendFrame(*link, kFrameAccept, nullptr, 0);
+        std::lock_guard lock(room_mutex);
+        const auto id = link->steam_id_remote;
+        if (room.contains(id) || room.size() >= 256 || link->socket_closed.load() || id == local_steam_id.load())
+            return false;
+        if (!SendFrame(*link, kFrameAccept, &kLegacyMeshV1, 1)) return false;
+        for (const auto& entry : room)
+            if (!Announce(*link, kFrameLegacyJoined, entry.first)) return false;
+        for (const auto& entry : room)
+            if (!Announce(*entry.second, kFrameLegacyJoined, id)) CloseConnectionSocket(*entry.second);
+        room.emplace(id, link);
+        SLB_LOG_INFO("Steam legacy room: %zu accepted guest links", room.size());
+        return true;
+    }
+
+    void DetachLegacyLink(const std::shared_ptr<Connection>& link) {
+        if (link->via_host) return;
+        if (link->inbound) {
+            std::lock_guard lock(room_mutex);
+            const auto it = room.find(link->steam_id_remote);
+            if (it == room.end() || it->second != link) return;
+            room.erase(it);
+            for (const auto& entry : room)
+                if (!Announce(*entry.second, kFrameLegacyLeft, link->steam_id_remote))
+                    CloseConnectionSocket(*entry.second);
+            return;
+        }
+        std::lock_guard lock(registry.mutex);
+        if (registry.legacy_host.lock() != link) return;
+        registry.legacy_host.reset();
+        registry.legacy_pair_only = false;
+        registry.legacy_members.clear();
+        std::erase_if(registry.connections, [&](const auto& e) { return e.second->via_host == link; });
+    }
+
+    // Called under registry.mutex. A peer may be addressed before the host's
+    // join notice arrives. Hold a bounded queue until that specific peer joins.
+    std::shared_ptr<Connection> MakeGuest(const std::shared_ptr<Connection>& hub, uint64_t id, bool inbound) {
+        if (registry.legacy_pair_only || !id || id == hub->steam_id_remote || id == local_steam_id.load() ||
+            registry.connections.size() >= 256) return nullptr;
+        auto guest = std::make_shared<Connection>();
+        guest->handle = next_connection.fetch_add(1);
+        guest->legacy = true;
+        guest->steam_id_remote = id;
+        guest->inbound = inbound;
+        guest->via_host = hub;
+        guest->state = !inbound && registry.legacy_members.contains(id)
+            ? k_ESteamNetworkingConnectionState_Connected : k_ESteamNetworkingConnectionState_Connecting;
+        registry.connections.emplace(guest->handle, guest);
+        return guest;
+    }
+
+    bool SendLegacyFrame(Connection& peer, const std::vector<uint8_t>& bytes, int channel) {
+        const size_t prefix = peer.via_host ? kLegacyPeerHeader : 0;
+        if (bytes.size() > kMaxFramePayload - 4 - prefix) return false;
+        std::vector<uint8_t> payload(prefix + 4 + bytes.size());
+        if (peer.via_host) WritePeerId(payload.data(), peer.steam_id_remote);
+        const uint32_t lane = htonl(static_cast<uint32_t>(channel));
+        std::memcpy(payload.data() + prefix, &lane, sizeof(lane));
+        if (!bytes.empty()) std::memcpy(payload.data() + prefix + 4, bytes.data(), bytes.size());
+        return SendFrame(peer.via_host ? *peer.via_host : peer, peer.via_host ? kFrameLegacyPeer : kFrameLegacyData,
+                         payload.data(), static_cast<uint32_t>(payload.size()));
+    }
+
+    bool HandleLegacyMesh(const std::shared_ptr<Connection>& link, uint32_t type, std::vector<uint8_t>& payload) {
+        if (!link->legacy || !link->mesh_capable || payload.size() < kLegacyPeerHeader) return false;
+        const uint64_t id = ReadPeerId(payload.data());
+        if (!id || id == link->steam_id_remote) return false;
+        const bool data = type == kFrameLegacyPeer;
+        if (data ? payload.size() < kLegacyPeerHeader + 4 : payload.size() != kLegacyPeerHeader) return false;
+
+        if (link->inbound) {
+            if (!data) return false; // Guests cannot announce membership.
+            std::shared_ptr<Connection> target;
+            {
+                std::lock_guard lock(room_mutex);
+                auto source = room.find(link->steam_id_remote);
+                if (source == room.end() || source->second != link) return false;
+                auto dest = room.find(id);
+                if (dest == room.end()) return true; // Left while a packet was in flight.
+                target = dest->second;
+            }
+            // The sender is always taken from the accepted link, never from
+            // the packet. Directed guest traffic never enters the host's queue.
+            WritePeerId(payload.data(), link->steam_id_remote);
+            if (!SendFrame(*target, kFrameLegacyPeer, payload.data(), static_cast<uint32_t>(payload.size())))
+                CloseConnectionSocket(*target);
+            return true;
+        }
+
+        if (id == local_steam_id.load()) return false;
+        std::shared_ptr<Connection> guest;
+        bool request = false;
+        {
+            std::lock_guard lock(registry.mutex);
+            if (registry.legacy_host.lock() != link) return false;
+            for (auto& entry : registry.connections) {
+                const auto& item = entry.second;
+                if (item->via_host == link && item->steam_id_remote == id) { guest = item; break; }
+            }
+            if (type == kFrameLegacyLeft) {
+                registry.legacy_members.erase(id);
+                if (guest) registry.connections.erase(guest->handle);
+                return true;
+            }
+            if (type == kFrameLegacyJoined) {
+                if (registry.legacy_members.size() >= 255) return false;
+                registry.legacy_members.insert(id);
+                if (!guest || guest->inbound) return true;
+            } else {
+                if (!registry.legacy_members.contains(id)) return true;
+                if (!guest) {
+                    guest = MakeGuest(link, id, true);
+                    if (!guest) return true;
+                    request = true;
+                }
+            }
+        }
+        if (!data) {
+            ActivateLegacy(guest);
+            return true;
+        }
+        uint32_t channel = 0;
+        std::memcpy(&channel, payload.data() + kLegacyPeerHeader, sizeof(channel));
+        {
+            std::lock_guard lock(guest->mutex);
+            const auto bytes = payload.size() - kLegacyPeerHeader - 4;
+            if (guest->inbound_messages.size() >= 1024 || guest->buffered_bytes + bytes > kMaxFramePayload)
+                return true;
+            Message message;
+            message.number = guest->next_received_number++;
+            message.channel = static_cast<int>(ntohl(channel));
+            message.data.assign(payload.begin() + kLegacyPeerHeader + 4, payload.end());
+            guest->inbound_messages.push_back(std::move(message));
+            guest->buffered_bytes += bytes;
+        }
+        if (request) {
+            SLB_LOG_INFO("Steam legacy guest session %u via host link %u", guest->handle, link->handle);
+            QueueLegacySessionRequest(id);
+        }
+        return true;
+    }
+
     std::shared_ptr<Connection> FindLegacyConnection(uint64_t steam_id) {
         std::lock_guard<std::mutex> lock(registry.mutex);
         for (const auto& entry : registry.connections) {
@@ -1913,34 +2117,26 @@ struct SteamSnsAdapter::Impl {
     }
 
     bool SendLegacyPacket(const std::shared_ptr<Connection>& connection, const void* data, uint32_t length, int channel) {
-        if (length > kMaxFramePayload - 4 || (length > 0 && data == nullptr)) return false;
+        std::lock_guard order(connection->legacy_order);
+        const size_t overhead = connection->via_host ? kLegacyPeerHeader + 4 : 4;
+        if (length > kMaxFramePayload - overhead || (length && !data)) return false;
         std::vector<uint8_t> bytes;
-        if (length > 0) bytes.assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + length);
-        bool connected = false;
+        if (length) bytes.assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + length);
         {
-            std::lock_guard<std::mutex> lock(connection->mutex);
-            const int64_t number = connection->next_message_number++;
-            if (connection->state == k_ESteamNetworkingConnectionState_Connected) {
-                connected = true;
-            } else if (connection->state == k_ESteamNetworkingConnectionState_Connecting) {
-                connection->pending_outbound.push_back(Message{std::move(bytes), number, channel});
+            std::lock_guard lock(connection->mutex);
+            if (connection->state == k_ESteamNetworkingConnectionState_Connecting) {
+                if (connection->via_host && (connection->pending_outbound.size() >= 256 ||
+                    connection->pending_bytes + length > kMaxFramePayload)) return false;
+                connection->pending_bytes += length;
+                connection->pending_outbound.push_back(Message{std::move(bytes), connection->next_message_number++, channel});
                 return true;
-            } else {
-                return false;
             }
+            if (connection->state != k_ESteamNetworkingConnectionState_Connected) return false;
         }
-        if (connected) {
-            std::vector<uint8_t> payload(4 + bytes.size());
-            const uint32_t channel_network = htonl(static_cast<uint32_t>(channel));
-            std::memcpy(payload.data(), &channel_network, 4);
-            if (!bytes.empty()) std::memcpy(payload.data() + 4, bytes.data(), bytes.size());
-            if (!SendFrame(*connection, kFrameLegacyData, payload.data(), static_cast<uint32_t>(payload.size()))) {
-                SetState(connection, k_ESteamNetworkingConnectionState_ProblemDetectedLocally);
-                CloseConnectionSocket(*connection);
-                return false;
-            }
-        }
-        return true;
+        if (SendLegacyFrame(*connection, bytes, channel)) return true;
+        SetState(connection, k_ESteamNetworkingConnectionState_ProblemDetectedLocally);
+        CloseConnectionSocket(*connection);
+        return false;
     }
 
     bool LegacyIsAvailable(uint32_t* size, int channel) {
@@ -1985,6 +2181,7 @@ struct SteamSnsAdapter::Impl {
                 if (size > destination_size || (size > 0 && destination == nullptr)) return false;
                 if (size > 0) std::memcpy(destination, it->data.data(), size);
                 if (remote_steam_id != nullptr) *remote_steam_id = connection->steam_id_remote;
+                if (connection->via_host) connection->buffered_bytes -= size;
                 connection->inbound_messages.erase(it);
                 return true;
             }
@@ -2475,20 +2672,37 @@ struct SteamSnsAdapter::Impl {
                     ? original(self, steam_id, data, size, send_type, channel)
                     : false;
             }
-            connection = std::make_shared<Connection>();
-            connection->handle = current->next_connection.fetch_add(1);
-            connection->legacy = true;
-            connection->inbound = false;
-            connection->steam_id_remote = steam_id;
-            connection->virtual_port = 0;
+            bool start = false;
             {
-                std::lock_guard<std::mutex> lock(current->registry.mutex);
-                current->registry.connections.emplace(connection->handle, connection);
+                std::lock_guard lock(current->registry.mutex);
+                // Recheck after locking: simultaneous game sends must share one session.
+                for (const auto& pair : current->registry.connections) {
+                    if (pair.second->legacy && pair.second->steam_id_remote == steam_id) {
+                        connection = pair.second;
+                        break;
+                    }
+                }
+                if (!connection) {
+                    if (auto hub = current->registry.legacy_host.lock()) {
+                        connection = current->MakeGuest(hub, steam_id, false);
+                        if (!connection) return false;
+                    } else {
+                        connection = std::make_shared<Connection>();
+                        connection->handle = current->next_connection.fetch_add(1);
+                        connection->legacy = true;
+                        connection->steam_id_remote = steam_id;
+                        connection->state = k_ESteamNetworkingConnectionState_Connecting;
+                        current->registry.legacy_host = connection;
+                        current->registry.connections.emplace(connection->handle, connection);
+                        start = true;
+                    }
+                }
             }
-            SLB_LOG_INFO("Steam legacy outbound connection %u to SteamID %llu", connection->handle,
-                         static_cast<unsigned long long>(steam_id));
-            current->SetState(connection, k_ESteamNetworkingConnectionState_Connecting);
-            current->SpawnWorker(std::thread([impl = current, connection] { impl->OutboundWorker(connection); }));
+            if (start) {
+                SLB_LOG_INFO("Steam legacy outbound connection %u to SteamID %llu", connection->handle,
+                             static_cast<unsigned long long>(steam_id));
+                current->SpawnWorker(std::thread([impl = current, connection] { impl->OutboundWorker(connection); }));
+            }
         }
         return current->SendLegacyPacket(connection, data, size, channel);
     }
@@ -2530,12 +2744,12 @@ struct SteamSnsAdapter::Impl {
             if (connection->state == k_ESteamNetworkingConnectionState_Connected) return true;
             if (connection->state != k_ESteamNetworkingConnectionState_Connecting) return false;
         }
-        if (!current->SendFrame(*connection, kFrameAccept, nullptr, 0)) {
+        if (!connection->via_host && !current->AcceptLegacyLink(connection)) {
             current->SetState(connection, k_ESteamNetworkingConnectionState_ProblemDetectedLocally);
+            current->CloseConnectionSocket(*connection);
             return false;
         }
-        current->SetState(connection, k_ESteamNetworkingConnectionState_Connected);
-        current->FlushPending(connection);
+        current->ActivateLegacy(connection);
         return true;
     }
 
@@ -2556,8 +2770,11 @@ struct SteamSnsAdapter::Impl {
             connection->local_closed = true;
             connection->state = k_ESteamNetworkingConnectionState_ClosedByPeer;
         }
-        current->SendFrame(*connection, kFrameClose, nullptr, 0);
-        current->CloseConnectionSocket(*connection);
+        if (!connection->via_host) {
+            current->DetachLegacyLink(connection);
+            current->SendFrame(*connection, kFrameClose, nullptr, 0);
+            current->CloseConnectionSocket(*connection);
+        }
         return true;
     }
 
@@ -2572,7 +2789,11 @@ struct SteamSnsAdapter::Impl {
         std::lock_guard<std::mutex> lock(connection->mutex);
         connection->inbound_messages.erase(
             std::remove_if(connection->inbound_messages.begin(), connection->inbound_messages.end(),
-                           [channel](const Message& message) { return message.channel == channel; }),
+                           [&](const Message& message) {
+                               if (message.channel != channel) return false;
+                               if (connection->via_host) connection->buffered_bytes -= message.data.size();
+                               return true;
+                           }),
             connection->inbound_messages.end());
         return true;
     }

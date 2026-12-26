@@ -16,6 +16,12 @@ Win32 游戏使用 `steam_api.dll`，x64 游戏使用 `steam_api64.dll`。图形
 
 本次运行中，连续连接同一个可识别的远端身份时复用已确认的地址。手动安装用户可使用[房主配置](../examples/slb_config.host.ini)或[加入端配置](../examples/slb_config.join.ini)。固定房主的设置见[配置参考](CONFIG.md)。
 
+## 三人及以上联机
+
+《绿色地狱》（Green Hell，AppID `815370`）使用 Steam 旧版 P2P 接口。房主和所有加入端都需要升级游戏里的模组。每位加入端填写同一个房主的地址和端口。
+
+加入端先与房主建立连接。房主游戏接受两名玩家后，桥接会按目标 SteamID 转发两人之间的消息。接收方仍按原玩家的 SteamID 和通道读取，房主自己的游戏不会收到这份消息。客机之间共用各自到房主的隧道，无需互相开放端口。房主和旧版模组之间仍能使用原来的双人连接。
+
 ## 两类 Steam 接口
 
 | 阶段 | `ISteamNetworkingSockets` | `ISteamNetworking` |
@@ -41,3 +47,6 @@ Win32 游戏使用 `steam_api.dll`，x64 游戏使用 `steam_api64.dll`。图形
 | `outbound resolve failed` 或 `outbound connect failed` | 检查 IPv4 解析、房主监听和端口映射 |
 | `unknown virtual port` | 核对房间、游戏版本和房主的虚拟监听记录 |
 | `connected through tunnel` | 已通过隧道建立连接 |
+| `Steam legacy room: 2 accepted guest links` | 房主已接纳两名支持转发的客机 |
+| `Steam legacy guest session` | 客机已收到另一名玩家通过房主发来的会话请求 |
+| `host supports direct packets only` | 房主没有启用旧版 P2P 的多人转发，请核对房主的模组版本 |
