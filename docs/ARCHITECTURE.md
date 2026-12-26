@@ -10,7 +10,7 @@
 | --- | --- |
 | `gui/SteamLanBridge.Gui/` | .NET 8 WinForms 管理器，负责扫描、安装、状态通知、语言、更新与诊断导出 |
 | `compatibility/games.json` | 按 AppID 或 EXE 匹配的游戏清单，提供采样周期、界面模式和接口说明 |
-| `integrations/Peak/Peak.cs` | [PEAK](PEAK.md) 的 PUN 事件观察、房间配对、快照转发和心跳检测 |
+| `integrations/PhotonPun/PhotonPun.cs` | [Photon PUN 2](PHOTON.md) 的 事件观察、房间配对、快照转发和心跳检测 |
 | `integrations/`、`proxy/`、`tools/` | 加载器插件、默认加载入口和独立启动器 |
 | `src/dllmain.cpp`、`src/config.cpp`、`src/runtime.cpp` | 初始化、解析 INI、管理适配器和状态线程 |
 | `src/steam_sns_adapter.cpp`、`src/*_compat.h` | Steam 和 EOS 会话、隧道监听与消息帧 |
@@ -67,7 +67,7 @@ dotnet run --project gui/SteamLanBridge.Gui.Tests -c Release
 
 原生输出在 `build-x64/bin/Release` 和 `build-x86/bin/Release`，包含 `SteamLanBridge.dll`、`slb_launch.exe` 和 `version.dll`。默认启用 `SLB_BUILD_TESTS`。回环测试覆盖普通请求拒绝、端口切换和绑定失败后保留原监听。
 
-GUI 服务测试使用本地模拟的发布清单和 ZIP 检查更新流程，验证诊断导出，并用三个 UDP 回环端点检查 PEAK 配对、转发和心跳超时。
+GUI 服务测试使用本地模拟的发布清单和 ZIP 检查更新流程，验证诊断导出，并用三个 UDP 回环端点检查 Photon PUN 配对、转发和心跳超时。
 
 管理器支持 `--smoke-ui`。用 `SLB_DATA_DIR` 隔离测试数据，`SLB_GUI_TRACE` 指定跟踪文件，`SLB_GUI_SCREENSHOT` 指定截图路径。
 

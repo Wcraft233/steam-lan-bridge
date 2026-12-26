@@ -11,7 +11,7 @@ public sealed partial class MainForm
         var diagnostics = dialog.Field(new CheckBox { Text = T("DiagnosticMode"), AutoSize = true });
         dialog.Caption(T("DiagnosticHint"));
         var skip = dialog.Field(new CheckBox {
-            Text = T("SkipCompatibility"), AutoSize = true, Enabled = profile != null || Compatibility.IsPeak(game)
+            Text = T("SkipCompatibility"), AutoSize = true, Enabled = profile != null
         });
         dialog.Caption(profile == null ? T("DefaultProfile") :
             I18n.Format("SkipHint", profile.Transport, profile.Loader));
@@ -37,8 +37,8 @@ public sealed partial class MainForm
             hint.Text = index < 0 ? T("NoMethod") : ModVersioning.IsUpgradeAvailable(game)
                 ? I18n.Format("UpgradeTo", ModVersioning.Current)
                 : change ? I18n.Format("SwitchHint", game.LoaderName, methods[index].Value) : T("MethodHint");
-            if (index >= 0 && Compatibility.IsPeak(game) && methods[index].Key != ModLoaderKind.BepInEx5)
-                hint.Text += Environment.NewLine + T("PeakMethodHint");
+            if (index >= 0 && profile?.Transport == "PhotonPUN" && methods[index].Key != ModLoaderKind.BepInEx5)
+                hint.Text += Environment.NewLine + T("PhotonMethodHint");
         }
         method.SelectedIndexChanged += (_, _) => UpdateAction();
         if (methods.Length > 0)

@@ -12,7 +12,7 @@
     <AssemblyName>SteamLanBridge.Gui.Tests</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../integrations/Peak/Peak.cs" Link="SnapshotRoom.cs" />
+    <Compile Include="../../integrations/PhotonPun/PhotonPun.cs" Link="SnapshotRoom.cs" />
     <ProjectReference Include="..\SteamLanBridge.Gui\SteamLanBridge.Gui.csproj" />
   </ItemGroup>
 </Project>

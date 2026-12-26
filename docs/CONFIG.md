@@ -89,7 +89,8 @@ max_port=65535
 | `detect` | `min_port`、`max_port` | 默认检测 `1024–65535`，含两端 |
 | `detect` | `exclude_ports` | 用逗号分隔的端口列表。房主的隧道监听端口自动排除 |
 | `diagnostics` | `enabled` | 默认关闭。开启时启用检测、暂停联机桥接及覆盖层 |
-| `peak` | `direct`、`address`、`port` | [PEAK 插件](PEAK.md)读取。默认关闭，房主留空地址，UDP 端口默认 `30001` |
+| `photon` | `direct`、`address`、`port` | [PUN 2 插件](PHOTON.md)读取。默认关闭，房主地址留空，UDP 端口默认 `30001`。管理器可读取旧 `[peak]` 设置 |
+| `photon` | `pair_event` | 默认 `191`，全员使用相同的未占用事件编号，范围 `1–199` |
 | `ui` | `mode` | 默认 `popup` 使用桌面弹窗，`overlay` 优先显示游戏内界面 |
 
 语言偏好写入 INI 同目录的 `ui-language.txt`。可填 `auto`、`zh-Hans`、`zh-Hant` 或 `en`。同目录下的游戏配置共用语言偏好。

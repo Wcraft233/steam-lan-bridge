@@ -5,7 +5,7 @@ using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using SteamLanBridge.Peak;
+using SteamLanBridge.PunBridge;
 
 namespace SteamLanBridge.Gui.Tests;
 
@@ -47,14 +47,14 @@ internal static partial class Program
         string root = NewTempDirectory();
         try {
             var game = new GameEntry { Id = "steam:3527290", SteamAppId = "3527290", ExecutablePath = "PEAK.exe",
-                Bitness = GameBitness.X64, InstallDir = Path.Combine(root, "installed"), PeakDirect = true,
-                PeakAddress = "192.168.10.20", PeakPort = 38000, EngineName = "Unity", LoaderName = "BepInEx 5" };
+                Bitness = GameBitness.X64, InstallDir = Path.Combine(root, "installed"), PhotonDirect = true,
+                PhotonAddress = "192.168.10.20", PhotonPort = 38000, EngineName = "Unity", LoaderName = "BepInEx 5" };
             Directory.CreateDirectory(game.InstallDir);
             ModInstaller.PrepareRuntimeConfig(game);
             var regular = File.ReadAllBytes(game.ConfigPath);
             ModInstaller.PrepareRuntimeConfig(game, new LaunchOptions(Diagnostics: true));
             var config = BridgeConfigFile.Load(game.LaunchConfigPath);
-            Check(!config.PeakDirect && !config.SteamEnabled && config.DetectEnabled && config.DiagnosticMode &&
+            Check(!config.PhotonDirect && !config.SteamEnabled && config.DetectEnabled && config.DiagnosticMode &&
                 config.UiMode == "popup" && config.DetectIntervalMs == 500, "diagnostics must take priority");
             File.WriteAllText(Path.Combine(game.InstallDir, "slb.log"),
                 "SLB-DIAG BridgeRuntime.StatusLoop > SocketDetector.Poll > Steam=1 EOS=0 TCPListeners=1 TCPConnections=2 UDPBindings=1\nsecret 192.168.10.20");
@@ -67,26 +67,26 @@ internal static partial class Program
                 var entries = zip.Entries.Select(e => { using var reader = new StreamReader(e.Open()); return reader.ReadToEnd(); });
                 string all = string.Join("\n", entries);
                 Check(all.Contains("EventReceived.201") && all.Contains("Steamworks.Client.Tick") &&
-                    all.Contains("SocketDetector.Poll") && !all.Contains("secret") && !all.Contains(game.PeakAddress), "filtered export");
+                    all.Contains("SocketDetector.Poll") && !all.Contains("secret") && !all.Contains(game.PhotonAddress), "filtered export");
             }
             ModInstaller.PrepareRuntimeConfig(game, new LaunchOptions(SkipCompatibility: true));
             var generic = BridgeConfigFile.Load(game.LaunchConfigPath);
-            Check(generic.SkipCompatibility && !generic.PeakDirect && generic.SteamEnabled && generic.UiMode == "overlay"
+            Check(generic.SkipCompatibility && !generic.PhotonDirect && generic.SteamEnabled && generic.UiMode == "overlay"
                 && generic.DetectIntervalMs == 1000 && !generic.DiagnosticMode, "skip the game profile");
             ModInstaller.PrepareRuntimeConfig(game, new LaunchOptions(true, true));
             var passive = BridgeConfigFile.Load(game.LaunchConfigPath);
-            Check(passive.SkipCompatibility && passive.DiagnosticMode && !passive.SteamEnabled && !passive.PeakDirect,
+            Check(passive.SkipCompatibility && passive.DiagnosticMode && !passive.SteamEnabled && !passive.PhotonDirect,
                 "generic diagnostics");
             Check(regular.SequenceEqual(File.ReadAllBytes(game.ConfigPath)), "advanced launch changed saved settings");
-            Check(Compatibility.IsPeak(game), "PEAK match");
+            Check(Compatibility.IsPhoton(game), "PEAK match");
             ModInstaller.PrepareRuntimeConfig(game);
             Check(!File.Exists(game.LaunchConfigPath), "normal launch must cancel pending options");
             config = BridgeConfigFile.Load(game.ConfigPath);
-            Check(config.PeakDirect && !config.SteamEnabled && config.PeakAddress == game.PeakAddress && config.PeakPort == 38000,
+            Check(config.PhotonDirect && !config.SteamEnabled && config.PhotonAddress == game.PhotonAddress && config.PhotonPort == 38000,
                 "PEAK configuration");
             game.ExecutablePath = "Other.exe";
             game.SteamAppId = "12345";
-            game.PeakDirect = false;
+            game.PhotonDirect = false;
             BridgeConfigFile.Save(game.ConfigPath, new BridgeSettings { ListenPort = 33001 });
             ModInstaller.PrepareRuntimeConfig(game, new LaunchOptions(Diagnostics: true));
             ModInstaller.PrepareRuntimeConfig(game);

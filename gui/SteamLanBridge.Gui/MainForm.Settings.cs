@@ -83,18 +83,19 @@ public sealed partial class MainForm
         void Render()
         {
             var catalog = Compatibility.Current;
-            title.Text = I18n.Format("ProfileCount", catalog.Revision, catalog.Games.Length);
-            var visible = catalog.Games.Where(p => $"{p.Name} {p.AppId} {p.Transport} {p.Executable}"
+            var selected = SelectedGame is { } game ? catalog.Match(game) : null;
+            var games = selected is { DetectedLocally: true } ? catalog.Games.Append(selected).ToArray() : catalog.Games;
+            title.Text = I18n.Format("ProfileCount", catalog.Revision, games.Length);
+            var visible = games.Where(p => $"{p.Name} {p.AppId} {p.Transport} {p.Executable}"
                 .Contains(filter.Text.Trim(), StringComparison.OrdinalIgnoreCase)).ToArray();
             list.DataSource = visible;
             list.DisplayMember = nameof(GameProfile.Name);
-            var selected = SelectedGame is { } game ? catalog.Match(game) : null;
             list.SelectedIndex = visible.Length == 0 ? -1 : Math.Max(0, Array.FindIndex(visible, p => p == selected));
             if (visible.Length == 0) info.Text = T("NoMatches");
         }
         list.SelectedIndexChanged += (_, _) => {
             if (list.SelectedItem is GameProfile p)
-                info.Text = $"{p.Executable}   ·   AppID {p.AppId}   ·   {p.Transport}   ·   {p.Loader}\n" +
+                info.Text = $"{p.Executable}   ·   {(p.DetectedLocally ? T("PhotonDetected") : "AppID " + p.AppId)}   ·   {p.Transport}   ·   {p.Loader}\n" +
                     $"UI {p.Ui}   ·   {p.IntervalMs} ms\n{T("EntryPoints")}\n" + string.Join("\n", p.EntryPoints);
         };
         filter.TextChanged += (_, _) => Render();
@@ -121,25 +122,27 @@ public sealed partial class MainForm
     {
         var game = SelectedGame;
         if (game is null) return;
-        bool peak = Compatibility.IsPeak(game);
-        using var dialog = new OptionsDialog(T("GameOptions"), 560, peak ? 520 : 360);
-        dialog.Caption(game.Name + "   ·   " + game.BitnessLabel, true);
         var profile = Compatibility.Current.Match(game);
+        bool photon = profile?.Transport == "PhotonPUN";
+        using var dialog = new OptionsDialog(T("GameOptions"), 560, photon ? 520 : 360);
+        dialog.Caption(game.Name + "   ·   " + game.BitnessLabel, true);
         dialog.Caption(profile == null ? T("DefaultProfile") :
             $"{profile.Transport}   ·   {profile.Loader}   ·   {profile.Executable}");
         dialog.Caption(T("AdvancedHint"));
         CheckBox? direct = null;
         TextBox? address = null;
-        NumericUpDown? port = null;
-        if (peak) {
-            direct = dialog.Field(new CheckBox { Text = T("PeakDirect"), Checked = game.PeakDirect, AutoSize = true });
-            dialog.Caption(T("PeakHint"));
+        NumericUpDown? port = null, pairEvent = null;
+        if (photon) {
+            direct = dialog.Field(new CheckBox { Text = T("PhotonDirect"), Checked = game.PhotonDirect, AutoSize = true });
+            dialog.Caption(T("PhotonHint"));
             dialog.Caption(T("HostAddress"));
-            address = dialog.Field(new TextBox { PlaceholderText = "192.168.1.50", Text = game.PeakAddress });
-            dialog.Caption(T("PeakPort"));
-            port = dialog.Field(new NumericUpDown { Minimum = 1, Maximum = 65535, Value = Math.Clamp(game.PeakPort, 1, 65535) });
+            address = dialog.Field(new TextBox { PlaceholderText = "192.168.1.50", Text = game.PhotonAddress });
+            dialog.Caption(T("PhotonPort"));
+            port = dialog.Field(new NumericUpDown { Minimum = 1, Maximum = 65535, Value = Math.Clamp(game.PhotonPort, 1, 65535) });
+            dialog.Caption(T("PhotonPairEvent"));
+            pairEvent = dialog.Field(new NumericUpDown { Minimum = 1, Maximum = 199, Value = Math.Clamp(game.PhotonPairEvent, 1, 199) });
             void Enable() {
-                address.Enabled = port.Enabled = direct.Checked;
+                address.Enabled = port.Enabled = pairEvent.Enabled = direct.Checked;
             }
             direct.CheckedChanged += (_, _) => Enable();
             Enable();
@@ -155,10 +158,11 @@ public sealed partial class MainForm
                 throw new InvalidOperationException(T("NeedBep"));
             if (direct?.Checked == true && ModVersioning.IsUpgradeAvailable(game))
                 throw new InvalidOperationException(I18n.Format("UpgradeTo", ModVersioning.Current));
-            var old = (game.PeakDirect, game.PeakAddress, game.PeakPort);
-            game.PeakDirect = direct?.Checked == true;
-            game.PeakAddress = host;
-            game.PeakPort = (int)(port?.Value ?? 30001);
+            var old = (game.PhotonDirect, game.PhotonAddress, game.PhotonPort, game.PhotonPairEvent);
+            game.PhotonDirect = direct?.Checked == true;
+            game.PhotonAddress = host;
+            game.PhotonPort = (int)(port?.Value ?? 30001);
+            game.PhotonPairEvent = (int)(pairEvent?.Value ?? 191);
             bool changedConfig = false;
             try {
                 if (game.IsInstalled) {
@@ -168,7 +172,7 @@ public sealed partial class MainForm
                 _store.Save(_state);
                 _statusLabel.Text = T("RestartGame");
             } catch {
-                (game.PeakDirect, game.PeakAddress, game.PeakPort) = old;
+                (game.PhotonDirect, game.PhotonAddress, game.PhotonPort, game.PhotonPairEvent) = old;
                 if (changedConfig) ModInstaller.PrepareRuntimeConfig(game);
                 throw;
             }

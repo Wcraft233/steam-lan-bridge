@@ -52,7 +52,8 @@ public static partial class ModInstaller
         if (!IsOurAutoInjectPointer(pointer, game.InstallDir))
             throw new InvalidOperationException(I18n.Get("MissingAutoFiles"));
         string[] paths = MethodPaths(game, next).ToArray();
-        if (paths.Any(path => File.Exists(path) || Directory.Exists(path)))
+        if (paths.Any(path => File.Exists(path) || Directory.Exists(path)) ||
+            (next?.Kind == ModLoaderKind.BepInEx5 && File.Exists(Path.Combine(next.PluginDirectory, PhotonCompiler.Plugin))))
             throw new InvalidOperationException(I18n.Get(next == null ? "ProxyConflict" : "LoaderConflict"));
 
         string source = Path.Combine(payloadRoot, PayloadArch(game.Bitness));
@@ -61,9 +62,11 @@ public static partial class ModInstaller
         if (next == null && !File.Exists(Path.Combine(source, ProxyFileName)))
             throw new FileNotFoundException(I18n.Format("MissingProxy", ProxyFileName));
 
-        if (next?.Kind == ModLoaderKind.BepInEx5 && Compatibility.IsPeak(game))
-            PeakCompiler.Build(game, Path.Combine(LoaderSource(next, source), BepInExPluginFileName), game.InstallDir!);
+        if (next?.Kind == ModLoaderKind.BepInEx5 && Compatibility.Current.Match(game) is
+            { Transport: "PhotonPUN" } profile && (!profile.DetectedLocally || game.PhotonDirect || HasPhotonPlugin(game)))
+            PhotonCompiler.Build(game, Path.Combine(LoaderSource(next, source), BepInExPluginFileName), game.InstallDir!);
 
+        paths = MethodPaths(game, next).ToArray();
         string oldName = game.LoaderName;
         using (var transaction = new UninstallTransaction())
         {

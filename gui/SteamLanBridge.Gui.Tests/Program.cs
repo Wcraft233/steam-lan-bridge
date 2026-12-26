@@ -11,13 +11,21 @@ internal static partial class Program
 {
     private static int _failures;
 
-    private static int Main()
+    private static int Main(string[] args)
     {
         Console.OutputEncoding = Encoding.UTF8;
         string data = NewTempDirectory();
         Environment.SetEnvironmentVariable("SLB_DATA_DIR", data);
+        Run("Photon discovery and settings", TestPhotonSettings);
+        if (args.Length == 3 && args[0] == "--photon-only") {
+            Run("Local PUN 2 build and unlisted game installation", () => TestLocalPhotonSdk(args[1], args[2]));
+            Run("Photon PUN three-player snapshots and timeout", TestSnapshots);
+            Run("Passive diagnostics and export", TestDiagnostics);
+            Directory.Delete(data, true);
+            return _failures == 0 ? 0 : 1;
+        }
         Run("UI languages, catalogs and persistence", TestLanguages);
-        Run("PEAK three-player snapshots and timeout", TestSnapshots);
+        Run("Photon PUN three-player snapshots and timeout", TestSnapshots);
         Run("Passive diagnostics and export", TestDiagnostics);
         Run("Update package and profile verification", () => TestUpdates().GetAwaiter().GetResult());
         Run("PE bitness", TestPeBitness);

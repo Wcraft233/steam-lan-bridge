@@ -35,9 +35,14 @@ public sealed class GameEntry
     public string? InstallArch { get; set; }
     public string? InstalledVersion { get; set; }
     public string LoaderName { get; set; } = string.Empty;
-    public bool PeakDirect { get; set; }
-    public string PeakAddress { get; set; } = "";
-    public int PeakPort { get; set; } = 30001;
+    // Keep the JSON keys used by v0.24.0 so existing per-game choices round-trip.
+    [JsonPropertyName("PeakDirect")]
+    public bool PhotonDirect { get; set; }
+    [JsonPropertyName("PeakAddress")]
+    public string PhotonAddress { get; set; } = "";
+    public int PhotonPairEvent { get; set; } = 191;
+    [JsonPropertyName("PeakPort")]
+    public int PhotonPort { get; set; } = 30001;
 
     [JsonIgnore]
     public bool IsInstalled => !string.IsNullOrWhiteSpace(InstallDir);

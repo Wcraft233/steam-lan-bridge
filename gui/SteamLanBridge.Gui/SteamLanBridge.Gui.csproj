@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>SteamLanBridge.Gui</AssemblyName>
     <RootNamespace>SteamLanBridge.Gui</RootNamespace>
-    <Version>0.24.0</Version>
+    <Version>0.24.1</Version>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationVisualStyles>true</ApplicationVisualStyles>
     <ApplicationUseCompatibleTextRendering>false</ApplicationUseCompatibleTextRendering>
@@ -16,7 +16,7 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="../../compatibility/games.json" LogicalName="games.json" />
-    <EmbeddedResource Include="../../integrations/Peak/Peak.cs" LogicalName="Peak.cs" />
+    <EmbeddedResource Include="../../integrations/PhotonPun/PhotonPun.cs" LogicalName="PhotonPun.cs" />
     <EmbeddedResource Include="Locales\*.json" WithCulture="false" LogicalName="Locales/%(Filename)%(Extension)" />
     <PackageReference Include="ValveKeyValue" Version="0.20.0.417" />
     <Content Include="Assets\Icons\*" CopyToOutputDirectory="PreserveNewest" />

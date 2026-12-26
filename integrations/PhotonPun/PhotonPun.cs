@@ -13,7 +13,7 @@ using Photon.Pun;
 using Photon.Realtime;
 #endif
 
-namespace SteamLanBridge.Peak
+namespace SteamLanBridge.PunBridge
 {
     // Each link belongs to one actor in one Photon room. Only the host relays snapshots.
     internal sealed class SnapshotRoom : IDisposable
@@ -150,14 +150,14 @@ namespace SteamLanBridge.Peak
     }
 
 #if !TRANSPORT_TEST
-    [BepInPlugin("com.wcraft.steamlanbridge.peak", "SteamLanBridge PEAK", BepInEx5.Plugin.PluginVersion)]
+    [BepInPlugin("com.wcraft.steamlanbridge.photonpun", "SteamLanBridge Photon PUN", BepInEx5.Plugin.PluginVersion)]
     [BepInDependency(BepInEx5.Plugin.PluginGuid)]
-    [BepInProcess("PEAK.exe")]
-    public sealed class PeakPlugin : BaseUnityPlugin
+    public sealed class PhotonPlugin : BaseUnityPlugin
     {
-        private const byte PairEvent = 191, SerializeEvent = 201;
-        private const string Flag = "slb.peak.1";
-        private static PeakPlugin instance;
+        private const byte SerializeEvent = 201;
+        private byte pairEvent = 191;
+        private const string Flag = "slb.pun.1";
+        private static PhotonPlugin instance;
         private readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
         private LoadBalancingClient client;
         private Room room;
@@ -176,14 +176,17 @@ namespace SteamLanBridge.Peak
             if (BepInEx5.Plugin.IsOn("compatibility", "skip")) { enabled = false; return; }
             diagnostic = BepInEx5.Plugin.IsOn("diagnostics", "enabled");
             if (diagnostic) return; // Observers are registered by Update without installing a send handler.
-            if (!BepInEx5.Plugin.IsOn("peak", "direct")) { enabled = false; return; }
-            address = BepInEx5.Plugin.Setting("peak", "address");
-            if (!int.TryParse(BepInEx5.Plugin.Setting("peak", "port"), out port) || port < 1 || port > 65535)
+            if (!BepInEx5.Plugin.IsOn("photon", "direct")) { enabled = false; return; }
+            address = BepInEx5.Plugin.Setting("photon", "address");
+            string eventCode = BepInEx5.Plugin.Setting("photon", "pair_event");
+            if (eventCode.Length != 0 && (!byte.TryParse(eventCode, out pairEvent) || pairEvent == 0 || pairEvent >= 200))
             { enabled = false; return; }
-            harmony = new Harmony("com.wcraft.steamlanbridge.peak");
+            if (!int.TryParse(BepInEx5.Plugin.Setting("photon", "port"), out port) || port < 1 || port > 65535)
+            { enabled = false; return; }
+            harmony = new Harmony("com.wcraft.steamlanbridge.photonpun");
             harmony.Patch(AccessTools.Method(typeof(LoadBalancingClient), "OpRaiseEvent",
                 new Type[] { typeof(byte), typeof(object), typeof(RaiseEventOptions), typeof(SendOptions) }),
-                prefix: new HarmonyMethod(typeof(PeakPlugin), "RouteSnapshot"));
+                prefix: new HarmonyMethod(typeof(PhotonPlugin), "RouteSnapshot"));
             instance = this;
         }
 
@@ -226,7 +229,7 @@ namespace SteamLanBridge.Peak
                 if (now >= nextTrace) { nextTrace = now + 0.25; Trace("EventReceived." + ev.Code); }
                 return;
             }
-            if (ev.Code != PairEvent || !Current() || master != local ||
+            if (ev.Code != pairEvent || !Current() || master != local ||
                 !room.Players.ContainsKey(ev.Sender) || ev.Sender == local) return;
             var offer = ev.CustomData as object[];
             if (offer != null && offer.Length == 2 && Flag.Equals(offer[0]))
@@ -257,7 +260,7 @@ namespace SteamLanBridge.Peak
             if (master == local) {
                 if (address.Length != 0) return;
                 transport = new SnapshotRoom(local, master, port);
-                PhotonNetwork.LocalPlayer.SetCustomProperties(new ExitGames.Client.Photon.Hashtable { { Flag, true } });
+                PhotonNetwork.LocalPlayer.SetCustomProperties(new ExitGames.Client.Photon.Hashtable { { Flag, pairEvent } });
             } else {
                 if (address.Length == 0) return;
                 lookup = Dns.GetHostAddressesAsync(address);
@@ -292,13 +295,13 @@ namespace SteamLanBridge.Peak
                 if (disabled || !Current()) return;
                 double now = clock.Elapsed.TotalSeconds;
                 int[] actors = room.Players.Keys.ToArray();
-                if (local != master && !true.Equals(PhotonNetwork.MasterClient.CustomProperties[Flag])) {
+                if (local != master && !pairEvent.Equals(PhotonNetwork.MasterClient.CustomProperties[Flag])) {
                     active = false;
                     return;
                 }
                 if (local != master && !active && now >= nextOffer) {
                     nextOffer = now + 4;
-                    PhotonNetwork.RaiseEvent(PairEvent, new object[] { Flag, key },
+                    PhotonNetwork.RaiseEvent(pairEvent, new object[] { Flag, key },
                         new RaiseEventOptions { TargetActors = new[] { master } },
                         new SendOptions { Reliability = true, Encrypt = true });
                 }
@@ -308,7 +311,7 @@ namespace SteamLanBridge.Peak
                 bool ready = transport.Active(actors, now);
                 if (active != ready) {
                     active = ready;
-                    Logger.LogInfo(ready ? "PEAK snapshots: host UDP" : "PEAK snapshots: Photon");
+                    Logger.LogInfo(ready ? "Photon PUN snapshots: host UDP" : "Photon PUN snapshots: Photon");
                 }
             }
             catch (Exception ex) { Fallback(ex); }

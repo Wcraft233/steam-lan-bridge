@@ -18,9 +18,10 @@ public sealed class BridgeSettings
     public string ExcludePorts { get; set; } = string.Empty;
     public bool DiagnosticMode { get; set; }
     public bool SkipCompatibility { get; set; }
-    public bool PeakDirect { get; set; }
-    public string PeakAddress { get; set; } = "";
-    public int PeakPort { get; set; } = 30001;
+    public bool PhotonDirect { get; set; }
+    public string PhotonAddress { get; set; } = "";
+    public int PhotonPairEvent { get; set; } = 191;
+    public int PhotonPort { get; set; } = 30001;
     public bool SteamEnabled { get; set; } = true;
     public bool SteamPromptOnJoin { get; set; } = true;
     public string LastJoinHost { get; set; } = string.Empty;
@@ -51,9 +52,11 @@ public static class BridgeConfigFile
         settings.ExcludePorts = Get(values, "detect.exclude_ports", string.Empty);
         settings.SkipCompatibility = ParseBool(Get(values, "compatibility.skip", "false"), false);
         settings.DiagnosticMode = ParseBool(Get(values, "diagnostics.enabled", "false"), false);
-        settings.PeakDirect = ParseBool(Get(values, "peak.direct", "false"), false);
-        settings.PeakAddress = Get(values, "peak.address", "");
-        settings.PeakPort = ParseInt(Get(values, "peak.port", "30001"), 30001, 1, 65535);
+        string PhotonSetting(string key, string fallback) => Get(values, "photon." + key, Get(values, "peak." + key, fallback));
+        settings.PhotonDirect = ParseBool(PhotonSetting("direct", "false"), false);
+        settings.PhotonAddress = PhotonSetting("address", "");
+        settings.PhotonPort = ParseInt(PhotonSetting("port", "30001"), 30001, 1, 65535);
+        settings.PhotonPairEvent = ParseInt(PhotonSetting("pair_event", "191"), 191, 1, 199);
         settings.SteamEnabled = ParseBool(Get(values, "steam.enabled", "true"), true);
         settings.SteamPromptOnJoin = ParseBool(Get(values, "steam.prompt_on_join", "true"), true);
         settings.LastJoinHost = Get(values, "steam.last_join_host", string.Empty);
@@ -63,7 +66,7 @@ public static class BridgeConfigFile
             : "popup";
         if (!values.ContainsKey("steam.enabled") && role == "host")
             settings.SteamEnabled = ParseBool(Get(values, "tcp.enabled", "false"), false);
-        if (settings.DiagnosticMode) { settings.SteamEnabled = false; settings.DetectEnabled = true; settings.PeakDirect = false; }
+        if (settings.DiagnosticMode) { settings.SteamEnabled = false; settings.DetectEnabled = true; settings.PhotonDirect = false; }
         if (settings.DetectMinPort > settings.DetectMaxPort)
         {
             settings.DetectMinPort = 1024;
@@ -91,8 +94,9 @@ public static class BridgeConfigFile
             errors.Add(I18n.Get("InvalidPorts"));
         }
         if (!settings.SteamEnabled && !settings.DetectEnabled) errors.Add(I18n.Get("EnableTransport"));
-        if (settings.PeakPort is < 1 or > 65535 ||
-            (settings.PeakAddress.Length > 0 && Uri.CheckHostName(settings.PeakAddress) is not (UriHostNameType.IPv4 or UriHostNameType.Dns)))
+        if (settings.PhotonPairEvent is < 1 or > 199) errors.Add(I18n.Get("PhotonPairEvent"));
+        if (settings.PhotonPort is < 1 or > 65535 ||
+            (settings.PhotonAddress.Length > 0 && Uri.CheckHostName(settings.PhotonAddress) is not (UriHostNameType.IPv4 or UriHostNameType.Dns)))
             errors.Add(I18n.Get("InvalidJoin"));
         return errors;
     }
@@ -122,12 +126,13 @@ public static class BridgeConfigFile
         }
         text.AppendLine("[diagnostics]");
         text.AppendLine("enabled=" + (settings.DiagnosticMode ? "true" : "false"));
-        if (settings.PeakDirect && !settings.DiagnosticMode)
+        if (settings.PhotonDirect && !settings.DiagnosticMode)
         {
-            text.AppendLine("[peak]");
+            text.AppendLine("[photon]");
+            text.AppendLine("pair_event=" + settings.PhotonPairEvent.ToString(CultureInfo.InvariantCulture));
             text.AppendLine("direct=true");
-            text.AppendLine("address=" + settings.PeakAddress);
-            text.AppendLine("port=" + settings.PeakPort.ToString(CultureInfo.InvariantCulture));
+            text.AppendLine("address=" + settings.PhotonAddress);
+            text.AppendLine("port=" + settings.PhotonPort.ToString(CultureInfo.InvariantCulture));
         }
         text.AppendLine("[steam]");
         text.AppendLine("enabled=" + (settings.SteamEnabled ? "true" : "false"));

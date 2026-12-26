@@ -52,13 +52,18 @@ public static partial class ModInstaller
         BridgeSettings settings = BridgeConfigFile.Load(game.ConfigPath);
         settings.Role = "host";
         GameProfile? profile = options.SkipCompatibility ? null : Compatibility.Current.Match(game);
-        bool peak = Compatibility.IsPeak(game) && !options.SkipCompatibility && game.LoaderName == "BepInEx 5";
+        // Games can ship several SDKs. Detecting a library alone must not change an existing tunnel.
+        bool photon = profile is { Transport: "PhotonPUN" } && game.LoaderName == "BepInEx 5" &&
+            (!profile.DetectedLocally || game.PhotonDirect);
+        if (profile is { Transport: "PhotonPUN", DetectedLocally: true } && game.LoaderName == "BepInEx 5"
+            && (game.PhotonDirect || options.Diagnostics)) EnsurePhotonPlugin(game);
         settings.DiagnosticMode = options.Diagnostics;
         settings.SkipCompatibility = options.SkipCompatibility;
-        settings.SteamEnabled = !options.Diagnostics && !peak;
-        settings.PeakDirect = peak && game.PeakDirect && !options.Diagnostics;
-        settings.PeakAddress = game.PeakAddress;
-        settings.PeakPort = game.PeakPort;
+        settings.SteamEnabled = !options.Diagnostics && !photon;
+        settings.PhotonDirect = photon && game.PhotonDirect && !options.Diagnostics;
+        settings.PhotonAddress = game.PhotonAddress;
+        settings.PhotonPort = game.PhotonPort;
+        settings.PhotonPairEvent = game.PhotonPairEvent;
         if (!settings.SteamEnabled) settings.DetectEnabled = true;
         if (options.SkipCompatibility) settings.DetectIntervalMs = 1000;
         else if (profile != null) settings.DetectIntervalMs = profile.IntervalMs;
@@ -70,7 +75,7 @@ public static partial class ModInstaller
             ? "overlay"
             : "popup";
         if (profile is { Ui: "popup" or "overlay" }) settings.UiMode = profile.Ui;
-        if (peak || options.Diagnostics) settings.UiMode = "popup";
+        if (photon || options.Diagnostics) settings.UiMode = "popup";
         settings.LogFile = Path.Combine(game.InstallDir!, "slb.log");
         settings.StatusFile = Path.Combine(game.InstallDir!, "slb_status.txt");
         if (options == default) {
@@ -99,7 +104,9 @@ public static partial class ModInstaller
 
         if (game.IsInstalled && !string.IsNullOrEmpty(game.LoaderName)) method ??= InstalledMethod(game);
         ModLoaderInfo? loader = method.HasValue ? ResolveMethod(game, method.Value) : ModLoaderDetector.Detect(game);
-        if (Compatibility.IsPeak(game) && method == null && loader?.Kind != ModLoaderKind.BepInEx5)
+        var profile = Compatibility.Current.Match(game);
+        bool photonGame = profile?.Transport == "PhotonPUN";
+        if (photonGame && (game.PhotonDirect || !profile!.DetectedLocally) && method == null && loader?.Kind != ModLoaderKind.BepInEx5)
             throw new InvalidOperationException(I18n.Get("NeedBep"));
         if (loader is not null)
         {
@@ -121,7 +128,7 @@ public static partial class ModInstaller
             throw new InvalidOperationException(I18n.Get("ProxyConflict"));
         if (loader is not null &&
             !IsOurAutoInjectPointer(Path.Combine(loader.PluginDirectory, AutoInjectPointerFileName), installDirectory) &&
-            InstalledFiles(game, loader.Kind).Append(DllFileName).Append(AutoInjectPointerFileName)
+            LoaderFiles(loader.Kind).Append(PhotonCompiler.Plugin).Append(DllFileName).Append(AutoInjectPointerFileName)
                 .Any(name => File.Exists(Path.Combine(loader.PluginDirectory, name))))
             throw new InvalidOperationException(I18n.Get("LoaderConflict"));
 
@@ -133,11 +140,19 @@ public static partial class ModInstaller
             Directory.CreateDirectory(installsFull);
             if (Directory.Exists(staging)) Directory.Delete(staging, true);
             Directory.CreateDirectory(staging);
-            if (Compatibility.IsPeak(game) && loader?.Kind == ModLoaderKind.BepInEx5)
-                PeakCompiler.Build(game, Path.Combine(LoaderSource(loader!, sourceDirectory), BepInExPluginFileName), staging);
+            if (photonGame && loader?.Kind == ModLoaderKind.BepInEx5 && (!profile!.DetectedLocally || game.PhotonDirect))
+                PhotonCompiler.Build(game, Path.Combine(LoaderSource(loader!, sourceDirectory), BepInExPluginFileName), staging);
             File.Copy(dllSource, Path.Combine(staging, DllFileName), true);
             File.Copy(launcherSource, Path.Combine(staging, LauncherFileName), true);
 
+            if (loader?.Kind == ModLoaderKind.BepInEx5 &&
+                IsOurAutoInjectPointer(Path.Combine(loader.PluginDirectory, AutoInjectPointerFileName), installDirectory))
+            {
+                // Remove only matching, previously installed optional modules on migration.
+                foreach (string file in new[] { PhotonCompiler.LegacyPlugin, PhotonCompiler.Plugin })
+                    if (File.Exists(Path.Combine(installDirectory, file)) && !File.Exists(Path.Combine(staging, file)))
+                        File.Delete(Path.Combine(loader.PluginDirectory, file));
+            }
             if (Directory.Exists(installDirectory)) Directory.Delete(installDirectory, true);
             Directory.Move(staging, installDirectory);
             moved = true;
@@ -163,7 +178,7 @@ public static partial class ModInstaller
             }
             game.InstalledVersion = ModVersioning.Current;
         }
-        catch (Exception) when (!moved && Compatibility.IsPeak(game))
+        catch (Exception) when (!moved && photonGame)
         {
             if (Directory.Exists(staging)) Directory.Delete(staging, true);
             throw;
@@ -215,11 +230,13 @@ public static partial class ModInstaller
                     removedPlugin = true;
                     foreach (var file in InstalledFiles(game, loader.Kind))
                         files.Remove(Path.Combine(loader.PluginDirectory, file));
+                    if (loader.Kind == ModLoaderKind.BepInEx5 && File.Exists(Path.Combine(directory, PhotonCompiler.LegacyPlugin)))
+                        files.Remove(Path.Combine(loader.PluginDirectory, PhotonCompiler.LegacyPlugin));
                     files.Remove(Path.Combine(loader.PluginDirectory, DllFileName));
                     files.Remove(loaderPointer);
                 }
             }
-            foreach (string file in new[] { LauncherFileName, DllFileName, "slb.log", "slb_status.txt", "slb_calls.log", PeakCompiler.Plugin })
+            foreach (string file in new[] { LauncherFileName, DllFileName, "slb.log", "slb_status.txt", "slb_calls.log", PhotonCompiler.Plugin, PhotonCompiler.LegacyPlugin })
                 files.Remove(Path.Combine(directory, file));
             files.Commit();
         }
@@ -301,8 +318,8 @@ public static partial class ModInstaller
     }
 
     private static string[] InstalledFiles(GameEntry game, ModLoaderKind kind) =>
-        kind == ModLoaderKind.BepInEx5 && Compatibility.IsPeak(game)
-            ? [BepInExPluginFileName, PeakCompiler.Plugin] : LoaderFiles(kind);
+        kind == ModLoaderKind.BepInEx5 && HasPhotonPlugin(game)
+            ? [BepInExPluginFileName, PhotonCompiler.Plugin] : LoaderFiles(kind);
 
     private static string[] LoaderFiles(ModLoaderKind kind) => kind switch
     {
@@ -361,7 +378,7 @@ public static partial class ModInstaller
             {
                 string destination = Path.Combine(directory, name);
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                string source = name == PeakCompiler.Plugin ? game.InstallDir! : LoaderSource(loader, sourceDirectory);
+                string source = name == PhotonCompiler.Plugin ? game.InstallDir! : LoaderSource(loader, sourceDirectory);
                 File.Copy(Path.Combine(source, name), destination, true);
             }
             File.Copy(Path.Combine(game.InstallDir!, DllFileName), Path.Combine(directory, DllFileName), true);

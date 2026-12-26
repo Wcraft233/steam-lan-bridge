@@ -5,7 +5,10 @@ using System.Text.RegularExpressions;
 namespace SteamLanBridge.Gui;
 
 public sealed record GameProfile(string AppId, string Name, string Executable, string Transport, string Loader,
-    string[] EntryPoints, string Ui, int IntervalMs);
+    string[] EntryPoints, string Ui, int IntervalMs)
+{
+    [JsonIgnore] public bool DetectedLocally { get; init; }
+}
 
 public sealed record Compatibility(int Revision, GameProfile[] Games)
 {
@@ -70,14 +73,13 @@ public sealed record Compatibility(int Revision, GameProfile[] Games)
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
-    public GameProfile? Match(GameEntry game) => Games.FirstOrDefault(p =>
-        string.IsNullOrEmpty(game.SteamAppId)
+    public GameProfile? Match(GameEntry game)
+    {
+        var profile = Games.FirstOrDefault(p => string.IsNullOrEmpty(game.SteamAppId)
             ? string.Equals(p.Executable, Path.GetFileName(game.ExecutablePath), StringComparison.OrdinalIgnoreCase)
             : p.AppId == game.SteamAppId);
+        return profile ?? PhotonSupport.Detect(game);
+    }
 
-    // Only the bundled adapter can opt in to the PEAK transport. Manifest names are for display.
-    public static bool IsPeak(GameEntry game) =>
-        (string.IsNullOrEmpty(game.SteamAppId) || game.SteamAppId == "3527290") &&
-        string.Equals(Path.GetFileName(game.ExecutablePath), "PEAK.exe", StringComparison.OrdinalIgnoreCase) &&
-        game.Bitness == GameBitness.X64;
+    public static bool IsPhoton(GameEntry game) => Current.Match(game)?.Transport == "PhotonPUN";
 }

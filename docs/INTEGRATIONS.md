@@ -4,7 +4,7 @@
 
 加载器插件在 Windows x64 和 Win32 游戏启动时加载 `SteamLanBridge.dll`。原生核心负责 Steam／EOS P2P 隧道、联机弹窗和状态记录。
 
-[PEAK 房主直连](https://github.com/Wcraft233/steam-lan-bridge/blob/main/docs/PEAK.md)使用图形版按本地游戏版本编译的 BepInEx 5 插件。
+[Photon PUN 2 房主直连](https://github.com/Wcraft233/steam-lan-bridge/blob/main/docs/PHOTON.md)使用图形版按本地游戏版本编译的 BepInEx 5 插件。
 
 ## 选择安装方式
 
