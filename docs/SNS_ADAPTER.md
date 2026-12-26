@@ -1,22 +1,37 @@
-# Steam P2P 接管（实验性，x64）
+# Steam P2P 适配
 
-`[steam] enabled=true` 与 `prompt_on_join=true` 默认启用。`SteamLanBridge.dll` 会在真实 Steam 完成登录后接管 Steam 的 P2P 数据面：现代 `ISteamNetworkingSockets` v011–v013 的 `ConnectP2P` 等调用，以及旧版 `ISteamNetworking` v006 的 `SendP2PPacket` / `ReadP2PPacket` 等调用。好友、大厅和身份仍由 Steam 处理；实际联机流量走主机端的 TCP 隧道。
+[项目首页](../README.md) · [图形界面指南](GUI.md) · [配置和状态参考](CONFIG.md) · [EOS P2P](EOS_ADAPTER.md)
 
-这个功能目前只支持 **x64 Steamworks 游戏**、**主机作为服务端、加入端主动连接** 的拓扑。具体游戏需要在真实 Steam 环境中验证。
+Steam P2P 适配面向 **x64 Windows 游戏**，目前处于实验阶段。适合一名玩家作为主机、其他玩家主动加入的房间。Steam 仍负责账号、好友、邀请和大厅，适配器通过 TCP 隧道传送支持的 P2P 消息。
 
-## 配置
+## 判断游戏是否适用
 
-程序默认并强制启用以下参数，GUI 不提供关闭开关：
+| 游戏使用的接口 | 覆盖范围 | 可观察到的行为 |
+| --- | --- | --- |
+| `ISteamNetworkingSockets`（SNS） | 依次尝试 v013、v012、v011、v009 | 建立 P2P 监听或发起 `ConnectP2P`，游戏通过连接或轮询组收发消息 |
+| `ISteamNetworking`（旧版） | 优先 v006，也尝试 v005 | 游戏针对 SteamID 发送和读取分通道的数据包 |
+| `ISteamNetworkingMessages`、专用服务器或其他传输 | 未提供相应的 P2P 适配 | 登录或邀请正常也可能没有直连弹窗 |
+| Win32 游戏 | 跳过 Steam P2P 适配 | 仍可使用普通转发和检测 |
 
-```ini
-[steam]
-enabled=true
-prompt_on_join=true
-```
+接口探测成功只能说明存在相应入口。实际连接还取决于游戏是否调用这些接口、使用哪种回调机制，以及房间是否采用主机与加入者的结构。
 
-主机端保持 `[tcp] enabled=true`。GUI 不再提供 P2P 接管或弹窗开关；抓取到 `CreateListenSocketP2P` 或 Steam 大厅 `CreateLobby` 建房时会弹主机 TCP 监听端口设置，抓取到加入尝试时弹地址输入框并带入上次保存的地址。主机目标地址默认 `127.0.0.1`。x86 构建会跳过 P2P 适配器并继续使用普通直连桥。
+## 图形版联机
 
-主机端：
+1. 双方启动 Steam 并正常登录。确认游戏允许使用模组，然后按 [图形界面指南](GUI.md) 安装并启动游戏。
+2. 主机在游戏中创建房间。首次遇到 `CreateListenSocketP2P` 或 Steam 大厅 `CreateLobby` 时，程序会尝试显示主机设置。确认 TCP 监听端口，首次默认 `30001`。取消会保留当前端口。
+3. 主机把实际可达的 IPv4 地址或域名和端口告知朋友。存在端口映射时应提供外部地址和外部端口。
+4. 加入端通过原游戏的邀请或大厅加入。现代接口在发起 P2P 连接时询问地址，旧版接口可能到首次向该 SteamID 发包时才询问。
+5. 加入端确认后，等待游戏接受连接。双方都进入同一对局并能正常交互，才算完成验证。
+
+**弹窗何时会再次出现？** 同一次运行中，连续连接同一个可识别的远端身份时可复用刚确认的目标。下次启动时，上次保存的地址和端口用于预填。已进入主机流程后，向外发出的部分邀请或握手流量仍交给 Steam 处理，避免再次弹出加入窗口。
+
+## 独立安装的最小配置
+
+以下示例用于独立 INI。图形版会管理 `[steam]` 设置，无需把示例复制进管理器的数据目录。
+
+### 主机端
+
+主机在 TCP `30001` 等待加入端连接。`27015` 是普通 TCP 流量的示例回退目标，请按游戏实际情况调整。
 
 ```ini
 [bridge]
@@ -31,9 +46,12 @@ target_port=27015
 
 [steam]
 enabled=true
+prompt_on_join=true
 ```
 
-加入端（弹窗输入地址，最小配置）：
+### 加入端
+
+以下配置由弹窗收集目标地址，适配器直接连接主机。加入端无需额外的本地 TCP 或 UDP 转发器。
 
 ```ini
 [bridge]
@@ -44,87 +62,39 @@ enabled=true
 prompt_on_join=true
 ```
 
-主机的 `tcp.listen_port` 是暴露给外部映射 / 直连的端口；原生运行时会把它转发到临时的本机适配器端口。主机在内网时只需要在主机端运行 FRP，把公网端口映射到 `listen_port`；加入端不需要 FRP，填 FRP 提供的公网域名/IP 和端口即可。FRP 映射 TCP 即可。加入端不启用 `prompt_on_join` 时，仍可按原来的方式通过本地 TCP 桥和 `target_host:target_port` 连接。
+如果需要固定目标，在加入端将 `prompt_on_join` 设为 `false`，同时启用 TCP 并配置本机监听端口和主机目标。此时适配器连接本机回环地址上的 TCP 转发器。完整字段见 [配置参考](CONFIG.md)。
 
-主机端启用接管后，普通的非 P2P 直连连接仍会由适配器转发到配置里的 `target_host:target_port`，所以不需要 Steam P2P 联机的游戏也能继续使用默认配置。适配器会用一小段时间识别连接开头是否是隧道帧。
+## 数据和状态如何流转
 
-## 加入时输入地址
+主机的 TCP 转发器把入站连接交给本机回环地址上的适配器。适配器识别隧道消息后，将其交给游戏。普通 TCP 连接可以回退到 `tcp.target_host` 和 `tcp.target_port`。
 
-加入端启用 `[steam] prompt_on_join=true`（GUI 勾选“加入游戏时询问直连 IP / 域名和端口”）后，每次游戏调用 `ConnectP2P`，后台拨号线程会先显示一个置顶的“SteamLanBridge 加入联机”窗口：
+| 阶段 | 现代 SNS | 旧版接口 |
+| --- | --- | --- |
+| 发起 | `ConnectP2P` 建立连接，携带目标身份与虚拟端口 | `SendP2PPacket` 首次发包时建立会话，等待连接期间暂存数据 |
+| 接受 | 主机确认虚拟监听端口，游戏调用 `AcceptConnection` | 主机收到 `P2PSessionRequest_t`，游戏调用 `AcceptP2PSessionWithUser` |
+| 收发 | 使用连接或轮询组读取消息，保留连接信息和用户数据 | 按通道查询、读取数据包并返回远端 SteamID |
+| 结束 | 通过连接状态回调报告关闭或本地连接失败 | 游戏可关闭会话或通道，取消加入时可能等到游戏自身超时 |
 
-- 第一栏填主机的直连 IP 或域名，域名通过系统 DNS 解析为 IPv4；
-- 第二栏填端口，范围 1–65535；
-- 初始值来自当前配置的 `target_host`、`target_port`，窗口会记住本次运行中上次填写的地址；
-- 点击“连接”后适配器直接连接这个地址，走与普通 SNS 隧道相同的帧协议；
-- 点击“取消”或关闭窗口时，这次连接以 `ProblemDetectedLocally` 状态回调给游戏，游戏可以继续显示自己的联机失败提示。
+Steam 虚拟端口由游戏决定，与朋友填写的 TCP 监听端口用途不同。隧道按 TCP 顺序交付数据，延迟和丢包时的表现可能与原平台传输不同。
 
-弹窗在独立的后台线程运行，不会阻塞游戏主线程；多个同时到来的加入请求会依次弹窗。主机端不需要弹窗。弹窗模式不再经过加入端本地 TCP 桥，启用接管后 GUI 的“已接管联机转发”提示会读取状态文件中的 `steam.adapter.connections` 来判断活动连接。
+## 排查连接
 
-## 旧版 ISteamNetworking（v006）
+先查看双方本次启动生成的 `slb.log` 和 `slb_status.txt`。日志中的下列片段可帮助定位连接停在哪一步。
 
-PlateUp 等旧式 Steamworks 游戏使用 `ISteamNetworking::SendP2PPacket` / `ReadP2PPacket`，没有 `ConnectP2P`。适配器会在同一个 x64 进程中替换旧接口的这些方法：
+| 现象或日志片段 | 含义与下一步 |
+| --- | --- |
+| `steam.adapter=unsupported` | 当前原生构建未提供 P2P 适配，核对实际游戏进程位数 |
+| `Steam SNS interface acquired` 或 `Steam legacy networking interface acquired` | 已取得对应接口。继续确认真实联机动作是否产生下列记录 |
+| `Steam SNS virtual listener` 或 `Steam Matchmaking CreateLobby` | 已观察到建房。确认主机 `tcp.bound_port` 和朋友实际填写的端口 |
+| `Steam SNS ConnectP2P` 或 `Steam legacy outbound connection` | 已尝试加入。若出现 `reusing join target`，本次沿用了已确认的地址 |
+| `outbound resolve failed` 或 `outbound connect failed` | 依次检查域名能否解析为 IPv4、主机是否在监听以及映射端口是否正确 |
+| `unknown virtual port` | 主机未找到游戏请求的虚拟监听端口。确认加入了正确房间，双方游戏版本一致 |
+| `steam.adapter.connections` 大于零 | 已有适配器连接。仍不能进入游戏时，核对游戏的接受流程和回调兼容性 |
 
-适配器会等 `SteamAPI_GetHSteamUser` / `SteamAPI_GetHSteamPipe` 变为非零后再调用 `SteamAPI_SteamNetworking_v006` 等接口 accessor；Steam 接口 accessor 会缓存第一次取得的指针，初始化前提前调用可能把缓存写成空指针，导致游戏点击联机时在 `steam_api64.dll` 内崩溃。
+`steam.adapter=host` 或 `join` 表示启动配置。图形版默认以 `host` 初始化，也可以在同一进程中发起加入。弹窗直连可能不会增加加入端的 `tcp.active_connections`。
 
-替换 SNS / 旧版 `ISteamNetworking` 的 vtable 前，会先用 `VirtualProtect` 把对应页面改为可写，写完后恢复原保护；vtable 位于只读数据段，直接写入会导致启动崩溃。
+## 已知限制
 
-- `SendP2PPacket`：首次向某个 SteamID 发包时创建虚拟会话，在后台弹窗输入主机的直连 IP / 域名和端口，先缓存数据；
-- `IsP2PPacketAvailable` / `ReadP2PPacket`：从对应通道的虚拟会话队列读取，返回对方 SteamID；
-- `AcceptP2PSessionWithUser`：主机接受连接并回 `ACCEPT`；
-- `CloseP2PSessionWithUser`、`CloseP2PChannelWithUser`、`GetP2PSessionState`；
-- `AllowP2PPacketRelay` 保持原样。
-
-旧版游戏经常用 Steam 大厅建房而不是 `CreateListenSocketP2P`。适配器额外用 MinHook 在 `SteamAPI_ISteamMatchmaking_CreateLobby` 的导出入口安装 Hook（`SteamAPI_ISteamMatchmaking_CreateLobby` 对原生调用和托管 P/Invoke 都生效）；抓取到建房后弹出主机 TCP 监听端口设置，然后继续调用原函数。
-
-主机收到加入端的虚拟会话时，会向游戏注册的 `P2PSessionRequest_t` 回调投递加入端的 SteamID（通过 `SteamAPI_ISteamUser_GetSteamID` 读取），游戏调用 `AcceptP2PSessionWithUser` 后再开始收发数据。加入端如果在弹窗中取消，旧接口没有对应的连接状态回调，游戏会按自己的超时流程处理。
-
-`P2PSessionRequest_t` 只对通过已替换的 `ISteamNetworking` 建立、且经过隧道进来的会话生效；直接建立的真实 Steam 会话仍会转给原接口。CI 已覆盖编译和配置逻辑，旧接口路径尚未在真实 Steam 游戏中自动化验证。
-
-## 拦截点
-
-适配器在 `steam_api64.dll` 加载并初始化后取得真实的 `ISteamNetworkingSockets` 对象，备份现有 vtable，然后替换与 P2P 连接相关的方法。未命中的真实连接（IP 直连等）仍转发给原实现。
-
-主要被替换的方法：
-
-- `CreateListenSocketP2P`：记录虚拟端口，返回模组的监听 socket 句柄。
-- `ConnectP2P`：创建模组连接句柄；后台连接本机加入端桥（未开启弹窗时），或弹窗让用户输入 IP / 域名和端口后直接连接。
-- `AcceptConnection`、`CloseConnection`、`SendMessageToConnection`、`ReceiveMessagesOnConnection`、`FlushMessagesOnConnection`。
-- 连接用户数据、名称、信息、实时状态、详情、监听地址。
-- `CreatePollGroup`、`SetConnectionPollGroup`、`ReceiveMessagesOnPollGroup` 等轮询组方法。
-- `RunCallbacks`：分发模组连接的状态回调。
-
-回调注册通过替换游戏模块 IAT 中的 `SteamAPI_RegisterCallback`、`SteamAPI_UnregisterCallback` 捕获；`SteamAPI_RunCallbacks` 也会触发状态回调分发。
-
-## 传输
-
-宿主适配器监听 `127.0.0.1` 的临时端口；每个加入端连接是一条 TCP 流，带简单二进制帧头（魔数、类型、长度）：
-
-- `HELLO`：加入端发送虚拟端口和本机 Steam 身份；
-- `ACCEPT`：宿主游戏接受连接后发回；
-- `DATA`：一条 Steam 网络消息；
-- `CLOSE`：关闭连接。
-
-消息经 TCP 按顺序传输，接收端按 `SteamNetworkingMessage_t` 布局分配并返回；`Release()` 调用模组提供的释放函数。UDP 直连桥在这个模式下不使用。
-
-## 状态
-
-`slb_status.txt` 增加：
-
-```text
-steam.adapter=host
-steam.adapter.connections=1
-```
-
-或 `steam.adapter=join`。连接建立后，原有 `tcp.active_connections` 和字节统计也会变化，GUI 据此显示“已接管联机转发”提示。
-
-## 验证与限制
-
-CI 已验证 C++/x64 与 x86 编译、`SteamNetworkingIdentity` / `SteamNetworkingMessage_t` 等结构的 x64 大小断言、配置解析、桥接与 GUI 服务测试；**尚未在真实 Steam 游戏中自动化验证 vtable 拦截、回调与游戏内联机**。首次使用请在非反作弊游戏上测试，并查看安装目录的 `slb.log`。
-
-当前边界：
-
-- 仅 x64 Steamworks 客户端；不使用 `ISteamNetworkingMessages` 或旧版 `ISteamNetworking`。
-- 主机端不处理自己发起的 `ConnectP2P`；加入端不创建可被其他 peer 接入的 P2P 服务端。
-- 通过 IAT 捕获回调；使用手工回调分发、延迟加载导出表或非标准封装的游戏可能收不到状态回调。
-- 连接身份取自真实 `GetIdentity` 与 `ConnectP2P` 的目标身份；不重新实现 Steam 证书握手或 SDR 加密。
-- 没有真实游戏回归用例，遇到不兼容时关闭 `[steam] enabled` 即可回到普通直连桥模式。
+- 手动分发回调、非标准 SDK 封装和不同的连接拓扑可能不兼容。自动化测试不覆盖真实 Steam 账号之间的完整对局。
+- 隧道不复现 Steam 证书握手或 SDR 加密。请仅在可信网络和获准使用模组的私人会话中使用。
+- 独立 INI 可将 `[steam]` 下的 `enabled` 设为 `false`，同时关闭 Steam 和 EOS 适配。游戏需原本支持直连，才能使用普通 TCP 或 UDP 转发。

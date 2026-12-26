@@ -1,56 +1,69 @@
 # SteamLanBridge
 
-把 Windows 上只支持 Steam / EOS 联机的游戏，变成可以通过局域网 IP 或自己的服务器联机：主机端提供 TCP 隧道端口，加入端在游戏发起联机时输入主机的 IP 或域名和端口。
+在 Windows 上与朋友通过指定的 IPv4 地址或域名联机。对于适配的 Steam 或 Epic Online Services（EOS）游戏，玩家仍通过原平台登录、建房和邀请好友。SteamLanBridge 将游戏的 P2P 消息经 TCP 隧道送到主机。
 
-## 能做什么
+**[下载 Windows x64 图形版](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-Gui-win-x64.zip)** · [全部发布包与校验文件](https://github.com/Wcraft233/steam-lan-bridge/releases/latest) · [图形界面指南](docs/GUI.md)
 
-- **Steam / EOS P2P 接管（x64）**：保留平台登录、好友和大厅，把实际 P2P 数据改走自己的 TCP 隧道。
-- **桌面 GUI**：扫描 Steam 游戏库、或者手动添加游戏，自动识别并管理模组安装情况。
+> [!IMPORTANT]
+> 仅在允许使用第三方模组的游戏和私人会话中使用。模组会在游戏进程中加载 DLL，可能触发反作弊检测，导致无法联机或账号受限。即使管理器没有显示警告，也请先确认游戏规则。
 
-## 下载
+## 我的游戏能用吗？
 
-- 图形界面：[SteamLanBridge-Gui-win-x64.zip](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-Gui-win-x64.zip)
-- 其他构建包：[Releases](https://github.com/Wcraft233/steam-lan-bridge/releases)
+| 游戏的联机方式 | 适用范围 | 下一步 |
+| --- | --- | --- |
+| Steam P2P | x64，支持部分现代和旧版 Steamworks 接口 | [Steam 兼容范围](docs/SNS_ADAPTER.md) |
+| EOS P2P | x64，游戏实际通过 EOS P2P 收发数据 | [EOS 兼容范围](docs/EOS_ADAPTER.md) |
+| 游戏本身支持 IP 直连 | x64 或 Win32，可独立转发 TCP、UDP | [配置普通直连桥](docs/CONFIG.md) |
 
-## 怎么用
+P2P 适配处于实验阶段，适合一名玩家建房、其他玩家加入的游戏。仅凭发行平台、引擎图标或登录方式无法判断兼容性。依赖专用服务器或其他网络服务的游戏可能不会触发联机弹窗。
 
-1. 解压并运行 `SteamLanBridge.Gui.exe`。界面默认跟随 Windows，可在右上角切换简体中文、繁體中文或 English。
-2. 点击“刷新”扫描 Steam 游戏库，或点击“添加本地游戏”选择 exe。
-3. 选择游戏并点击“安装模组”。如果游戏带有反作弊组件，详情页会显示对应的厂商图标，安装按钮会变成深红色；安装或升级前会弹出警告，需要等待 5 秒后才能确认继续。
-4. 安装完成后可以直接从 Steam、桌面快捷方式或 GUI 的“启动游戏”启动。通过 Steam 扫描加入的游戏，GUI 会请求 Steam 启动；手动添加的游戏会直接启动 exe。
-5. 游戏建房或加入时弹窗设置主机或加入端；保存后立即生效，并在下次启动时继续使用。
-6. 模组加载成功后，会显示“SteamLanBridge 已加载”提示：Unity / Unreal 游戏内直接显示，其他引擎或回退模式下使用桌面置顶提示。
+## 第一次联机
 
-## 联机
+以下步骤适用于两端都使用图形版的 P2P 游戏。管理器运行在 Windows 10/11 x64，自带 .NET 运行环境。
 
-### 主机端
+1. 双方完整解压图形版，运行 `SteamLanBridge.Gui.exe`。选择扫描到的游戏，或用 **添加本地游戏** 选中游戏主程序。核对路径后点击 **安装模组**。
+2. 双方从 Steam、桌面或管理器启动游戏。看到 **已加载** 提示后，按任意键或点击关闭。此时模组已启动，仍需在游戏中建房和加入。
+3. **主机**在游戏中创建房间。如果弹出主机设置，确认 TCP 监听端口，首次默认 `30001`。把加入端能访问的地址和端口发给朋友。
+4. **加入端**通过游戏原有的好友邀请或大厅加入。在联机弹窗里分别输入地址和端口，点击 **确定**，再查看游戏内的连接结果。
 
-游戏开始建房时弹出主机设置窗口，默认角色为“主机端”，监听端口默认 `30001`。主机在内网时，可以在主机上运行 FRP 等端口映射工具，把公网端口映射到这个 TCP 端口；FRP 只需要映射 TCP，加入端不需要运行 FRP。也可以使用云服务器端口转发、WireGuard 或 ZeroTier。
+### 地址和端口怎么填？
 
-### 加入端
+假设主机局域网地址为 `192.168.1.50`，监听 TCP `30001`。下表中的地址和映射仅作示例，请换成实际值。
 
-游戏尝试加入联机时弹出加入窗口，默认角色为“加入端”。填写主机的直连 IP 或域名以及端口，点击“确定”开始连接；主机需要已经创建房间。点击“取消”会结束本次连接尝试。上次使用的地址和端口会保留到下次启动。
+| 连接方式 | 加入端的地址栏 | 加入端的端口栏 |
+| --- | --- | --- |
+| 两人在同一局域网 | `192.168.1.50` | `30001` |
+| 通过虚拟局域网连接 | 主机的虚拟网卡 IPv4 地址 | `30001` |
+| 已将 `play.example.com:41001` 映射到主机的 `30001` | `play.example.com` | `41001` |
 
-Steam / EOS P2P 接管始终启用，支持 `ISteamNetworkingSockets` v011–v013、旧版 `ISteamNetworking` v006 和 EOS P2P。EOS 会自动识别 `EOSSDK-Win64-Shipping.dll`。详细说明见 [SNS 适配说明](docs/SNS_ADAPTER.md)、[EOS 适配说明](docs/EOS_ADAPTER.md) 和 [配置说明](docs/CONFIG.md)。
+主机在管理器中点击 **打开安装目录**，查看 `slb_status.txt` 的 `direct.tcp`。多网卡机器要核对实际使用的网卡。该字段不会自动发现公网映射。P2P 模式只需映射 TCP 监听端口，普通 UDP 转发另行配置。参见 [外部端口映射示例](examples/optional-frp/README.md)。
 
-## 注意
+桥本身不提供端到端加密或对端认证。优先使用可信的私人网络，限制可访问主机端口的来源。不要将隧道当作公开游戏服务器。
 
-- 反作弊组件有可能会阻止模组加载，或者带来账号风险。安装前的警告和 5 秒等待不能保证不会被拦截，请自行确认游戏规则；反作弊图标和警告只是提示，不代表游戏允许使用模组。
-- 无加载器时，自动注入会在游戏 exe 所在目录放置 `version.dll` 和 `slb_auto.txt`。游戏更新或 Steam 校验可能删除这些文件，重新点击“安装模组”即可恢复；如果目录里已有其他 `version.dll`，安装会提示冲突。
-- 检测到 BepInEx 5、MelonLoader 或 UE4SS 时，会自动按对应加载器的插件形式安装，不写入 `version.dll`。卸载只删除本程序安装的模组文件，不会安装或删除加载器本身。
-- Unity / Unreal 游戏通常使用游戏内弹窗和加载提示，D3D11 / D3D12 / OpenGL / Vulkan 和独占全屏下也能显示。其他引擎或初始化失败时会回退到外部置顶弹窗，独占全屏下可能被遮挡。
-- 主机端口用于公网时，请用防火墙或云安全组限制来源；外部端口映射请开启认证和 TLS。公开链路建议叠加 VPN 或可信隧道。
-- 本项目与 Valve、Steam、Epic、FRP 官方均无关联。
+## 更新到 v0.23.0
+
+右上角语言菜单支持 **跟随系统**、**简体中文**、**繁體中文** 和 **English**。桌面界面立即切换，Steam 游戏名仍采用 Steam 客户端语言。
+
+已安装旧版的玩家请先退出游戏，打开新版管理器，在 **有更新** 分组中逐个升级模组。下次启动游戏时，联机弹窗和加载提示才会读取新的语言设置。
+
+## 常见问题
+
+| 现象 | 先检查什么 |
+| --- | --- |
+| 列表中没有游戏，或选错了程序 | 点击 **刷新**，再用 **添加本地游戏** 选择实际运行的 `.exe` |
+| 看不到加载提示 | 切到窗口化或无边框模式，检查安装目录中 `slb.log` 和 `slb_status.txt` 的更新时间 |
+| 能进入大厅，却没有地址弹窗 | 核对游戏位数和实际使用的网络接口。同一局内重复连接同一玩家可能沿用已确认的地址 |
+| 主机已建房，朋友仍无法连接 | 核对主机的 `tcp.bound_port`、加入端填写的端口和映射关系，再比较双方的日志 |
 
 ## 文档
 
-- [图形界面说明](docs/GUI.md)
-- [配置说明](docs/CONFIG.md)
-- [加载器与插件集成](docs/INTEGRATIONS.md)
-- [SNS 适配说明](docs/SNS_ADAPTER.md)
-- [EOS 适配说明](docs/EOS_ADAPTER.md)
-- [架构说明](docs/ARCHITECTURE.md)
+- [图形界面指南](docs/GUI.md) · 扫描、语言、升级、卸载与排错
+- [配置和状态参考](docs/CONFIG.md) · 独立 INI 示例、端口和统计字段
+- [加载器集成](docs/INTEGRATIONS.md) · BepInEx 5、MelonLoader、UE4SS
+- [Steam P2P](docs/SNS_ADAPTER.md) · 现代接口、旧版接口与连接诊断
+- [EOS P2P](docs/EOS_ADAPTER.md) · 适用条件、连接流程与限制
+- [架构与开发](docs/ARCHITECTURE.md) · 核心模块、构建、测试和发布
 
-## License
+## 许可与声明
 
-[MIT](LICENSE)
+本项目采用 [MIT 许可证](LICENSE)，与 Valve、Steam、Epic Games 和 FRP 官方无关联。使用时仍需满足游戏和平台的登录、授权及使用条件。
