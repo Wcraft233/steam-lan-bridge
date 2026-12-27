@@ -8,7 +8,7 @@
 
 SteamLanBridge 为 Windows 上的 Steam 和 EOS P2P 游戏提供直连隧道。玩家照常使用游戏大厅和好友邀请，加入时填写房主的 IP 地址和端口。
 
-**[下载 Windows x64 图形版](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-Gui-win-x64.zip)**　·　[全部下载与更新记录](https://github.com/Wcraft233/steam-lan-bridge/releases/latest)　·　[使用指南](docs/GUI.md)　·　[反馈问题](https://github.com/Wcraft233/steam-lan-bridge/issues)
+**[下载 Windows x64 图形版](https://github.com/Wcraft233/steam-lan-bridge/releases/latest/download/SteamLanBridge-Gui-win-x64.zip)**　·　[全部下载与更新记录](https://github.com/Wcraft233/steam-lan-bridge/releases/latest)　·　[使用指南](docs/GUI.md)　·　[反馈问题](https://github.com/Wcraft233/steam-lan-bridge/issues/new/choose)
 
 图形版支持 **Windows 10 / 11 x64**，自带运行环境，可自动为 32 位和 64 位游戏安装对应模组。
 
@@ -39,7 +39,7 @@ SteamLanBridge 为 Windows 上的 Steam 和 EOS P2P 游戏提供直连隧道。�
 - [配置与状态参考](docs/CONFIG.md) — 设置固定房主、查看监听端口和已连接的会话。
 - [架构与开发](docs/ARCHITECTURE.md) — 从源码构建、运行测试和打包发布。
 
-[提交问题](https://github.com/Wcraft233/steam-lan-bridge/issues/new) 时，请附上游戏名或 AppID、模组版本、玩家人数，以及哪一步出现了问题。联机故障可附上[诊断日志](docs/GUI.md#诊断和测试方案)。
+[提交反馈](https://github.com/Wcraft233/steam-lan-bridge/issues/new/choose) 后，机器人会按标题和正文分类，并在评论中给出排查建议。补充信息时请编辑原帖，分析会同步更新。分享[诊断日志](docs/GUI.md#诊断和测试方案)前请遮盖个人信息。
 
 ## 参与项目
 

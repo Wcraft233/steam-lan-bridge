@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 日志与联机诊断
+    url: https://github.com/Wcraft233/steam-lan-bridge/blob/main/docs/GUI.md
+    about: 定位日志、解读诊断报告、验证候选方案和导出记录
+  - name: 查询已有问题
+    url: https://github.com/Wcraft233/steam-lan-bridge/issues?q=is%3Aissue
+    about: 查看已有反馈和解决方法，包括已关闭的问题

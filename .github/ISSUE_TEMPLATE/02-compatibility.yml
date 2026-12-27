@@ -1,0 +1,45 @@
+name: 游戏兼容性与适配申请
+description: 提交实测结果、纠正清单标记或申请新的游戏适配
+title: "[兼容性] "
+body:
+  - type: input
+    id: game
+    attributes:
+      label: 游戏名称或 Steam AppID
+      description: 有 AppID 时请一起填写，便于匹配清单。
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: 兼容性结论
+      options:
+        - 运行良好
+        - 部分支持
+        - 不兼容
+        - 实验性或待验证
+        - 申请新增适配
+        - 纠正现有记录
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 游戏和模组版本
+  - type: input
+    id: environment
+    attributes:
+      label: 主程序、架构与加载方式
+      description: 填写 EXE 文件名、位数、引擎及实际使用的加载器。
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 实测依据或适配需求
+      description: 说明游戏使用的联机方式、已验证的功能、失败阶段以及希望清单如何调整。
+    validations:
+      required: true
+  - type: textarea
+    id: diagnosis
+    attributes:
+      label: 诊断结果或候选方案
+      description: 可附 analysis.txt、calls.log、候选 JSON 或诊断 ZIP。提交的内容公开可见。附图或日志前，请遮盖 IP、账号、访问令牌和个人文件路径。

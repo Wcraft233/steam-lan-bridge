@@ -1,0 +1,36 @@
+name: 文档与翻译反馈
+description: 报告说明缺失、步骤过时、翻译错误或术语不一致
+title: "[文档] "
+labels: ["documentation"]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 反馈内容
+      options:
+        - 文档缺失或过时
+        - 链接错误
+        - 界面翻译
+        - 游戏内翻译
+        - 新语言建议
+    validations:
+      required: true
+  - type: input
+    id: location
+    attributes:
+      label: 文档位置或界面路径
+      description: 请提供章节链接或界面位置。涉及翻译时注明语言和版本。
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 原文与问题
+      description: 说明当前内容哪里不准确，或缺少哪些信息。
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: 建议修改
+      description: 可提供建议译文、参考资料或脱敏截图。

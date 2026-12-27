@@ -1,0 +1,58 @@
+name: 联机故障
+description: 无法建房、加入失败、玩家互不可见或同步异常
+title: "[联机] "
+labels: ["bug"]
+body:
+  - type: input
+    id: game
+    attributes:
+      label: 游戏名称或 Steam AppID
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 模组版本
+      description: 填写游戏内实际安装的模组版本。两端版本不同时请分别注明。
+    validations:
+      required: true
+  - type: dropdown
+    id: transport
+    attributes:
+      label: 联机接口
+      options:
+        - Steam P2P
+        - EOS P2P
+        - Photon PUN 2
+        - 其他
+        - 不确定
+  - type: dropdown
+    id: stage
+    attributes:
+      label: 故障阶段
+      options:
+        - 建房或监听
+        - 加入或建立连接
+        - 进入对局后不同步
+        - 多人互不可见
+        - 延迟、丢包或断线
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: players
+    attributes:
+      label: 人数与网络环境
+      description: 请说明房主和客机数量、使用局域网、虚拟组网还是端口映射。
+  - type: textarea
+    id: result
+    attributes:
+      label: 联机过程和两端表现
+      description: 请按发生顺序写出双方操作、预期结果、实际表现和出现故障的时间。
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 联机日志或截图
+      description: 正常启动时可对照双方的 slb.log 和 slb_status.txt。可拖入已检查的诊断 ZIP、日志片段或截图。提交的内容公开可见。附图或日志前，请遮盖 IP、账号、访问令牌和个人文件路径。

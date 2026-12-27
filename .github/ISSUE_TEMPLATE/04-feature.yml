@@ -1,0 +1,24 @@
+name: 功能建议
+description: 描述现有流程的限制、希望实现的行为和适用场景
+title: "[建议] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: 使用场景与现有限制
+      description: 说明想完成的任务和当前遇到的困难。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的行为
+      description: 描述怎样操作、希望看到什么结果，以及怎样判断需求已满足。
+    validations:
+      required: true
+  - type: textarea
+    id: alternative
+    attributes:
+      label: 现有替代方案与补充材料
+      description: 可附相关界面草图或参考资料。提交的内容公开可见。附图或日志前，请遮盖 IP、账号、访问令牌和个人文件路径。
