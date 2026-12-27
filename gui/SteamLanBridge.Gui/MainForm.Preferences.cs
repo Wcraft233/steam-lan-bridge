@@ -93,11 +93,11 @@ public sealed partial class MainForm
 
         var general = sections[0];
         string[] palettes = ["blue", "teal", "dark"];
-        string[] languages = [I18n.Auto, I18n.Simplified, I18n.Traditional, I18n.English];
+        string[] languages = [I18n.Auto, .. I18n.Languages];
         var palette = general.Choice(T("ColorScheme"), Math.Max(0, Array.IndexOf(palettes, _preferences.Palette)),
             T("ColorBlue"), T("ColorTeal"), T("ColorDark"));
         var language = general.Choice(T("Language"), Math.Max(0, Array.IndexOf(languages, I18n.Preference)),
-            T("SystemLanguage"), "简体中文", "繁體中文", "English");
+            [T("SystemLanguage"), .. I18n.Languages.Select(I18n.LanguageName)]);
         general.Caption(T("AppearanceHint"));
         general.Caption(T("PromptShortcut"), true);
         var shortcut = general.Field(new ShortcutButton(ConnectionSettings.LoadShortcut(), DeviceDpi));
@@ -217,9 +217,55 @@ public sealed partial class MainForm
         layout.Controls.Add(filter, 0, 1);
         layout.SetColumnSpan(filter, 2);
         var list = new ListBox {
-            AccessibleName = T("Profiles"), DisplayMember = nameof(GameProfile.Name),
+            AccessibleName = T("Profiles"), DisplayMember = nameof(GameProfile.ListLabel),
+            DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = Math.Max(D(28), Font.Height + D(10)),
             Dock = DockStyle.Fill, IntegralHeight = false, HorizontalScrollbar = true,
             BackColor = Theme.SurfaceMuted, ForeColor = Theme.Text
+        };
+        var tips = new ToolTip { AutoPopDelay = 15000 };
+        list.Disposed += (_, _) => tips.Dispose();
+        int hovered = -1;
+        void ClearTip() {
+            hovered = -1;
+            tips.Hide(list);
+        }
+        list.MouseLeave += (_, _) => ClearTip();
+        list.MouseWheel += (_, _) => ClearTip();
+        list.MouseMove += (_, mouse) => {
+            int index = list.IndexFromPoint(mouse.Location);
+            if (index == hovered) return;
+            ClearTip();
+            if (index < 0 || index >= list.Items.Count) return;
+            hovered = index;
+            tips.Show(((GameProfile)list.Items[index]).Description, list, mouse.X + D(12), mouse.Y + D(18), 15000);
+        };
+        list.DrawItem += (_, item) => {
+            item.DrawBackground();
+            if (item.Index < 0 || item.Index >= list.Items.Count) return;
+            var entry = (GameProfile)list.Items[item.Index];
+            var bounds = item.Bounds;
+            bounds.Inflate(-D(6), 0);
+            const TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+                TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
+            if (entry.Suitability?.Incompatible == true) {
+                int icon = D(16);
+                int badgeWidth = TextRenderer.MeasureText(entry.Label, list.Font).Width + icon + D(16);
+                int left = bounds.Left + Math.Min(Math.Max(0, bounds.Width - badgeWidth),
+                    TextRenderer.MeasureText(entry.Name, list.Font).Width + D(10));
+                var badge = new Rectangle(left, bounds.Top + D(2), badgeWidth, bounds.Height - D(4));
+                using var brush = new SolidBrush(Theme.DangerSurface);
+                item.Graphics.FillRectangle(brush, badge);
+                DetailsView.DrawAlert(item.Graphics, new Rectangle(left + D(5),
+                    bounds.Top + (bounds.Height - icon) / 2, icon, icon), Color.White);
+                badge.X += icon + D(9);
+                badge.Width -= icon + D(9);
+                TextRenderer.DrawText(item.Graphics, entry.Label, list.Font, badge, Color.White, flags);
+                bounds.Width = Math.Max(0, left - bounds.Left - D(6));
+                TextRenderer.DrawText(item.Graphics, entry.Name, list.Font, bounds, item.ForeColor, flags);
+            } else {
+                TextRenderer.DrawText(item.Graphics, entry.ListLabel, list.Font, bounds, item.ForeColor, flags);
+            }
+            item.DrawFocusRectangle();
         };
         layout.Controls.Add(list, 0, 2);
         layout.SetColumnSpan(list, 2);
@@ -227,14 +273,18 @@ public sealed partial class MainForm
         void Render(bool refreshSelection = true)
         {
             var catalog = Compatibility.Current;
-            if (refreshSelection) selected = SelectedGame is { } game ? catalog.Match(game) : null;
+            if (refreshSelection) selected = SelectedGame is { } game ? catalog.Lookup(game) : null;
             var games = selected is { DetectedLocally: true } ? catalog.Games.Append(selected).ToArray() : catalog.Games;
-            var visible = games.Where(p => $"{p.Name} {p.AppId} {p.Transport} {p.Executable}"
+            var visible = games.Where(p => $"{p.ListLabel} {p.AppId} {p.Transport} {p.Executable} {p.Suitability?.Explanation}"
                 .Contains(filter.Text.Trim(), StringComparison.OrdinalIgnoreCase)).ToArray();
             // Populate before the page is attached to the form, without requiring a BindingContext.
             list.BeginUpdate();
             try {
+                if (hovered != -1) ClearTip();
                 list.Items.Clear();
+                list.HorizontalExtent = visible.Length == 0 ? 0 : visible.Max(entry =>
+                    TextRenderer.MeasureText(entry.ListLabel, list.Font).Width +
+                    D(entry.Suitability?.Incompatible == true ? 52 : 16));
                 list.Items.AddRange(visible);
                 if (visible.Length > 0) list.SelectedIndex = Math.Max(0, Array.IndexOf(visible, selected));
             }

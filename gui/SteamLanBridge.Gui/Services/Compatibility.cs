@@ -4,10 +4,17 @@ using System.Text.RegularExpressions;
 
 namespace SteamLanBridge.Gui;
 
-public sealed record GameProfile(string AppId, string Name, string Executable, string Transport, string Loader,
-    string[] EntryPoints, string Ui, int IntervalMs)
+public sealed record GameProfile(string AppId, string Name, string Executable, string Transport = "", string Loader = "",
+    string[]? EntryPoints = null, string Ui = "", int IntervalMs = 0)
 {
     [JsonIgnore] public bool DetectedLocally { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public GameSuitability? Suitability { get; init; }
+    [JsonIgnore] public bool HasSolution => EntryPoints is { Length: > 0 };
+    [JsonIgnore] public string Label => Suitability?.Label ?? I18n.Get("ProfileAvailable");
+    [JsonIgnore] public string ListLabel => Suitability == null ? Name : $"{Name}  ·  {Label}";
+    [JsonIgnore] public string Description => Suitability?.Explanation ??
+        (HasSolution ? $"{Name} · {Transport} · {Loader}" : Label);
 }
 
 public sealed record Compatibility(int Revision, GameProfile[] Games)
@@ -25,11 +32,16 @@ public sealed record Compatibility(int Revision, GameProfile[] Games)
     private static bool ValidProfile(GameProfile? p, bool manual = false)
     {
         static bool Valid(string? text) => text is { Length: > 0 and <= 120 } && !string.IsNullOrWhiteSpace(text) && !text.Any(char.IsControl);
-        return p != null && ((manual && string.IsNullOrEmpty(p.AppId)) ||
-            (Valid(p.AppId) && Regex.IsMatch(p.AppId, @"^[1-9][0-9]{0,9}$"))) &&
-            Valid(p.Name) && Valid(p.Executable) && Path.GetFileName(p.Executable) == p.Executable &&
-            p.Executable.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
-            p.Transport is "Steam" or "EOS" or "PhotonPUN" && Valid(p.Loader) &&
+        if (p == null || !Valid(p.Name) || !Valid(p.Executable) || Path.GetFileName(p.Executable) != p.Executable ||
+            !p.Executable.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || p.Suitability?.IsValid() == false)
+            return false;
+        if (!(manual && string.IsNullOrEmpty(p.AppId)) &&
+            (!Valid(p.AppId) || !Regex.IsMatch(p.AppId, @"^[1-9][0-9]{0,9}$"))) return false;
+
+        // Entries with just a suitability rating do not change runtime settings.
+        if (!p.HasSolution)
+            return p.Suitability != null && p.Transport == "" && p.Loader == "" && p.Ui == "" && p.IntervalMs == 0;
+        return p.Transport is "Steam" or "EOS" or "PhotonPUN" && Valid(p.Loader) &&
             p.Ui is "popup" or "overlay" or "auto" && p.IntervalMs is >= 100 and <= 60000 &&
             p.EntryPoints is { Length: > 0 and <= 32 } && p.EntryPoints.All(Valid);
     }
@@ -67,16 +79,17 @@ public sealed record Compatibility(int Revision, GameProfile[] Games)
             if (!ValidProfile(chosen, manual)) throw new InvalidDataException(I18n.Get("BadManifest"));
         }
         if (chosen == null) throw new InvalidDataException(I18n.Get("WrongProfile"));
-        if (chosen.Loader is not ("BepInEx 5" or "MelonLoader" or "UE4SS" or "version.dll" or "auto"))
+        if (chosen.HasSolution && chosen.Loader is not ("BepInEx 5" or "MelonLoader" or "UE4SS" or "version.dll" or "auto"))
             throw new InvalidDataException(I18n.Get("UnsupportedLoader"));
         return chosen;
     }
 
-    public static void SaveDraft(GameEntry game, GameProfile? profile, string path)
+    public static void SaveDraft(GameEntry game, GameProfile? profile, string path, GameSuitability? rating = null)
     {
         var draft = (profile ?? new GameProfile("", "", "", "Steam", string.IsNullOrWhiteSpace(game.LoaderName) ? "auto" : game.LoaderName,
             ["SteamAPI_Init"], "auto", 1000)) with {
-            AppId = game.SteamAppId ?? "", Name = game.Name, Executable = Path.GetFileName(game.ExecutablePath)
+            AppId = game.SteamAppId ?? "", Name = game.Name, Executable = Path.GetFileName(game.ExecutablePath),
+            Suitability = rating ?? profile?.Suitability
         };
         SaveFile(path, JsonSerializer.SerializeToUtf8Bytes(draft, new JsonSerializerOptions(Options) { WriteIndented = true }));
     }
@@ -116,12 +129,24 @@ public sealed record Compatibility(int Revision, GameProfile[] Games)
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
-    public GameProfile? Match(GameEntry game)
+    public GameProfile? Lookup(GameEntry game)
     {
         var profile = Games.FirstOrDefault(p => string.IsNullOrEmpty(game.SteamAppId)
             ? string.Equals(p.Executable, Path.GetFileName(game.ExecutablePath), StringComparison.OrdinalIgnoreCase)
             : p.AppId == game.SteamAppId);
         return profile ?? PhotonSupport.Detect(game);
+    }
+
+    public GameProfile? Match(GameEntry game)
+    {
+        var entry = Lookup(game);
+        return entry is { HasSolution: false } ? PhotonSupport.Detect(game) : entry;
+    }
+
+    public GameSuitability? InstallWarning(GameEntry game, GameProfile? imported = null)
+    {
+        if (imported?.Suitability is { Incompatible: true } local) return local;
+        return Lookup(game)?.Suitability is { Incompatible: true } known ? known : null;
     }
 
     public static bool IsPhoton(GameEntry game) => Current.Match(game)?.Transport == "PhotonPUN";

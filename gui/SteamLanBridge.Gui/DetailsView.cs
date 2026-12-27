@@ -83,7 +83,7 @@ internal sealed class DetailsView : UserControl
         _compatibilityLine = CreateIconLine(out _compatibilityIcon, out _compatibilityLabel);
         _compatibilityLabel.ForeColor = Theme.Success;
         _compatibilityIcon.Paint += DrawCompatibility;
-        foreach (Control element in new Control[] { _compatibilityLabel, _compatibilityIcon })
+        foreach (Control element in new Control[] { _compatibilityLine, _compatibilityLabel, _compatibilityIcon })
         {
             element.Cursor = Cursors.Hand;
             element.Click += (_, _) => ProfileRequested?.Invoke(this, EventArgs.Empty);
@@ -124,7 +124,7 @@ internal sealed class DetailsView : UserControl
     public void ApplyLanguage()
     {
         _advancedButton.Text = I18n.Get("AdvancedLaunch");
-        _compatibilityLabel.Text = _compatibilityIcon.AccessibleName = I18n.Get("ProfileAvailable");
+        if (_game != null) ShowCompatibility(Compatibility.Current.Lookup(_game));
         _pathHeader.Text = I18n.Get("Executable");
         _installHeader.Text = I18n.Get("InstallLocation");
         _pathText.AccessibleName = I18n.Get("ExecutablePath");
@@ -174,11 +174,7 @@ internal sealed class DetailsView : UserControl
         _engineIcon.AccessibleName = I18n.Format("Engine", game.EngineLabel);
         _toolTip.SetToolTip(_bitnessBadge, _bitnessBadge.AccessibleName);
         _toolTip.SetToolTip(_engineIcon, _engineIcon.AccessibleName);
-        var profile = Compatibility.Current.Match(game);
-        _compatibilityLine.Visible = profile != null;
-        string tip = profile == null ? "" : $"{profile.Name} · {profile.Transport} · {profile.Loader}";
-        _toolTip.SetToolTip(_compatibilityIcon, tip);
-        _toolTip.SetToolTip(_compatibilityLabel, tip);
+        ShowCompatibility(Compatibility.Current.Lookup(game));
         _advancedButton.Visible = game.SupportedArchitecture;
         _advancedButton.Enabled = game.CanInstall;
         _versionPanel.Visible = game.IsInstalled;
@@ -314,10 +310,16 @@ internal sealed class DetailsView : UserControl
             Place(_metaPanel, _metaPanel.GetPreferredSize(new Size(width, 0)).Height + D(2), compact ? 4 : 8);
             if (_compatibilityLine.Visible)
             {
-                int remaining = width - _compatibilityIcon.Width - _compatibilityIcon.Margin.Horizontal
+                bool warning = _compatibilityLine.BackColor == Theme.DangerSurface;
+                _compatibilityLine.Padding = warning ? new Padding(D(7), D(3), D(7), D(4)) : Padding.Empty;
+                _compatibilityLabel.Margin = new Padding(0, D(2), 0, 0);
+                int remaining = width - _compatibilityLine.Padding.Horizontal - _compatibilityIcon.Width - _compatibilityIcon.Margin.Horizontal
                     - _compatibilityLabel.Margin.Horizontal;
                 _compatibilityLabel.MaximumSize = new Size(Math.Max(1, remaining), 0);
-                Place(_compatibilityLine, _compatibilityLine.GetPreferredSize(new Size(width, 0)).Height + D(2), 8);
+                var preferred = _compatibilityLine.GetPreferredSize(new Size(width, 0));
+                int height = preferred.Height + D(2);
+                _compatibilityLine.SetBounds(x, y, Math.Min(width, preferred.Width + D(2)), height);
+                y += height + D(8);
             }
             if (_game.IsInstalled)
                 Place(_versionPanel, _versionPanel.GetPreferredSize(new Size(width, 0)).Height + D(2), 8);
@@ -335,17 +337,42 @@ internal sealed class DetailsView : UserControl
         base.Dispose(disposing);
     }
 
+    private void ShowCompatibility(GameProfile? entry)
+    {
+        _compatibilityLine.Visible = entry != null;
+        if (entry == null) return;
+        bool warning = entry.Suitability?.Incompatible == true;
+        _compatibilityLabel.Text = _compatibilityIcon.AccessibleName =
+            !warning && entry.HasSolution && entry.Suitability != null
+                ? $"{I18n.Get("ProfileAvailable")} · {entry.Label}" : entry.Label;
+        _compatibilityLabel.ForeColor = warning ? Color.White :
+            entry.HasSolution || entry.Suitability?.Status == "worksWell" ? Theme.Success : Theme.Link;
+        _compatibilityLine.BackColor = warning ? Theme.DangerSurface : Theme.Surface;
+        foreach (Control element in new Control[] { _compatibilityLine, _compatibilityIcon, _compatibilityLabel }) {
+            _toolTip.SetToolTip(element, entry.Description);
+            element.AccessibleDescription = entry.Description;
+        }
+        _compatibilityIcon.Invalidate();
+    }
+
     private void DrawCompatibility(object? sender, PaintEventArgs e)
     {
-        float size = _compatibilityIcon.Width;
-        var graphics = e.Graphics;
+        DrawAlert(e.Graphics, _compatibilityIcon.ClientRectangle, _compatibilityLabel.ForeColor);
+    }
+
+    internal static void DrawAlert(Graphics graphics, Rectangle bounds, Color color)
+    {
+        var state = graphics.Save();
+        graphics.TranslateTransform(bounds.X, bounds.Y);
+        float size = bounds.Width;
         graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         graphics.ScaleTransform(size / 20f, size / 20f);
-        using var ring = new Pen(_compatibilityLabel.ForeColor, 1.9f);
-        using var fill = new SolidBrush(_compatibilityLabel.ForeColor);
+        using var ring = new Pen(color, 1.9f);
+        using var fill = new SolidBrush(color);
         graphics.DrawEllipse(ring, 1.6f, 1.6f, 16.8f, 16.8f);
         graphics.DrawLine(ring, 10f, 5f, 10f, 11.5f);
         graphics.FillEllipse(fill, 8.8f, 13f, 2.4f, 2.4f);
+        graphics.Restore(state);
     }
 
     private void UpdateIcons()

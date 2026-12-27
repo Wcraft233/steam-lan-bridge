@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text;
+using System.Text.RegularExpressions;
 
 namespace SteamLanBridge.Gui;
 
@@ -10,20 +12,26 @@ public static class I18n
     public const string Traditional = "zh-Hant";
     public const string English = "en";
 
-    private static readonly Dictionary<string, Dictionary<string, string>> Catalogs = new()
-    {
-        [Simplified] = ReadCatalog(Simplified),
-        [Traditional] = ReadCatalog(Traditional),
-        [English] = ReadCatalog(English),
-    };
+    public static IReadOnlyList<string> Languages { get; } = typeof(I18n).Assembly.GetManifestResourceNames()
+        .Where(name => name.StartsWith("Locales/", StringComparison.Ordinal) && name.EndsWith(".json", StringComparison.Ordinal))
+        .Select(name => Path.GetFileNameWithoutExtension(name))
+        .OrderBy(code => code switch { Simplified => 0, Traditional => 1, English => 2, _ => 3 })
+        .ThenBy(code => code, StringComparer.Ordinal).ToArray();
+    private static readonly Dictionary<string, Dictionary<string, string>> Catalogs =
+        Languages.ToDictionary(language => language, ReadCatalog, StringComparer.Ordinal);
+
+    public static string LanguageName(string code) => Catalogs[code].GetValueOrDefault("LanguageName") ?? code;
 
     public static string Preference { get; private set; } = Auto;
     public static string Language { get; private set; } = Resolve(Auto, CultureInfo.CurrentUICulture);
 
     public static string Resolve(string? preference, CultureInfo system)
     {
-        if (preference is Simplified or Traditional or English) return preference;
-        if (system.TwoLetterISOLanguageName != "zh") return English;
+        if (preference != null && Catalogs.ContainsKey(preference)) return preference;
+        if (system.TwoLetterISOLanguageName != "zh") {
+            if (Catalogs.ContainsKey(system.Name)) return system.Name;
+            return Catalogs.ContainsKey(system.TwoLetterISOLanguageName) ? system.TwoLetterISOLanguageName : English;
+        }
         for (CultureInfo c = system; !c.Equals(CultureInfo.InvariantCulture); c = c.Parent)
         {
             if (c.Name is "zh-Hant" or "zh-TW" or "zh-HK" or "zh-MO") return Traditional;
@@ -86,7 +94,33 @@ public static class I18n
     {
         using Stream stream = typeof(I18n).Assembly.GetManifestResourceStream($"Locales/{language}.json")
             ?? throw new InvalidDataException($"Missing locale: {language}");
-        return JsonSerializer.Deserialize<Dictionary<string, string>>(stream)
+        var builtIn = JsonSerializer.Deserialize<Dictionary<string, string>>(stream)
             ?? throw new InvalidDataException($"Invalid locale: {language}");
+        string file = Path.Combine(AppContext.BaseDirectory, "locales", language + ".json");
+        try {
+            if (!File.Exists(file) || new FileInfo(file).Length > 1_000_000) return builtIn;
+            var local = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(file));
+            if (local == null) return builtIn;
+            foreach (var (key, value) in local) {
+                if (!builtIn.TryGetValue(key, out var original) || value == original ||
+                    string.IsNullOrWhiteSpace(value) || value.Length > 4096) continue;
+                if (SamePlaceholders(original, value)) builtIn[key] = value;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) {
+            Diagnostics.Trace($"Cannot read {language} translations: {ex.Message}");
+        }
+        return builtIn;
+    }
+
+    private static bool SamePlaceholders(string original, string translated)
+    {
+        static IEnumerable<string> Arguments(string value) => Regex.Matches(value, @"\{[^{}]*\}")
+            .Select(m => m.Value).Order(StringComparer.Ordinal);
+        try {
+            return CompositeFormat.Parse(translated).MinimumArgumentCount == CompositeFormat.Parse(original).MinimumArgumentCount
+                && Arguments(original).SequenceEqual(Arguments(translated));
+        }
+        catch (FormatException) { return false; }
     }
 }

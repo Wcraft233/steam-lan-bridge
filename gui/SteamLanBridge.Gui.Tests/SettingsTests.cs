@@ -11,6 +11,63 @@ namespace SteamLanBridge.Gui.Tests;
 
 internal static partial class Program
 {
+    private static void TestSuitability()
+    {
+        var catalog = Compatibility.Current;
+        var game = new GameEntry { SteamAppId = "1676840", Name = "For The King II", ExecutablePath = "For The King II.exe" };
+        var entry = catalog.Lookup(game)!;
+        Check(entry is { HasSolution: false, Suitability.Incompatible: true } && catalog.Match(game) == null,
+            "rating alone must not enable a transport");
+        Check(catalog.InstallWarning(game)?.ReasonKey == "ownServers", "server-hosted warning");
+        Check(catalog.Lookup(new GameEntry { ExecutablePath = "for the king ii.EXE" }) == entry, "manual EXE");
+        Check(catalog.InstallWarning(new GameEntry { SteamAppId = "527230", ExecutablePath = game.ExecutablePath }) == null,
+            "different Steam AppID must not match");
+        var peak = new GameEntry { SteamAppId = "3527290", ExecutablePath = "PEAK.exe" };
+        Check(catalog.Match(peak)?.Transport == "PhotonPUN" && catalog.InstallWarning(peak) == null,
+            "experimental profile should not warn");
+        string path = Path.Combine(AppPaths.Root, "test-language.txt");
+        string previous = I18n.Preference;
+        try {
+            foreach (var (language, warning, reason) in new[] {
+                ("en", "Incompatible", "own servers"),
+                ("zh-Hans", "不兼容", "自有服务器"),
+                ("zh-Hant", "不相容", "自有伺服器")
+            }) {
+                I18n.Save(path, language);
+                Check(entry.Label == warning && entry.ListLabel.Contains(warning) && entry.Description.Contains(reason),
+                    "template localization " + language);
+                Check(!I18n.Format("IncompatibleWarning", "Title", entry.Description).Contains("{1}"), "warning text");
+            }
+        } finally { I18n.Save(path, previous); }
+
+        GameProfile Parse(GameSuitability rating)
+        {
+            var fixture = entry with { Suitability = rating };
+            return Compatibility.Parse(JsonSerializer.SerializeToUtf8Bytes(new Compatibility(3, [fixture]))).Games.Single();
+        }
+        foreach (var key in new[] { "worksWell", "limited", "experimental", "untested" })
+            Check(!Parse(new(key)).Suitability!.Incompatible, key);
+        var custom = Parse(new("custom", "Local matches only", "Custom explanation"));
+        Check(custom.Label == "Local matches only" && custom.Description == "Custom explanation", "custom display");
+        var imported = Parse(new("incompatible", Reason: "Test reason"));
+        Check(catalog.InstallWarning(peak, imported)?.Explanation == "Test reason", "imported warning");
+        Check(catalog.InstallWarning(game, custom)?.ReasonKey == "ownServers", "catalog warning remains active");
+        foreach (var invalid in new[] {
+            new GameSuitability("custom"), new GameSuitability("custom", "bad\ntext"),
+            new GameSuitability("incompatible"), new GameSuitability("unrecognized"),
+            new GameSuitability("incompatible", ReasonKey: "bad-key"),
+            new GameSuitability("incompatible", ReasonKey: "ownServers", Reason: "conflicting")
+        }) {
+            try { Parse(invalid); throw new Exception("invalid rating accepted"); }
+            catch (InvalidDataException) { }
+        }
+        string json = Path.Combine(AppPaths.Root, "trial.json");
+        File.WriteAllBytes(json, JsonSerializer.SerializeToUtf8Bytes(imported));
+        Check(Compatibility.Import(game, json).Suitability == imported.Suitability, "rating-only import");
+        Compatibility.SaveDraft(game, null, json, entry.Suitability);
+        Check(Compatibility.Import(game, json).Suitability == entry.Suitability, "rating in diagnostic draft");
+    }
+
     private static void TestAdvancedLaunch()
     {
         var game = new GameEntry {

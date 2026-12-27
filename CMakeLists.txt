@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(SteamLanBridge VERSION 0.26.5 LANGUAGES C CXX)
+project(SteamLanBridge VERSION 0.26.6 LANGUAGES C CXX)
 
 if(NOT WIN32)
     message(FATAL_ERROR "SteamLanBridge targets Windows only.")
@@ -16,6 +16,11 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib/$<CONFIG>")
 
 option(SLB_BUILD_TESTS "Build SteamLanBridge tests" ON)
+
+file(GLOB SLB_LOCALES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/locales/*.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${SLB_LOCALES})
+include(cmake/GameText.cmake)
+slb_game_text("${CMAKE_CURRENT_BINARY_DIR}/game_text.generated.h")
 
 function(slb_target_defaults target_name)
     target_compile_definitions(${target_name} PRIVATE
@@ -57,7 +62,7 @@ add_library(slb_core STATIC
 )
 slb_target_defaults(slb_core)
 target_compile_definitions(slb_core PRIVATE SLB_VERSION="${PROJECT_VERSION}")
-target_include_directories(slb_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_include_directories(slb_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(slb_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/minhook/include")
 target_include_directories(slb_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui/backends"

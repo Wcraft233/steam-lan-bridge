@@ -20,7 +20,7 @@ public sealed class SteamScanResult
 
 public sealed class SteamScanner
 {
-    private const string SteamworksSharedAppId = "228980";
+    internal const string SteamworksSharedAppId = "228980";
 
     private static readonly Regex PairRegex = new(
         @"""(?<key>(?:\\.|[^""])*)""\s+""(?<value>(?:\\.|[^""])*)""",
@@ -194,7 +194,7 @@ public sealed class SteamScanner
                 {
                     continue;
                 }
-                if (IsSteamworksSharedApp(appId, name, installDir))
+                if (IsRedistributable(appId, name, installDir))
                 {
                     continue;
                 }
@@ -222,10 +222,26 @@ public sealed class SteamScanner
         return games;
     }
 
-    private static bool IsSteamworksSharedApp(string appId, string name, string installDir) =>
-        string.Equals(appId, SteamworksSharedAppId, StringComparison.OrdinalIgnoreCase) ||
-        installDir.Contains("Steamworks Shared", StringComparison.OrdinalIgnoreCase) ||
-        name.Contains("Steamworks Common Redistributables", StringComparison.OrdinalIgnoreCase);
+    // Cached entries predate the scan filter, and localized names vary by Steam client.
+    internal static bool IsRedistributable(string? appId, string name, string path)
+    {
+        if (appId == SteamworksSharedAppId || string.Equals(name, "Steamworks Common Redistributables", StringComparison.OrdinalIgnoreCase)
+            || name is "Steamworks 常见可再发行文件" or "Steamworks 常見可轉散發檔案") return true;
+        return IsRedistPath(path);
+    }
+
+    internal static bool IsRedistPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        foreach (string part in path.Split('\\', '/')) {
+            if (part.Equals("Steamworks Shared", StringComparison.OrdinalIgnoreCase) ||
+                part.Equals("_CommonRedist", StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        string file = Path.GetFileName(path);
+        return file.Equals("DXSETUP.exe", StringComparison.OrdinalIgnoreCase) ||
+            file.StartsWith("vc_redist.", StringComparison.OrdinalIgnoreCase) ||
+            file.StartsWith("vcredist_", StringComparison.OrdinalIgnoreCase);
+    }
 
     public static string? FindGameExecutable(string gameDirectory, string gameName)
     {
@@ -240,7 +256,7 @@ public sealed class SteamScanner
         List<string> files = new();
         try
         {
-            files.AddRange(Directory.EnumerateFiles(gameDirectory, "*.exe", options));
+            files.AddRange(Directory.EnumerateFiles(gameDirectory, "*.exe", options).Where(path => !IsRedistPath(path)));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

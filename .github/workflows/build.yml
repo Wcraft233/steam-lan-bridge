@@ -267,6 +267,12 @@ jobs:
             throw "dotnet publish output is missing Assets/Icons"
           }
           Copy-Item "dist/gui-publish/Assets" "dist/gui-release/Assets" -Recurse -Force
+          Copy-Item "dist/gui-publish/locales" "dist/gui-release/locales" -Recurse -Force
+          foreach ($file in Get-ChildItem 'locales' -Filter '*.json') {
+            if (!(Test-Path -LiteralPath (Join-Path "dist/gui-release/locales" $file.Name))) {
+              throw "GUI release is missing locale $($file.Name)"
+            }
+          }
           if (-not (Test-Path "dist/gui-release/Assets/Icons/close.png")) {
             throw "GUI release packaging is missing Assets/Icons"
           }

@@ -8,7 +8,9 @@ public static class GameLibrary
 {
     // Keep saved per-game settings when a library drive is offline or a game is reinstalled.
     public static List<GameEntry> ListedGames(IEnumerable<GameEntry> games) =>
-        games.Where(game => (game.IsInstalled && Directory.Exists(game.InstallDir)) || HasGameFiles(game)).ToList();
+        games.Where(game => game.Id != "steam:" + SteamScanner.SteamworksSharedAppId &&
+            !SteamScanner.IsRedistributable(game.SteamAppId, game.Name, game.ExecutablePath) &&
+            ((game.IsInstalled && Directory.Exists(game.InstallDir)) || HasGameFiles(game))).ToList();
 
     private static bool HasGameFiles(GameEntry game)
     {

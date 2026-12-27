@@ -472,11 +472,7 @@ void LoadOverlayFonts(float scale) {
             static ImVector<ImWchar> ranges;
             ImFontGlyphRangesBuilder builder;
             builder.AddRanges(io.Fonts->GetGlyphRangesDefault());
-            for (const auto& label : {ui::Settings, ui::Persistence, ui::RoleLabel, ui::Host, ui::Join,
-                                      ui::HostPort, ui::Address, ui::Port, ui::HostHint, ui::JoinHint,
-                                      ui::Ok, ui::Cancel, ui::InvalidHostPort, ui::InvalidAddress,
-                                      ui::InvalidPort, ui::Loaded, ui::Close, ui::Dismiss, ui::Paste,
-                                      ui::Listening, ui::Reopen, ui::PortFailed})
+            for (const auto& label : ui::game_labels)
                 builder.AddText(T(label));
             ranges.clear();
             builder.BuildRanges(&ranges);

@@ -367,6 +367,10 @@ public sealed partial class MainForm : Form
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
 
         string path = dialog.FileName;
+        if (SteamScanner.IsRedistPath(path)) {
+            ShowError(T("InvalidExecutable"), T("ChooseExe"));
+            return;
+        }
         GameBitness bitness = PeInspector.Inspect(path);
         if (bitness == GameBitness.Unknown)
         {
@@ -713,7 +717,8 @@ public sealed partial class MainForm : Form
         if (game != null && _advancedSessions.TryGetValue(game.Id, out var session)) {
             options = session.Options;
             modes.Add(T("InstallMethod") + " · " + game.LoaderName);
-            if (options.Imported is { } trial) modes.Add(T("TrialProfile") + " · " + trial.Transport + " · " + trial.Loader);
+            if (options.Imported is { } trial)
+                modes.Add(T("TrialProfile") + " · " + (trial.HasSolution ? $"{trial.Transport} · {trial.Loader}" : trial.Label));
         }
         if (options.Diagnostics) modes.Add(T("DiagnosticHint"));
         if (options.SkipCompatibility) modes.Add(T("SkipCompatibility"));
@@ -800,11 +805,15 @@ public sealed partial class MainForm : Form
         }
     }
 
-    private bool ConfirmInstall(GameEntry game)
+    private bool ConfirmInstall(GameEntry game, GameProfile? imported = null)
     {
+        if (Compatibility.Current.InstallWarning(game, imported) is { Explanation: { } reason }) {
+            using var incompatibility = InstallWarningForm.Incompatible(game.Name, reason);
+            if (incompatibility.ShowDialog(this) != DialogResult.OK) return false;
+        }
         string? antiCheat = AntiCheatDetector.Detect(game);
         if (antiCheat == null) return true;
-        using AntiCheatWarningForm warning = new(game.Name, antiCheat);
+        using var warning = InstallWarningForm.AntiCheat(game.Name, antiCheat);
         return warning.ShowDialog(this) == DialogResult.OK;
     }
 
@@ -815,8 +824,6 @@ public sealed partial class MainForm : Form
 
     private bool UpgradeBeforeLaunch(GameEntry game)
     {
-        if (!_preferences.ShouldUpgrade(game)) return true;
-        if (!ConfirmInstall(game)) return false;
         try {
             ModInstaller.Install(game, AppPaths.PayloadRoot, AppPaths.InstallsRoot);
             _store.Save(_state);
@@ -831,8 +838,8 @@ public sealed partial class MainForm : Form
 
     private void LaunchGame(GameEntry game, LaunchOptions options, bool advanced = false)
     {
-        if (!UpgradeBeforeLaunch(game)) return;
         options = _preferences.Resolve(options);
+        if (_preferences.ShouldUpgrade(game) && (!ConfirmInstall(game, options.Imported) || !UpgradeBeforeLaunch(game))) return;
         if (options != default && ModVersioning.IsUpgradeAvailable(game)) {
             ShowError(T("LaunchFailed"), I18n.Format("UpgradeTo", ModVersioning.Current));
             return;

@@ -7,7 +7,7 @@ public readonly record struct LaunchOptions(bool Diagnostics = false, bool SkipC
     GameProfile? Imported = null)
 {
     public GameProfile? Profile(GameEntry game) =>
-        SkipCompatibility ? null : Imported ?? Compatibility.Current.Match(game);
+        SkipCompatibility ? null : Imported is { HasSolution: true } ? Imported : Compatibility.Current.Match(game);
 }
 
 public static partial class ModInstaller

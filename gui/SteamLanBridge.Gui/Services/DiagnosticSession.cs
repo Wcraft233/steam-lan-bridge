@@ -22,7 +22,9 @@ public sealed record DiagnosticSession(string Id, string Exe, long Started, long
         var session = new DiagnosticSession(game.Id, game.ExecutablePath, DateTime.UtcNow.Ticks,
             Size("slb.log"), Size("slb_calls.log"));
         Directory.CreateDirectory(session.DirectoryPath);
-        Compatibility.SaveDraft(game, options.Profile(game), Path.Combine(session.DirectoryPath, "profile.json"));
+        var profile = options.Profile(game);
+        var rating = options.Imported?.Suitability ?? Compatibility.Current.Lookup(game)?.Suitability;
+        Compatibility.SaveDraft(game, profile, Path.Combine(session.DirectoryPath, "profile.json"), rating);
         return session;
     }
 

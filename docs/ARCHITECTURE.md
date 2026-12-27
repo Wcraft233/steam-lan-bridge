@@ -1,6 +1,6 @@
 # 架构与开发
 
-[项目首页](../README.md) · [配置和状态参考](CONFIG.md) · [Steam P2P](SNS_ADAPTER.md) · [EOS P2P](EOS_ADAPTER.md)
+[项目首页](../README.md) · [配置和状态参考](CONFIG.md) · [Steam 和 EOS 联机排查](TUNNELS.md)
 
 ## 进程和组件
 
@@ -9,8 +9,8 @@
 | 位置 | 职责 |
 | --- | --- |
 | `gui/SteamLanBridge.Gui/` | .NET 8 WinForms 管理器，负责扫描、安装、状态通知、语言、更新与诊断导出 |
-| `compatibility/games.json` | 按 AppID 或 EXE 匹配的游戏清单，提供采样周期、界面模式和接口说明 |
-| `integrations/PhotonPun/PhotonPun.cs` | [Photon PUN 2](PHOTON.md) 的 事件观察、房间配对、快照转发和心跳检测 |
+| `compatibility/v2/games.json` | 按 AppID 或 EXE 匹配的游戏清单，提供适用性、采样周期、界面模式和接口说明 |
+| `integrations/PhotonPun/PhotonPun.cs` | [Photon PUN 2](PHOTON.md) 的事件观察、房间配对、快照转发和心跳检测 |
 | `integrations/`、`proxy/`、`tools/` | 加载器插件、默认加载入口和独立启动器 |
 | `src/dllmain.cpp`、`src/config.cpp`、`src/runtime.cpp` | 初始化、解析 INI、管理适配器和状态线程 |
 | `src/steam_sns_adapter.cpp`、`src/*_compat.h` | Steam 和 EOS 会话、隧道监听与消息帧 |
@@ -41,16 +41,43 @@
 | `ui-language.txt` | 管理器或手动安装用户 | 管理器即时切换，原生核心在启动时读取 |
 | `slb_status.txt` | 状态线程 | 管理器约每 700 毫秒读取一次，按 PID 和会话数显示通知 |
 | `slb.log` | 原生日志模块 | 按时间戳核对接口初始化、监听和建连过程 |
+| `diagnostics/<游戏ID>/<启动时间>/` | 管理器与诊断监测进程 | 启动时保存 `profile.json`，游戏退出后从本次运行的日志中提取 `calls.log` |
 
 运行时先写同目录临时文件，再替换 INI 或状态快照。默认状态刷新周期为 1 秒。`detected.*` 来自当前进程的 IPv4 套接字表，`tunnel.*` 来自房主监听设置。字段说明见[配置参考](CONFIG.md)。
 
-## 界面与本地化
+## 维护兼容性清单
+
+编辑 [compatibility/v2/games.json](https://github.com/Wcraft233/steam-lan-bridge/blob/main/compatibility/v2/games.json)，在 `games` 数组中添加或修改条目，并递增顶层 `revision`。每个 AppID 只能出现一次。旧版管理器继续读取 `compatibility/games.json`。
+
+只标记适用性时，填写 AppID、名称、主程序文件名和 `suitability` 即可。已有适配方案的游戏可同时保留 `transport`、`loader`、`entryPoints`、`ui` 和 `intervalMs`。
+
+```json
+{
+  "appId": "1676840",
+  "name": "为了吾王II / For The King II",
+  "executable": "For The King II.exe",
+  "suitability": { "status": "incompatible", "reasonKey": "ownServers" }
+}
+```
+
+| 字段 | 填写方式 |
+| --- | --- |
+| `status` | `worksWell` 运行良好、`limited` 部分支持、`experimental` 实验性、`untested` 尚未测试、`incompatible` 不兼容、`custom` 自定义 |
+| `text` | 仅 `custom` 必填，最多 80 个字符。自定义文字按原文显示 |
+| `reasonKey` | 程序预设的原因模板，`ownServers` 表示使用自有服务器，`unsupportedProtocol` 表示协议暂未支持 |
+| `reason` | 自定义原因，最多 500 个字符。与 `reasonKey` 二选一 |
+
+`incompatible` 必须给出原因。安装警告根据状态标识触发，所有预设随界面语言切换。自定义示例为 `{"status":"custom","text":"仅支持双人合作","reason":"三人模式使用另一套联机协议"}`。
+
+## 贡献翻译
 
 WinForms 使用 PerMonitorV2。原生桌面窗口使用线程级 DPI 感知。Unity 和 Unreal 默认优先使用 Dear ImGui 覆盖层，支持 D3D11、D3D12、OpenGL 和 Vulkan。
 
-- 桌面资源位于 `gui/SteamLanBridge.Gui/Locales/`。三个 JSON 文件以资源形式嵌入程序集，键名和格式参数保持一致。
-- 原生文案位于 `src/ui_text.h`。新增中文文案时同步检查 `LoadOverlayFonts` 的字形集合。
-- 语言偏好值为 `auto`、`zh-Hans`、`zh-Hant` 和 `en`。游戏标识及引擎识别结果在展示时翻译。
+1. 在仓库根目录的 [locales](https://github.com/Wcraft233/steam-lan-bridge/tree/main/locales) 中编辑对应的 UTF-8 JSON 文件。新增语言时，复制 `en.json`，按语言标签命名，例如 `fr.json` 或 `pt-BR.json`，将 `LanguageName` 写为该语言的自称。
+2. 翻译字符串值，保留键名、换行符和 `{0}`、`{1}` 等占位符。以 `Game.` 开头的键用于游戏内弹窗和覆盖层，其余键用于管理器。适用性及原因模板的翻译也在这里。
+3. 运行下方的无界面测试，确认各语言键名和占位符一致。提交 Pull Request 时说明语言和改动范围。
+
+管理器构建时自动收录语言文件。图形版同时附带 `locales` 目录，可在本地编辑已有翻译并重启管理器预览，缺失或格式错误的条目回退到内置文案。CMake 在配置阶段从相同的 JSON 文件提取游戏内文案。更新游戏内翻译后需重新构建并升级模组。
 
 ## 构建与测试
 
@@ -69,7 +96,7 @@ dotnet run --project gui/SteamLanBridge.Gui.Tests -c Release
 
 原生输出在 `build-x64/bin/Release` 和 `build-x86/bin/Release`，包含 `SteamLanBridge.dll`、`slb_launch.exe` 和 `version.dll`。默认启用 `SLB_BUILD_TESTS`。回环测试覆盖普通请求拒绝、端口切换和绑定失败后保留原监听。
 
-仅验证设置持久化、重置范围和模拟更新时，运行 `dotnet run --project gui/SteamLanBridge.Gui.Tests -c Release -- --settings-only`。该命令使用临时数据目录，无需打开窗口。
+验证设置、游戏库、方案导入、诊断输出、Photon 转发和更新流程时，运行 `dotnet run --project gui/SteamLanBridge.Gui.Tests -c Release -- --settings-only`。该命令使用临时数据目录，无需打开窗口。
 
 GUI 服务测试使用本地模拟的发布清单和 ZIP 检查更新流程，验证诊断导出，并用三个 UDP 回环端点检查 Photon PUN 配对、转发和心跳超时。
 

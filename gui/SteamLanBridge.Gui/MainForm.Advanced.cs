@@ -11,7 +11,7 @@ public sealed partial class MainForm
         using var infoImage = UiIcons.Load("advanced_info", DpiScale.Dip(DeviceDpi, 19));
         var current = game.IsInstalled ? ModInstaller.InstalledMethod(game) : (ModLoaderKind?)null;
         bool needsUpgrade = ModVersioning.IsUpgradeAvailable(game) && !_preferences.UpdateMods;
-        var bundled = Compatibility.Current.Match(game);
+        var bundled = Compatibility.Current.Lookup(game);
         GameProfile? imported = null;
         bool diagnostic = _preferences.DiagnosticsOnly;
         var methodTitle = dialog.Caption(T("InstallMethod"), true);
@@ -64,10 +64,14 @@ public sealed partial class MainForm
                 : !choice.Available ? T("NoMethod")
                 : change ? I18n.Format("SwitchHint", game.LoaderName, choice.Name) : T("MethodHint");
             var profile = SelectedProfile();
-            if (profile?.Transport == "PhotonPUN" && choice.Kind != ModLoaderKind.BepInEx5)
+            if (profile?.Transport == "PhotonPUN" && profile.HasSolution && choice.Kind != ModLoaderKind.BepInEx5)
                 hint.Text += Environment.NewLine + T("PhotonMethodHint");
+            string source = T(imported == null ? "Profiles" : "TrialProfile");
             profileInfo.Text = profile == null ? T("DefaultProfile") :
-                $"{(imported == null ? T("Profiles") : T("TrialProfile"))} · {profile.Transport} · {profile.Loader} · {profile.Ui} · {profile.IntervalMs} ms";
+                source + (profile.Suitability == null ? "" : " · " + profile.Label) +
+                (profile.HasSolution ? $" · {profile.Transport} · {profile.Loader} · {profile.Ui} · {profile.IntervalMs} ms" : "");
+            profileInfo.ForeColor = profile?.Suitability?.Incompatible == true ? Theme.Danger : Theme.Muted;
+            tips.SetToolTip(profileInfo, profile?.Description ?? "");
             import.Enabled = !skip.Checked;
             import.Text = imported == null ? T("ImportProfile") : T("ClearImport");
             string tip = string.Join(Environment.NewLine, T("AdvancedLaunch"), T("InstallMethod") + " · " + choice.Name,
@@ -112,8 +116,8 @@ public sealed partial class MainForm
         var chosen = chosenMethod.Kind;
         var options = new LaunchOptions(diagnostic, skip.Checked, skip.Checked ? null : imported);
         if (chosen != current) {
-            if (!UpgradeBeforeLaunch(game)) return;
-            if (!ConfirmInstall(game)) return;
+            if (!ConfirmInstall(game, options.Imported)) return;
+            if (_preferences.ShouldUpgrade(game) && !UpgradeBeforeLaunch(game)) return;
             try {
                 if (!game.IsInstalled) ModInstaller.Install(game, AppPaths.PayloadRoot, AppPaths.InstallsRoot, chosen);
                 else ModInstaller.SwitchMethod(game, chosen, AppPaths.PayloadRoot);

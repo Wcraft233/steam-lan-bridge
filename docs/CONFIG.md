@@ -1,6 +1,6 @@
 # 配置和状态参考
 
-[项目首页](../README.md) · [图形界面指南](GUI.md) · [Steam P2P](SNS_ADAPTER.md) · [EOS P2P](EOS_ADAPTER.md)
+[项目首页](../README.md) · [图形界面指南](GUI.md) · [Steam 和 EOS 联机排查](TUNNELS.md)
 
 ## 找到生效的配置
 

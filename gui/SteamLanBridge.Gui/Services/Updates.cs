@@ -66,7 +66,7 @@ public sealed class Updates : IDisposable
     }
 
     public Task<byte[]> Manifest(CancellationToken ct) =>
-        Read($"https://raw.githubusercontent.com/{Repo}/main/compatibility/games.json", 2_000_000, ct);
+        Read($"https://raw.githubusercontent.com/{Repo}/main/compatibility/v2/games.json", 2_000_000, ct);
 
     public async Task<GuiRelease> Check(CancellationToken ct)
     {

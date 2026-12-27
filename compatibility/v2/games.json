@@ -1,0 +1,22 @@
+{
+  "revision": 2,
+  "games": [
+    {
+      "appId": "3527290",
+      "name": "PEAK",
+      "executable": "PEAK.exe",
+      "suitability": { "status": "experimental" },
+      "transport": "PhotonPUN",
+      "loader": "BepInEx 5",
+      "entryPoints": ["Photon.Realtime.LoadBalancingClient.OpRaiseEvent", "Photon.Realtime.LoadBalancingClient.EventReceived"],
+      "ui": "popup",
+      "intervalMs": 500
+    },
+    {
+      "appId": "1676840",
+      "name": "为了吾王II / For The King II",
+      "executable": "For The King II.exe",
+      "suitability": { "status": "incompatible", "reasonKey": "ownServers" }
+    }
+  ]
+}

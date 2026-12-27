@@ -1,19 +1,29 @@
 namespace SteamLanBridge.Gui;
 
-internal sealed class AntiCheatWarningForm : Form
+internal sealed class InstallWarningForm : Form
 {
     private readonly Button _continueButton;
     private readonly Button _cancelButton;
     private readonly Label _title;
     private readonly Label _body;
     private readonly Panel _message;
-    private static string ConfirmText => I18n.Get("AcceptRisk");
-    private readonly System.Windows.Forms.Timer _countdownTimer = new() { Interval = 100 };
+    private readonly string _confirmText;
+    private readonly System.Windows.Forms.Timer? _countdownTimer;
     private long _deadline;
 
-    public AntiCheatWarningForm(string gameName, string antiCheatName)
+    public static InstallWarningForm AntiCheat(string gameName, string antiCheatName) =>
+        new(I18n.Get("WarningTitle"), I18n.Get("AntiCheatDetected"),
+            I18n.Format("WarningGame", gameName, antiCheatName) + I18n.Get("WarningRisk") + I18n.Get("WarningConsent"),
+            I18n.Get("AcceptRisk"), countdown: true);
+
+    public static InstallWarningForm Incompatible(string gameName, string reason) =>
+        new(I18n.Get("Profiles"), I18n.Get("Incompatible"),
+            I18n.Format("IncompatibleWarning", gameName, reason), I18n.Get("ContinueInstall"), countdown: false);
+
+    private InstallWarningForm(string caption, string title, string body, string confirmText, bool countdown)
     {
-        Text = I18n.Get("WarningTitle");
+        _confirmText = confirmText;
+        Text = caption;
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -29,7 +39,7 @@ internal sealed class AntiCheatWarningForm : Form
         _title = new()
         {
             AutoSize = true,
-            Text = I18n.Get("AntiCheatDetected"),
+            Text = title,
             Font = Theme.Ui(13F, FontStyle.Bold),
             ForeColor = Theme.Danger,
             Margin = new Padding(0, 0, 0, 10),
@@ -38,19 +48,14 @@ internal sealed class AntiCheatWarningForm : Form
         _body = new()
         {
             AutoSize = true,
-            Text = I18n.Format("WarningGame", gameName, antiCheatName) +
-                   I18n.Get("WarningRisk") +
-                   I18n.Get("WarningConsent"),
+            Text = body,
             ForeColor = Theme.Text,
             Margin = new Padding(0),
             UseMnemonic = false,
         };
         _cancelButton = CreateButton(I18n.Get("Cancel"), primary: false);
         _cancelButton.DialogResult = DialogResult.Cancel;
-        _continueButton = CreateButton(I18n.Format("ReadWarning", 5), primary: true);
-        _continueButton.Enabled = false;
-        _continueButton.BackColor = Theme.Surface;
-        _continueButton.FlatAppearance.BorderColor = Theme.Border;
+        _continueButton = CreateButton(confirmText, primary: true);
         _continueButton.Click += (_, _) =>
         {
             if (_continueButton.Enabled) DialogResult = DialogResult.OK;
@@ -62,6 +67,12 @@ internal sealed class AntiCheatWarningForm : Form
 
         CancelButton = _cancelButton;
         ActiveControl = _cancelButton;
+        if (!countdown) return;
+        _continueButton.Text = I18n.Format("ReadWarning", 5);
+        _continueButton.Enabled = false;
+        _continueButton.BackColor = Theme.Surface;
+        _continueButton.FlatAppearance.BorderColor = Theme.Border;
+        _countdownTimer = new() { Interval = 100 };
         _countdownTimer.Tick += (_, _) => UpdateCountdown();
         Shown += (_, _) =>
         {
@@ -95,7 +106,7 @@ internal sealed class AntiCheatWarningForm : Form
         int content = width - 2 * pad;
         int buttonHeight = Theme.ButtonHeight(_continueButton, 36);
         int confirmWidth = Math.Min(content, Math.Max(D(190),
-            TextRenderer.MeasureText(ConfirmText, _continueButton.Font).Width + D(30)));
+            TextRenderer.MeasureText(_confirmText, _continueButton.Font).Width + D(30)));
         int cancelWidth = D(90);
         bool stack = confirmWidth + gap + cancelWidth > content;
         int footer = stack ? 2 * buttonHeight + gap : buttonHeight;
@@ -119,11 +130,11 @@ internal sealed class AntiCheatWarningForm : Form
         long remaining = _deadline - Environment.TickCount64;
         if (remaining <= 0)
         {
-            _countdownTimer.Stop();
+            _countdownTimer?.Stop();
             _continueButton.BackColor = Theme.DangerSurface;
             _continueButton.FlatAppearance.BorderColor = Theme.DangerSurface;
             _continueButton.Enabled = true;
-            _continueButton.Text = ConfirmText;
+            _continueButton.Text = _confirmText;
             AcceptButton = _continueButton;
             return;
         }

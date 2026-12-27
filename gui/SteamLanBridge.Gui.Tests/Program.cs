@@ -23,6 +23,7 @@ internal static partial class Program
         Run("Manager preferences and reset scope", TestPreferences);
         Run("Library visibility after game and mod removal", TestLibraryVisibility);
         Run("Advanced launch, local profiles and diagnostic sessions", TestAdvancedLaunch);
+        Run("Compatibility ratings, templates and install warnings", TestSuitability);
         if (args is ["--settings-only"]) {
             Run("Language resources", TestLanguages);
             Run("Photon PUN snapshots and warnings", TestSnapshots);
@@ -94,7 +95,7 @@ internal static partial class Program
         foreach (var (culture, expected) in new[]
         {
             ("zh-CN", "zh-Hans"), ("zh-SG", "zh-Hans"), ("zh-TW", "zh-Hant"),
-            ("zh-HK", "zh-Hant"), ("zh-MO", "zh-Hant"), ("en-GB", "en"), ("fr-FR", "en"),
+            ("zh-HK", "zh-Hant"), ("zh-MO", "zh-Hant"), ("en-GB", I18n.Languages.Contains("en-GB") ? "en-GB" : "en"),
         })
         {
             var system = CultureInfo.GetCultureInfo(culture);
@@ -110,23 +111,22 @@ internal static partial class Program
             Check(I18n.Preference == "auto", "new user should follow Windows");
             Dictionary<string, string>? reference = null;
             var game = new GameEntry { EngineName = "未识别" };
-            foreach (var (language, refresh, unknown) in new[]
-            {
-                ("en", "Refresh", "Unrecognized"), ("zh-Hant", "重新整理", "無法辨識"), ("zh-Hans", "刷新", "未识别"),
-            })
+            foreach (var language in I18n.Languages)
             {
                 I18n.Save(path, language);
                 Check(File.ReadAllText(path) == language, "preference file must match the native format");
                 I18n.Load(path);
-                Check(I18n.Language == language && I18n.Get("Refresh") == refresh, "saved language not restored");
-                Check(game.EngineLabel == unknown && game.EngineName == "未识别", "translated a persisted engine ID");
-                Check(GameLibraryQuery.Apply([game], unknown, GameSortField.Name, false).Count == 1, "localized search");
+                Check(I18n.Language == language && I18n.LanguageName(language).Length > 0, "saved language not restored");
+                string engine = I18n.Get("UnknownEngine");
+                Check(game.EngineLabel == engine && game.EngineName == "未识别", "translated a persisted engine ID");
+                Check(GameLibraryQuery.Apply([game], engine, GameSortField.Name, false).Count == 1, "localized search");
                 string warning = I18n.Format("WarningGame", "Game {1}", "Vendor");
                 Check(warning.Contains("Game {1}") && warning.Contains("Vendor"), "warning format arguments");
 
                 using Stream stream = typeof(I18n).Assembly.GetManifestResourceStream($"Locales/{language}.json")!;
                 var catalog = JsonSerializer.Deserialize<Dictionary<string, string>>(stream)!;
                 reference ??= catalog;
+                Check(catalog.ContainsKey("Game.HostTitle") && catalog.ContainsKey("LanguageName"), "incomplete language pack");
                 Check(catalog.Keys.ToHashSet().SetEquals(reference.Keys), $"mismatched keys in {language}");
                 foreach (var (key, text) in catalog)
                 {
@@ -485,7 +485,16 @@ internal static partial class Program
             File.WriteAllText(manifest, "");
             File.WriteAllText(steam.ExecutablePath, "");
             File.WriteAllText(manual.ExecutablePath, "");
-            Check(Listed().Count == 2, "games without mods should be listed while installed");
+            var shared = Directory.CreateDirectory(Path.Combine(apps, "common", "Steamworks Shared", "_CommonRedist", "DotNet")).FullName;
+            var runtime = Path.Combine(shared, "ndp48-x86-x64-allos-enu.exe");
+            File.WriteAllText(runtime, "");
+            File.WriteAllText(Path.Combine(apps, "appmanifest_228980.acf"), "");
+            state.Games.Add(new GameEntry { Id = "steam:228980", SteamAppId = "228980", Source = GameSource.Steam,
+                Name = "Steamworks 常见可再发行文件", ExecutablePath = runtime });
+            state.Games.Add(new GameEntry { Id = "manual:redist", ExecutablePath = runtime, Source = GameSource.Manual });
+            state.Games.Add(new GameEntry { Id = "steam:228980", Name = "Cached", ExecutablePath = steam.ExecutablePath });
+            Check(SteamScanner.FindGameExecutable(shared, "Shared") == null, "redistributable fallback");
+            Check(Listed().SequenceEqual(new[] { steam, manual }), "hide cached redistributables and keep actual games");
             File.Delete(manifest);
             Check(Listed().Single() == manual, "leftover Steam executable kept an uninstalled game visible");
             File.Delete(manual.ExecutablePath);
