@@ -147,6 +147,7 @@ bool BridgeRuntime::Start(const BridgeConfig& config, std::string& error) {
         sns_options.host = config_.role == Role::Host;
         sns_options.listen_host = config_.listen_host;
         sns_options.prompt_on_join = config_.steam_prompt_on_join;
+        sns_options.role_triggers = config_.role_triggers;
         sns_options.suggested_host = config_.steam_last_join_host;
         sns_options.suggested_port = config_.steam_last_join_port;
         sns_options.host_listen_port = config_.listen_port;

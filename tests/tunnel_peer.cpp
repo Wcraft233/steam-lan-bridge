@@ -143,11 +143,22 @@ struct TunnelPeerTest {
         api.local_steam_id.store(host ? host_steam : join_steam);
         api.eos_user_id_to_string = ToString;
         api.eos_user_id_from_string = FromString;
-        api.host_role_active.store(host);
+        // Both peers start a local server and a lobby before choosing a remote match.
+        api.options.role_triggers = RoleTriggers{{"Steam.AcceptConnection"}, {"Steam.ConnectP2P"}, {"Steam.CloseListenSocket"}};
+        api.options.host = true;
+        api.options.prompt_on_join = true;
+        api.options.request_host_listen_port = [](uint16_t) { return false; };
+        auto listen = Steam<Impl::FnCreateListenSocketP2P>(&Impl::HookCreateListenSocketP2P);
+        auto close = Steam<Impl::FnCloseListenSocket>(&Impl::HookCloseListenSocket);
+        const auto listener = listen(&api, virtual_port, 0, nullptr);
+        Check(listener != 0, "virtual port");
+        Steam<Impl::FnSteamCreateLobby>(&Impl::HookSteamCreateLobby)(&api, 0, 4);
+        Check(!api.host_role_active.load() && !api.UseOriginalOutbound("Steam.ConnectP2P"), "premature host role");
+        Check(api.host_prompt.Begin(true) == ui::HostPrompt::Action::Open, "initialization opened a prompt");
+        api.host_prompt.Finish(false);
+        Check(api.UseOriginalOutbound("Steam.SendP2PPacket") && api.UseOriginalOutbound("EOS.SendPacket"), "unselected traffic");
         uint32_t sns = 0;
         if (host) {
-            auto listen = Steam<Impl::FnCreateListenSocketP2P>(&Impl::HookCreateListenSocketP2P);
-            Check(listen(&api, virtual_port, 0, nullptr) != 0, "virtual port");
             std::string error;
             Check(api.StartServer(port, error), "listen");
             std::cout << "READY" << std::endl;
@@ -160,8 +171,15 @@ struct TunnelPeerTest {
                 return connection->state == k_ESteamNetworkingConnectionState_Connecting;
             }, "SNS request");
             Check(Steam<Impl::FnAcceptConnection>(&Impl::HookAcceptConnection)(&api, sns) == k_EResultOK, "SNS accept");
+            Check(api.host_role_active.load() && api.UseOriginalOutbound("Steam.ConnectP2P"), "accepted host");
         } else {
-            sns = Steam<Impl::FnConnectP2P>(&Impl::HookConnectP2P)(&api, nullptr, virtual_port, 0, nullptr);
+            SteamNetworkingIdentity remote{};
+            remote.m_eType = 1;
+            remote.m_steamID64 = host_steam;
+            api.joined_peer_key = "steam:" + std::to_string(host_steam);
+            api.joined_target_host = "127.0.0.1";
+            api.joined_target_port = port;
+            sns = Steam<Impl::FnConnectP2P>(&Impl::HookConnectP2P)(&api, &remote, virtual_port, 0, nullptr);
             Check(sns != 0, "SNS connect");
         }
         Await([&] { return adapter.ConnectionCount() == 1; }, "SNS connected");
@@ -183,6 +201,18 @@ struct TunnelPeerTest {
         read(host ? request : reply);
         if (host) send(reply);
         std::cout << "Steam SNS OK" << std::endl;
+
+        const auto secondary = listen(&api, virtual_port + 1, 0, nullptr);
+        Check(close(&api, secondary) && api.host_role_active.load() == host, "secondary listener changed role");
+        Check(close(&api, listener) && !api.host_role_active.load() && api.room_generation.load() == 1, "room reset");
+        Check(!api.UseOriginalOutbound("Steam.ConnectP2P"), "join after leaving room");
+        api.options.role_triggers = RoleTriggers{{"EOS.AcceptConnection"}, {"EOS.SendPacket"}, {}};
+        Check(api.UseOriginalOutbound("Steam.ConnectP2P") && !api.UseOriginalOutbound("EOS.SendPacket"), "alternate trigger");
+        api.options.role_triggers.reset();
+        api.options.request_host_listen_port = {};
+        api.options.prompt_on_join = false;
+        api.options.host = host;
+        api.host_role_active.store(host);
 
         const uint64_t peer = host ? join_steam : host_steam;
         const uint32_t data = host ? reply : request;

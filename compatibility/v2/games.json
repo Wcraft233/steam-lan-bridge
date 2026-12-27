@@ -1,5 +1,5 @@
 {
-  "revision": 2,
+  "revision": 3,
   "games": [
     {
       "appId": "3527290",
@@ -17,6 +17,23 @@
       "name": "为了吾王II / For The King II",
       "executable": "For The King II.exe",
       "suitability": { "status": "incompatible", "reasonKey": "ownServers" }
+    },
+    {
+      "appId": "2436940",
+      "name": "赛菲莉娅 / Sephiria",
+      "executable": "Sephiria.exe",
+      "suitability": { "status": "experimental" },
+      "minVersion": "0.26.9",
+      "transport": "Steam",
+      "loader": "auto",
+      "entryPoints": ["ISteamNetworkingSockets.ConnectP2P", "ISteamNetworkingSockets.AcceptConnection"],
+      "roleTriggers": {
+        "host": ["Steam.AcceptConnection"],
+        "join": ["Steam.ConnectP2P"],
+        "reset": ["Steam.CloseListenSocket"]
+      },
+      "ui": "auto",
+      "intervalMs": 1000
     }
   ]
 }

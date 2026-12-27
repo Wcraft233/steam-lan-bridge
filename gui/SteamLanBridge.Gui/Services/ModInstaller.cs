@@ -6,8 +6,12 @@ namespace SteamLanBridge.Gui;
 public readonly record struct LaunchOptions(bool Diagnostics = false, bool SkipCompatibility = false,
     GameProfile? Imported = null)
 {
-    public GameProfile? Profile(GameEntry game) =>
-        SkipCompatibility ? null : Imported is { HasSolution: true } ? Imported : Compatibility.Current.Match(game);
+    public GameProfile? Profile(GameEntry game)
+    {
+        if (SkipCompatibility) return null;
+        if (Imported is not { HasSolution: true }) return Compatibility.Current.Match(game);
+        return Imported.RequirementError(game.IsInstalled ? game.InstalledVersion ?? "" : null) == null ? Imported : null;
+    }
 }
 
 public static partial class ModInstaller
@@ -48,7 +52,7 @@ public static partial class ModInstaller
             ? string.Empty
             : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(game.ExecutablePath))!, AutoInjectPointerFileName);
 
-    public static void PrepareRuntimeConfig(GameEntry game, LaunchOptions options = default)
+    public static void PrepareRuntimeConfig(GameEntry game, LaunchOptions options = default, bool installing = false)
     {
         if (!game.IsInstalled || string.IsNullOrWhiteSpace(game.InstallDir))
         {
@@ -56,7 +60,7 @@ public static partial class ModInstaller
         }
         BridgeSettings settings = BridgeConfigFile.Load(game.ConfigPath);
         settings.Role = "host";
-        GameProfile? profile = options.Profile(game);
+        GameProfile? profile = installing ? Compatibility.Current.Match(game, forInstall: true) : options.Profile(game);
         // Games can ship several SDKs. Detecting a library alone must not change an existing tunnel.
         bool photon = profile is { Transport: "PhotonPUN" } && game.LoaderName == "BepInEx 5" &&
             (!profile.DetectedLocally || game.PhotonDirect);
@@ -65,6 +69,7 @@ public static partial class ModInstaller
             EnsurePhotonPlugin(game);
         settings.DiagnosticMode = options.Diagnostics;
         settings.SkipCompatibility = options.SkipCompatibility;
+        settings.RoleTriggers = options.Diagnostics ? null : profile?.RoleTriggers;
         settings.SteamEnabled = !options.Diagnostics && !photon;
         settings.PhotonDirect = photon && game.PhotonDirect && !options.Diagnostics;
         settings.PhotonAddress = game.PhotonAddress;
@@ -110,7 +115,7 @@ public static partial class ModInstaller
 
         if (game.IsInstalled && !string.IsNullOrEmpty(game.LoaderName)) method ??= InstalledMethod(game);
         ModLoaderInfo? loader = method.HasValue ? ResolveMethod(game, method.Value) : ModLoaderDetector.Detect(game);
-        var profile = Compatibility.Current.Match(game);
+        var profile = Compatibility.Current.Match(game, forInstall: true);
         bool photonGame = profile?.Transport == "PhotonPUN";
         if (photonGame && (game.PhotonDirect || !profile!.DetectedLocally) && method == null && loader?.Kind != ModLoaderKind.BepInEx5)
             throw new InvalidOperationException(I18n.Get("NeedBep"));
@@ -167,7 +172,7 @@ public static partial class ModInstaller
             game.InstalledAtUtc = DateTimeOffset.UtcNow;
             game.InstallArch = arch;
             game.LoaderName = loader?.Name ?? ProxyFileName;
-            PrepareRuntimeConfig(game);
+            PrepareRuntimeConfig(game, installing: true);
 
             if (loader is not null)
             {

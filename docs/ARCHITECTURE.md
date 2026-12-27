@@ -9,7 +9,7 @@
 | 位置 | 职责 |
 | --- | --- |
 | `gui/SteamLanBridge.Gui/` | .NET 8 WinForms 管理器，负责扫描、安装、状态通知、语言、更新与诊断导出 |
-| `compatibility/v2/games.json` | 按 AppID 或 EXE 匹配的游戏清单，提供适用性、采样周期、界面模式和接口说明 |
+| `compatibility/v2/games.json` | 按 AppID 或 EXE 匹配游戏，提供适用性、版本范围、角色触发条件、采样周期和界面模式 |
 | `integrations/PhotonPun/PhotonPun.cs` | [Photon PUN 2](PHOTON.md) 的事件观察、房间配对、快照转发和心跳检测 |
 | `integrations/`、`proxy/`、`tools/` | 加载器插件、默认加载入口和独立启动器 |
 | `src/dllmain.cpp`、`src/config.cpp`、`src/runtime.cpp` | 初始化、解析 INI、管理适配器和状态线程 |
@@ -49,7 +49,7 @@
 
 ## 维护兼容性清单
 
-编辑 [compatibility/v2/games.json](https://github.com/Wcraft233/steam-lan-bridge/blob/main/compatibility/v2/games.json)，在 `games` 数组中添加或修改条目，并递增顶层 `revision`。每个 AppID 只能出现一次。旧版管理器继续读取 `compatibility/games.json`。
+编辑 [compatibility/v2/games.json](https://github.com/Wcraft233/steam-lan-bridge/blob/main/compatibility/v2/games.json)，在 `games` 数组中添加或修改条目，并递增顶层 `revision`。每个 AppID 只能出现一次。
 
 只标记适用性时，填写 AppID、名称、主程序文件名和 `suitability` 即可。已有适配方案的游戏可同时保留 `transport`、`loader`、`entryPoints`、`ui` 和 `intervalMs`。
 
@@ -70,6 +70,25 @@
 | `reason` | 自定义原因，最多 500 个字符。与 `reasonKey` 二选一 |
 
 `incompatible` 必须给出原因。安装警告根据状态标识触发，所有预设随界面语言切换。自定义示例为 `{"status":"custom","text":"仅支持双人合作","reason":"三人模式使用另一套联机协议"}`。
+
+### 版本范围与能力检查
+
+`minVersion` 和 `maxVersion` 分别限制管理器和模组可使用方案的最低、最高版本。使用不带 `v` 前缀的三段版本号，两端均包含，可省略任意一项。首次安装或升级按即将安装的模组版本评估，运行时同时检查管理器与实际安装版本。
+
+从 v0.26.9 起，版本超出范围、无法识别的方案字段或角色事件会使该条目标记为不兼容，其他有效条目仍可使用。导入时会提示原因。版本格式错误、上下限颠倒和重复 AppID 会使整份清单校验失败。
+
+### Steam 与 EOS 角色触发条件
+
+`entryPoints` 用于记录目标方法。`roleTriggers` 控制原生适配器对既有事件的处理。省略整个对象时沿用通用逻辑。使用时填写 `host`、`join`、`reset` 三个数组，名称区分大小写，同一数组内不可重复，`host` 与 `reset` 不可重叠。包含该能力的方案应设置 `minVersion` 为 `0.26.9` 或更高版本。
+
+| 数组 | 事件 | 行为 |
+| --- | --- | --- |
+| `host` | `Steam.CreateLobby`、`Steam.CreateListenSocketP2P` | 请求主机端口配置，确认后进入房主状态 |
+| `host` | `Steam.AcceptConnection`、`Steam.AcceptP2PSessionWithUser`、`EOS.AcceptConnection` | 成功接受直连客机后确认房主身份，沿用当前监听端口 |
+| `join` | `Steam.ConnectP2P`、`Steam.SendP2PPacket`、`EOS.SendPacket` | 未处于房主状态时，命中的新出站连接可以进入加入流程。至少选一项，未选中的新出站请求交回原接口 |
+| `reset` | `Steam.CloseListenSocket`、`Steam.CreateLobby`、`Steam.CreateListenSocketP2P` | 清除房主状态和上次地址的自动复用。关闭监听时只在最后一个虚拟监听关闭后生效 |
+
+默认 TCP 监听与角色判断独立。若游戏会在选择房间前启动本地服务器，应从 `host` 排除预建大厅与初始监听，选择实际接受连接的事件。主机仍可通过联机快捷键手动设定端口。切换已有触发点只需发布清单，新增观察接口需要在适配器和清单校验中共同实现。
 
 ## 贡献翻译
 

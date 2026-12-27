@@ -139,6 +139,76 @@ internal static partial class Program
         Check(!File.Exists(game.LaunchConfigPath), "normal launch must clear imported profile");
     }
 
+    private static void TestRoleTriggers()
+    {
+        var game = new GameEntry {
+            Id = "steam:2436940", SteamAppId = "2436940", ExecutablePath = "Sephiria.exe", Name = "Test",
+            InstallDir = ModInstaller.InstallDirectoryFor(AppPaths.InstallsRoot, "steam:2436940"), LoaderName = "version.dll",
+            InstalledVersion = ModVersioning.Current
+        };
+        Directory.CreateDirectory(game.InstallDir);
+        var profile = Compatibility.Current.Match(game)!;
+        Check(profile is { Transport: "Steam", RoleTriggers.Host: ["Steam.AcceptConnection"],
+            RoleTriggers.Join: ["Steam.ConnectP2P"], RoleTriggers.Reset: ["Steam.CloseListenSocket"] }, "pre-created room");
+        ModInstaller.PrepareRuntimeConfig(game);
+        var saved = BridgeConfigFile.Load(game.ConfigPath);
+        Check(saved.SteamEnabled && saved.SteamPromptOnJoin && saved.RoleTriggers?.Join.Single() == "Steam.ConnectP2P",
+            "regular launch rules");
+        var original = File.ReadAllBytes(game.ConfigPath);
+        foreach (var launch in new[] { new LaunchOptions(SkipCompatibility: true), new LaunchOptions(Diagnostics: true),
+            new ManagerPreferences { SkipCompatibility = true }.Resolve(default) }) {
+            ModInstaller.PrepareRuntimeConfig(game, launch);
+            Check(BridgeConfigFile.Load(game.LaunchConfigPath).RoleTriggers == null, "disabled rules leaked");
+        }
+        var path = Path.Combine(AppPaths.Root, "roles.json");
+        var alternate = new RoleTriggers(["Steam.CreateLobby"], ["Steam.SendP2PPacket", "EOS.SendPacket"], []);
+        Compatibility.SaveDraft(game, profile with { RoleTriggers = alternate }, path);
+        ModInstaller.PrepareRuntimeConfig(game, new LaunchOptions(Imported: Compatibility.Import(game, path)));
+        var trial = BridgeConfigFile.Load(game.LaunchConfigPath);
+        Check(trial.RoleTriggers?.Join.SequenceEqual(alternate.Join) == true && original.SequenceEqual(File.ReadAllBytes(game.ConfigPath)),
+            "imported events must be effective for a single launch");
+        foreach (var invalid in new[] {
+            alternate with { Host = ["Steam.ConnectP2P"] }, alternate with { Join = ["other.Method"] },
+            alternate with { Join = [] }, alternate with { Join = ["EOS.SendPacket", "EOS.SendPacket"] },
+            alternate with { Reset = ["Steam.CreateLobby"] }, alternate with { Host = null! }
+        }) {
+            Compatibility.SaveDraft(game, profile with { RoleTriggers = invalid }, path);
+            try { Compatibility.Import(game, path); throw new Exception("invalid role trigger accepted"); }
+            catch (InvalidDataException) { }
+        }
+        var plain = profile with { RoleTriggers = null };
+        ModInstaller.PrepareRuntimeConfig(game, new LaunchOptions(Imported: plain));
+        Check(BridgeConfigFile.Load(game.LaunchConfigPath).RoleTriggers == null, "ordinary profile must clear saved events");
+        ModInstaller.PrepareRuntimeConfig(game);
+        Check(!File.Exists(game.LaunchConfigPath) && original.SequenceEqual(File.ReadAllBytes(game.ConfigPath)),
+            "standard launch should restore bundled events");
+        game.InstalledVersion = "0.26.8";
+        Check(Compatibility.Current.Lookup(game)?.Suitability?.Incompatible == true &&
+            Compatibility.Current.Match(game) == null && Compatibility.Current.InstallWarning(game) == null,
+            "old mod must not apply new triggers or warn against upgrading");
+        ModInstaller.PrepareRuntimeConfig(game);
+        Check(BridgeConfigFile.Load(game.ConfigPath).RoleTriggers == null, "remove unsupported rules on normal launch");
+        game.InstalledVersion = ModVersioning.Current;
+        Compatibility Catalog(GameProfile item) => Compatibility.Parse(JsonSerializer.SerializeToUtf8Bytes(
+            new Compatibility(7, [item, Compatibility.Current.Games.Single(p => p.AppId == "3527290")])));
+        Check(Catalog(profile with { MinVersion = ModVersioning.Current, MaxVersion = ModVersioning.Current })
+            .Match(game) != null, "inclusive version bounds");
+        foreach (var item in new[] {
+            profile with { MinVersion = "99.0.0" },
+            profile with { MinVersion = null, MaxVersion = "0.26.8" },
+            profile with { RoleTriggers = alternate with { Join = ["Steam.FutureEvent"] } },
+            profile with { Unknown = new() { ["futureAction"] = JsonSerializer.SerializeToElement(true) } }
+        }) {
+            var catalog = Catalog(item);
+            Check(catalog.Match(game) == null && catalog.Lookup(game)?.Suitability?.Incompatible == true &&
+                catalog.Match(new GameEntry { SteamAppId = "3527290" })?.Transport == "PhotonPUN", "isolate unsupported capability");
+        }
+        foreach (string bad in new[] { "0.26.8", "bad" }) {
+            try { Catalog(profile with { MaxVersion = bad }); throw new Exception("invalid bounds accepted"); }
+            catch (InvalidDataException) { }
+        }
+    }
+
     private static void TestSnapshots()
     {
         var sample = new SnapshotRoom.Link { LastProbe = 1, ProbeId = 10 };

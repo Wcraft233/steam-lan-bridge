@@ -291,6 +291,8 @@ struct SteamSnsAdapter::Impl {
     std::string last_prompt_host;
     uint16_t last_prompt_port = 0;
     std::atomic<bool> host_role_active{false};
+    std::atomic<uint64_t> room_generation{0};
+    uint64_t joined_generation = 0;  // guarded by join_target_mutex
     ui::HostPrompt host_prompt;
     std::atomic<ULONGLONG> last_reminder{0};
     std::atomic<bool> host_forward_logged{false};
@@ -1214,13 +1216,50 @@ struct SteamSnsAdapter::Impl {
         }
     }
 
+    void RoomEvent(const char* event) {
+        if (options.role_triggers) {
+            const auto& rules = *options.role_triggers;
+            if (rules.reset.contains(event)) {
+                room_generation.fetch_add(1);
+                host_role_active.store(false);
+                host_forward_logged.store(false);
+                host_prompt.ForgetConfirmation();
+                SLB_LOG_INFO("Role rules: reset on %s", event);
+                return;
+            }
+            if (!rules.host.contains(event)) {
+                SLB_LOG_INFO("Role rules: %s does not select host", event);
+                return;
+            }
+        }
+        RequestSettings(false);
+    }
+
+    void AcceptedInbound(const char* event) {
+        // An accepted inbound link already uses the current listener. Never interrupt it with a port dialog.
+        if (options.host && options.role_triggers && options.role_triggers->host.contains(event) &&
+            !host_role_active.exchange(true)) SLB_LOG_INFO("Role rules: host on %s", event);
+    }
+
+    bool UseOriginalOutbound(const char* event) {
+        if (options.role_triggers && !options.role_triggers->join.contains(event)) return true;
+        if (options.host && (host_role_active.load() || !options.prompt_on_join)) {
+            if (!host_forward_logged.exchange(true))
+                SLB_LOG_INFO("hosting: forwarding outbound P2P invite traffic to %s", event);
+            return true;
+        }
+        if (options.role_triggers) SLB_LOG_INFO("Role rules: join on %s", event);
+        return false;
+    }
+
     void RequestSettings(bool manual) {
         if (stop.load() || !options.host || !options.request_host_listen_port) return;
         const auto action = host_prompt.Begin(manual);
         if (action == ui::HostPrompt::Action::Remind) { PortNotice(false, true); return; }
         if (action != ui::HostPrompt::Action::Open) return;
-        if (!manual) host_role_active.store(true);
-        SpawnWorker(std::thread([this, manual] {
+        if (!manual && !options.role_triggers) host_role_active.store(true);
+        const auto generation = room_generation.load();
+        SpawnWorker(std::thread([this, manual, generation] {
             // Use the same lock order as OutboundWorker. A shortcut must never queue
             // a second dialog behind an active join prompt.
             std::unique_lock join_lock(join_target_mutex, std::defer_lock);
@@ -1228,7 +1267,8 @@ struct SteamSnsAdapter::Impl {
             if (!manual) join_lock.lock();
             std::lock_guard prompt_lock(prompt_mutex);
             uint16_t port = 0;
-            if (PromptForHostPort(port)) {
+            if (generation == room_generation.load() && PromptForHostPort(port) &&
+                generation == room_generation.load()) {
                 ApplyHostPort(port);
             } else {
                 host_prompt.Finish(false);
@@ -1243,8 +1283,9 @@ struct SteamSnsAdapter::Impl {
         if (options.prompt_on_join) {
             const std::string peer_key = ConnectionPeerKey(*connection);
             std::lock_guard<std::mutex> join_lock(join_target_mutex);
+            const auto generation = room_generation.load();
             bool reused_target = false;
-            if (!peer_key.empty() && peer_key == joined_peer_key && joined_target_port != 0) {
+            if (generation == joined_generation && !peer_key.empty() && peer_key == joined_peer_key && joined_target_port != 0) {
                 target_host = joined_target_host;
                 target_port = joined_target_port;
                 reused_target = true;
@@ -1252,12 +1293,15 @@ struct SteamSnsAdapter::Impl {
                              target_host.c_str(), static_cast<unsigned>(target_port));
             }
             if (!reused_target) {
+                // A game can shut down its temporary listener while switching to a remote room.
+                // Invalidate reuse across that boundary, but keep the user's current join request.
                 if (!PromptForJoin(target_host, target_port)) {
                     SLB_LOG_INFO("Steam SNS join cancelled in address prompt");
                     SetState(connection, k_ESteamNetworkingConnectionState_ProblemDetectedLocally);
                     return;
                 }
                 if (!peer_key.empty()) {
+                    joined_generation = generation;
                     joined_peer_key = peer_key;
                     joined_target_host = target_host;
                     joined_target_port = target_port;
@@ -2396,10 +2440,7 @@ struct SteamSnsAdapter::Impl {
         if (!connection) {
             // Once this process has started hosting, outbound invite/handshake P2P
             // traffic must stay on real Steam instead of opening a join prompt.
-            if (current->options.host && (current->host_role_active.load() || !current->options.prompt_on_join)) {
-                if (!current->host_forward_logged.exchange(true)) {
-                    SLB_LOG_INFO("hosting: forwarding outbound P2P invite traffic to Steam");
-                }
+            if (current->UseOriginalOutbound("EOS.SendPacket")) {
                 return forward();
             }
             connection = std::make_shared<Connection>();
@@ -2494,6 +2535,7 @@ struct SteamSnsAdapter::Impl {
             current->SetState(connection, k_ESteamNetworkingConnectionState_ProblemDetectedLocally);
             return eos::kNoConnection;
         }
+        current->AcceptedInbound("EOS.AcceptConnection");
         current->SetState(connection, k_ESteamNetworkingConnectionState_Connected);
         current->FlushPending(connection);
         return eos::kSuccess;
@@ -2666,10 +2708,7 @@ struct SteamSnsAdapter::Impl {
             current->registry.connections.erase(candidate->handle);
         }
         if (!connection) {
-            if (current->options.host && (current->host_role_active.load() || !current->options.prompt_on_join)) {
-                if (!current->host_forward_logged.exchange(true)) {
-                    SLB_LOG_INFO("hosting: forwarding outbound P2P invite traffic to Steam");
-                }
+            if (current->UseOriginalOutbound("Steam.SendP2PPacket")) {
                 auto original = reinterpret_cast<FnLegacySendP2PPacket>(current->legacy_original_vtable[0]);
                 return original != nullptr
                     ? original(self, steam_id, data, size, send_type, channel)
@@ -2752,6 +2791,7 @@ struct SteamSnsAdapter::Impl {
             current->CloseConnectionSocket(*connection);
             return false;
         }
+        if (!connection->via_host) current->AcceptedInbound("Steam.AcceptP2PSessionWithUser");
         current->ActivateLegacy(connection);
         return true;
     }
@@ -2832,7 +2872,7 @@ struct SteamSnsAdapter::Impl {
 
     static uint64_t __fastcall HookSteamCreateLobby(SLB_STEAM_SELF, int lobby_type, int max_members) {
         if (current == nullptr) return 0;
-        current->RequestSettings(false);
+        current->RoomEvent("Steam.CreateLobby");
         return current->steam_create_lobby_original != nullptr
             ? current->steam_create_lobby_original(self, lobby_type, max_members)
             : 0;
@@ -2848,17 +2888,14 @@ struct SteamSnsAdapter::Impl {
             current->registry.listen_sockets.emplace(listen.handle, listen);
         }
         SLB_LOG_INFO("Steam SNS virtual listener %u on port %d", listen.handle, virtual_port);
-        current->RequestSettings(false);
+        current->RoomEvent("Steam.CreateListenSocketP2P");
         return listen.handle;
     }
 
     static uint32_t __fastcall HookConnectP2P(SLB_STEAM_SELF, const SteamNetworkingIdentity* identity, int virtual_port,
                                               int options, const void* config) {
         if (current == nullptr) return k_HSteamNetConnection_Invalid;
-        if (current->options.host && (current->host_role_active.load() || !current->options.prompt_on_join)) {
-            if (!current->host_forward_logged.exchange(true)) {
-                SLB_LOG_INFO("hosting: forwarding outbound P2P invite traffic to Steam");
-            }
+        if (current->UseOriginalOutbound("Steam.ConnectP2P")) {
             auto original = reinterpret_cast<FnConnectP2P>(current->original_vtable[kSlotConnectP2P]);
             return original != nullptr
                 ? original(self, identity, virtual_port, options, config)
@@ -2896,6 +2933,7 @@ struct SteamSnsAdapter::Impl {
             current->SetState(connection, k_ESteamNetworkingConnectionState_ProblemDetectedLocally);
             return k_EResultFail;
         }
+        if (connection->inbound) current->AcceptedInbound("Steam.AcceptConnection");
         current->SetState(connection, k_ESteamNetworkingConnectionState_Connected);
         current->FlushPending(connection);
         return k_EResultOK;
@@ -2927,7 +2965,11 @@ struct SteamSnsAdapter::Impl {
     static bool __fastcall HookCloseListenSocket(SLB_STEAM_SELF, uint32_t handle) {
         if (current == nullptr) return false;
         std::lock_guard<std::mutex> lock(current->registry.mutex);
-        if (current->registry.listen_sockets.erase(handle) > 0) return true;
+        if (current->registry.listen_sockets.erase(handle) > 0) {
+            if (current->registry.listen_sockets.empty() && current->options.role_triggers)
+                current->RoomEvent("Steam.CloseListenSocket");
+            return true;
+        }
         auto original = reinterpret_cast<FnCloseListenSocket>(current->original_vtable[kSlotCloseListenSocket]);
         return original != nullptr ? original(self, handle) : false;
     }

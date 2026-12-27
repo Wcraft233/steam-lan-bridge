@@ -45,6 +45,7 @@ public sealed record DiagnosticSession(string Id, string Exe, long Started, long
                     string file = candidates.Count == 1 ? "candidate.json" : $"candidate-{transport}.json";
                     var candidate = draft with {
                         Transport = transport, EntryPoints = points,
+                        RoleTriggers = transport == draft.Transport ? draft.RoleTriggers : null,
                         Loader = transport == "PhotonPUN" ? "BepInEx 5" : draft.Loader
                     };
                     Compatibility.SaveDraft(game, candidate, Path.Combine(DirectoryPath, file));

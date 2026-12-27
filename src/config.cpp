@@ -42,6 +42,17 @@ bool ParseBool(const std::string& raw, bool& value) {
     return false;
 }
 
+bool ParseEvents(const std::string& raw, const RoleTriggers::Events& allowed, RoleTriggers::Events& result) {
+    if (raw.ends_with(',')) return false;
+    std::istringstream stream(raw);
+    std::string name;
+    while (std::getline(stream, name, ',')) {
+        name = Trim(name);
+        if (!allowed.contains(name) || !result.insert(name).second) return false;
+    }
+    return true;
+}
+
 bool ParseUnsigned(const std::string& raw, unsigned long long max_value, unsigned long long& value) {
     const std::string s = Trim(raw);
     if (s.empty()) return false;
@@ -331,6 +342,25 @@ bool LoadConfigFile(const std::wstring& path, BridgeConfig& out, std::string& er
         error = "steam.prompt_on_join must be true/false";
         return false;
     }
+    bool skip = false;
+    if (!ParseBool(get("compatibility.skip", "false"), skip)) {
+        error = "compatibility.skip must be true/false";
+        return false;
+    }
+    if (!skip && out.steam_enabled && (values.contains("compatibility.host_on") ||
+        values.contains("compatibility.join_on") || values.contains("compatibility.reset_on"))) {
+        auto& rules = out.role_triggers.emplace();
+        if (!ParseEvents(get("compatibility.host_on", ""), {"Steam.CreateLobby", "Steam.CreateListenSocketP2P",
+                "Steam.AcceptConnection", "Steam.AcceptP2PSessionWithUser", "EOS.AcceptConnection"}, rules.host) ||
+            !ParseEvents(get("compatibility.join_on", ""), {"Steam.ConnectP2P", "Steam.SendP2PPacket",
+                "EOS.SendPacket"}, rules.join) || rules.join.empty() ||
+            !ParseEvents(get("compatibility.reset_on", ""), {"Steam.CloseListenSocket", "Steam.CreateLobby",
+                "Steam.CreateListenSocketP2P"}, rules.reset) ||
+            std::any_of(rules.reset.begin(), rules.reset.end(), [&](const auto& key) { return rules.host.contains(key); })) {
+            error = "invalid compatibility role triggers";
+            return false;
+        }
+    }
     out.steam_last_join_host = get("steam.last_join_host", "");
     const std::string last_join_port = get("steam.last_join_port", "");
     if (!last_join_port.empty() && !ParsePort(last_join_port, out.steam_last_join_port)) {
@@ -399,6 +429,20 @@ bool SaveConfigFile(const std::string& path, const BridgeConfig& config, std::st
         output << "listen_port=" << config.listen_port << "\n";
     }
     if (config.diagnostics) output << "[diagnostics]\nenabled=true\n";
+    if (config.role_triggers) {
+        output << "[compatibility]\n";
+        auto write = [&](const char* key, const RoleTriggers::Events& names) {
+            output << key << '=';
+            for (auto it = names.begin(); it != names.end(); ++it) {
+                if (it != names.begin()) output << ',';
+                output << *it;
+            }
+            output << '\n';
+        };
+        write("host_on", config.role_triggers->host);
+        write("join_on", config.role_triggers->join);
+        write("reset_on", config.role_triggers->reset);
+    }
     output << "[steam]\n";
     output << "enabled=" << bool_text(config.steam_enabled) << "\n";
     output << "prompt_on_join=" << bool_text(config.steam_prompt_on_join) << "\n";

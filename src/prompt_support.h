@@ -128,6 +128,10 @@ public:
         }
     }
     void Applying() { state_.store(State::Applying); }
+    void ForgetConfirmation() {
+        auto confirmed = State::Confirmed;
+        state_.compare_exchange_strong(confirmed, State::Idle);
+    }
     void Finish(bool accepted) { state_.store(accepted ? State::Confirmed : State::Idle); }
 private:
     enum class State { Idle, Editing, Applying, Confirmed };

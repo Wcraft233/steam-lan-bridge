@@ -79,6 +79,11 @@ exclude_ports=27036, 27060
 [steam]
 enabled=true
 prompt_on_join=true
+
+[compatibility]
+host_on=Steam.AcceptConnection
+join_on=Steam.ConnectP2P,EOS.SendPacket
+reset_on=Steam.CloseListenSocket
 )";
     SLB_CHECK(WriteFileBytes(path, text));
     slb::BridgeConfig config;
@@ -101,12 +106,16 @@ prompt_on_join=true
     SLB_CHECK(config.detection.exclude_ports.size() == 2);
     SLB_CHECK(config.steam_enabled);
     SLB_CHECK(config.steam_prompt_on_join);
+    SLB_CHECK(config.role_triggers && config.role_triggers->host.contains("Steam.AcceptConnection"));
+    SLB_CHECK(config.role_triggers->join.size() == 2 && config.role_triggers->join.contains("EOS.SendPacket"));
     SLB_CHECK(config.log_file.find("logs") != std::string::npos);
     config.log_file = slb::WideToUtf8(TempPath(L"test #1\\slb.log"));
     config.status_file = slb::WideToUtf8(TempPath(L"test ; game\\status.txt"));
     SLB_CHECK(slb::SaveConfigFile(config.config_path, config, error));
     slb::BridgeConfig reloaded;
     SLB_CHECK(slb::LoadConfigFile(path, reloaded, error));
+    SLB_CHECK(reloaded.role_triggers && reloaded.role_triggers->join == config.role_triggers->join);
+    SLB_CHECK(reloaded.role_triggers->reset.contains("Steam.CloseListenSocket"));
     SLB_CHECK(reloaded.log_file == config.log_file && reloaded.status_file == config.status_file);
     HANDLE reader = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                 nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -234,6 +243,15 @@ bool TestSteamDefaults() {
         "[bridge]\nrole=join\n[detect]\nenabled=false\n[steam]\nenabled=true\nprompt_on_join=true\n"));
     SLB_CHECK(slb::LoadConfigFile(path, config, error));
     SLB_CHECK(!config.detection.enabled && config.steam_enabled && config.steam_prompt_on_join);
+    SLB_CHECK(!config.role_triggers);
+    for (const char* rules : {"host_on=Steam.CreateLobby\n", "join_on=Other.Method\n",
+             "join_on=Steam.ConnectP2P,Steam.ConnectP2P\n",
+             "host_on=Steam.CreateLobby\njoin_on=Steam.ConnectP2P\nreset_on=Steam.CreateLobby\n"}) {
+        SLB_CHECK(WriteFileBytes(path, std::string("[bridge]\nrole=join\n[compatibility]\n") + rules));
+        SLB_CHECK(!slb::LoadConfigFile(path, config, error));
+    }
+    SLB_CHECK(WriteFileBytes(path, "[bridge]\nrole=join\n[compatibility]\nskip=true\njoin_on=EOS.SendPacket\n"));
+    SLB_CHECK(slb::LoadConfigFile(path, config, error) && !config.role_triggers);
     SLB_CHECK(WriteFileBytes(path, "[bridge]\nrole=join\n[detect]\nenabled=false\n[steam]\nenabled=false\n"));
     SLB_CHECK(!slb::LoadConfigFile(path, config, error));
     for (const auto* obsolete : {

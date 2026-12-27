@@ -18,6 +18,7 @@ public sealed class BridgeSettings
     public string ExcludePorts { get; set; } = string.Empty;
     public bool DiagnosticMode { get; set; }
     public bool SkipCompatibility { get; set; }
+    public RoleTriggers? RoleTriggers { get; set; }
     public bool PhotonDirect { get; set; }
     public string PhotonAddress { get; set; } = "";
     public int PhotonPairEvent { get; set; } = 191;
@@ -51,6 +52,13 @@ public static class BridgeConfigFile
         settings.DetectMaxPort = ParseInt(Get(values, "detect.max_port", "65535"), 65535, 1, 65535);
         settings.ExcludePorts = Get(values, "detect.exclude_ports", string.Empty);
         settings.SkipCompatibility = ParseBool(Get(values, "compatibility.skip", "false"), false);
+        if (!settings.SkipCompatibility && values.ContainsKey("compatibility.join_on")) {
+            string[] Events(string key) => Get(values, "compatibility." + key, "")
+                .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            var rules = new RoleTriggers(Events("host_on"), Events("join_on"), Events("reset_on"));
+            if (!rules.IsValid()) throw new InvalidDataException(I18n.Get("BadManifest"));
+            settings.RoleTriggers = rules;
+        }
         settings.DiagnosticMode = ParseBool(Get(values, "diagnostics.enabled", "false"), false);
         string PhotonSetting(string key, string fallback) => Get(values, "photon." + key, Get(values, "peak." + key, fallback));
         settings.PhotonDirect = ParseBool(PhotonSetting("direct", "false"), false);
@@ -123,6 +131,12 @@ public static class BridgeConfigFile
         if (settings.SkipCompatibility) {
             text.AppendLine("[compatibility]");
             text.AppendLine("skip=true");
+        } else if (!settings.DiagnosticMode && settings.RoleTriggers is { } rules) {
+            if (!rules.IsValid()) throw new InvalidDataException(I18n.Get("BadManifest"));
+            text.AppendLine("[compatibility]");
+            text.AppendLine("host_on=" + string.Join(',', rules.Host));
+            text.AppendLine("join_on=" + string.Join(',', rules.Join));
+            text.AppendLine("reset_on=" + string.Join(',', rules.Reset));
         }
         text.AppendLine("[diagnostics]");
         text.AppendLine("enabled=" + (settings.DiagnosticMode ? "true" : "false"));

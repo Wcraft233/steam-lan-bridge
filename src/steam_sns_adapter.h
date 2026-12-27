@@ -1,8 +1,11 @@
 #pragma once
 
+#include "role_triggers.h"
+
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace slb {
@@ -13,6 +16,7 @@ public:
     struct Options {
         bool host = false;
         bool prompt_on_join = false;
+        std::optional<RoleTriggers> role_triggers;
         std::string suggested_host;
         uint16_t suggested_port = 0;
         std::string listen_host;

@@ -1,6 +1,9 @@
 #pragma once
 
+#include "role_triggers.h"
+
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -28,6 +31,7 @@ struct BridgeConfig {
     bool single_launch = false;
     bool steam_enabled = true;
     bool steam_prompt_on_join = true;
+    std::optional<RoleTriggers> role_triggers;
     std::string ui_mode = "popup";
     std::string steam_last_join_host;
     uint16_t steam_last_join_port = 0;
