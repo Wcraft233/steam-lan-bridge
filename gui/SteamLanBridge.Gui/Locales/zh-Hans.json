@@ -184,7 +184,7 @@
   "ClearConfirm": "将清除所有游戏保存的主机地址、端口、Photon 配对设置及单次启动配置。请先退出游戏。确定要继续吗？",
   "Cleared": "所有游戏的模组配置已重置。",
   "PackageSize": "更新包大小  {0}",
-  "InstallNotice": "下载完成后自动校验 SHA-256、安装并启动新版。原版本保留在原目录。",
+  "InstallNotice": "将自动下载更新文件并重启管理器，这需要一些时间。",
   "DownloadInstall": "下载并更新",
   "Verifying": "正在校验 SHA-256…",
   "Installing": "正在安装更新…",

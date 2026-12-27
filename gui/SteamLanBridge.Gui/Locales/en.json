@@ -184,7 +184,7 @@
   "ClearConfirm": "This clears host addresses, ports, Photon pairing settings and pending launch options for all games. Close your games first. Continue?",
   "Cleared": "Mod settings have been reset for all games.",
   "PackageSize": "Download size  {0}",
-  "InstallNotice": "After download the manager verifies SHA-256, installs the update and restarts. The original version stays in its folder.",
+  "InstallNotice": "The manager will automatically download the update and restart. This may take some time.",
   "DownloadInstall": "Download and update",
   "Verifying": "Verifying SHA-256…",
   "Installing": "Installing update…",

@@ -184,7 +184,7 @@
   "ClearConfirm": "將清除所有遊戲儲存的主機位址、連接埠、Photon 配對設定和單次啟動設定。請先結束遊戲。確定要繼續嗎？",
   "Cleared": "所有遊戲的模組設定已重設。",
   "PackageSize": "更新套件大小  {0}",
-  "InstallNotice": "下載後自動驗證 SHA-256、安裝並啟動新版。舊版保留在原目錄。",
+  "InstallNotice": "將自動下載更新檔案並重新啟動管理員，這需要一些時間。",
   "DownloadInstall": "下載並更新",
   "Verifying": "正在驗證 SHA-256…",
   "Installing": "正在安裝更新…",
