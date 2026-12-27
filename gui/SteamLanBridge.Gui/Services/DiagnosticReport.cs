@@ -26,12 +26,13 @@ public static class DiagnosticReport
         if (gameLog != null)
         {
             // Import only known networking stack frames, never arguments, raw message bodies or file locations.
-            var frame = new Regex(@"^\s*(?:at\s+)?((?:Photon\.|ExitGames\.|Steamworks\.|Epic\.OnlineServices\.|UnityEngine\.Networking\.)[\w.<>+]{1,160})\s*\(");
+            var frame = new Regex(@"^\s*(?:at\s+)?((?:Photon|ExitGames|Steamworks|Epic\.OnlineServices|UnityEngine\.Networking|Unity\.Netcode|Mirror|FishNet)\.[\w.<>+]{1,160}(?::[\w<>]+)?)\s*\(");
             int lineNumber = 0;
             foreach (var line in Tail(gameLog, 2_000_000)) {
                 ++lineNumber;
                 var m = frame.Match(line);
-                if (m.Success) entries.Add($"GameLog {lineNumber:D6} > {m.Groups[1].Value}");
+                if (m.Success && m.Groups[1].Length <= 180)
+                    entries.Add($"GameLog {lineNumber:D6} > {m.Groups[1].Value.Replace(':', '.')}");
             }
         }
         if (entries.Count == 0) throw new InvalidDataException(I18n.Get("NoTrace"));
@@ -44,8 +45,11 @@ public static class DiagnosticReport
         using var zip = new ZipArchive(stream, ZipArchiveMode.Create);
         using (var json = zip.CreateEntry("session.json").Open())
             JsonSerializer.Serialize(json, manifest, new JsonSerializerOptions { WriteIndented = true });
-        using var text = new StreamWriter(zip.CreateEntry("calls.log").Open(), new UTF8Encoding(false));
-        foreach (string line in entries.OrderBy(x => x, StringComparer.Ordinal)) text.WriteLine(line);
+        entries.Sort(StringComparer.Ordinal);
+        using (var text = new StreamWriter(zip.CreateEntry("calls.log").Open(), new UTF8Encoding(false)))
+            foreach (string line in entries) text.WriteLine(line);
+        using var report = new StreamWriter(zip.CreateEntry("analysis.txt").Open(), new UTF8Encoding(false));
+        report.Write(new DiagnosticAnalysis(entries).Report());
     }
 
     public static IEnumerable<string> ReadCalls(string dir, long nativeStart = 0, long managedStart = 0)

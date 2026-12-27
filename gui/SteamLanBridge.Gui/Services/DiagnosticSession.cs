@@ -30,8 +30,33 @@ public sealed record DiagnosticSession(string Id, string Exe, long Started, long
 
     public void WriteCalls()
     {
-        var calls = DiagnosticReport.ReadCalls(Install, NativeStart, ManagedStart).Order(StringComparer.Ordinal);
+        var calls = DiagnosticReport.ReadCalls(Install, NativeStart, ManagedStart).Order(StringComparer.Ordinal).ToArray();
         File.WriteAllLines(Path.Combine(DirectoryPath, "calls.log"), calls);
+        var analysis = new DiagnosticAnalysis(calls);
+        var files = new Dictionary<string, string>();
+        var candidates = analysis.Candidates();
+        if (candidates.Count > 0) {
+            try {
+                var game = new GameEntry { ExecutablePath = Exe, SteamAppId = Id.StartsWith("steam:", StringComparison.Ordinal) ? Id[6..] : null };
+                var draft = Compatibility.Import(game, Path.Combine(DirectoryPath, "profile.json"));
+                game.Name = draft.Name;
+                game.SteamAppId = draft.AppId;
+                foreach (var (transport, points) in candidates) {
+                    string file = candidates.Count == 1 ? "candidate.json" : $"candidate-{transport}.json";
+                    var candidate = draft with {
+                        Transport = transport, EntryPoints = points,
+                        Loader = transport == "PhotonPUN" ? "BepInEx 5" : draft.Loader
+                    };
+                    Compatibility.SaveDraft(game, candidate, Path.Combine(DirectoryPath, file));
+                    files.Add(transport, file);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                InvalidDataException or System.Text.Json.JsonException) {
+                Diagnostics.Trace("Diagnostic candidate: " + ex.Message);
+            }
+        }
+        File.WriteAllText(Path.Combine(DirectoryPath, "analysis.txt"), analysis.Report(files));
     }
 
     public void Watch(int directPid)
@@ -56,7 +81,10 @@ public sealed record DiagnosticSession(string Id, string Exe, long Started, long
             !int.TryParse(args[6], out var pid) || started <= 0 || started > DateTime.UtcNow.Ticks ||
             native < 0 || managed < 0) return;
         var session = new DiagnosticSession(args[1], args[2], started, native, managed);
-        if (File.Exists(Path.Combine(session.DirectoryPath, "profile.json"))) session.WaitAndOpen(pid);
+        if (File.Exists(Path.Combine(session.DirectoryPath, "profile.json"))) {
+            I18n.Load(AppPaths.LanguageFile);
+            session.WaitAndOpen(pid);
+        }
     }
 
     public bool WaitForGame(int directPid)

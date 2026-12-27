@@ -13,7 +13,7 @@ public sealed class Plugin : BaseUnityPlugin
 {
     public const string PluginGuid = "com.wcraft.steamlanbridge.bepinex5";
     public const string PluginName = "SteamLanBridge";
-    public const string PluginVersion = "0.26.7";
+    public const string PluginVersion = "0.26.8";
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr LoadLibraryW(string path);
@@ -29,7 +29,7 @@ public sealed class Plugin : BaseUnityPlugin
     private static string[] configLines = Array.Empty<string>();
     private static string tracePath = "";
     private static readonly object TraceLock = new();
-    private static readonly Regex Frame = new(@"^\s*(?:at\s+)?((?:Photon\.|ExitGames\.|Steamworks\.|Epic\.OnlineServices\.|UnityEngine\.Networking\.)[\w.<>+]{1,160})\s*[( :]", RegexOptions.Multiline);
+    private static readonly Regex Frame = new(@"^[ \t]*(?:at[ \t]+)?((?:Photon|ExitGames|Steamworks|Epic\.OnlineServices|UnityEngine\.Networking|Unity\.Netcode|Mirror|FishNet)\.[\w.<>+]{1,160}(?::[\w<>]+)?)[ \t]*\(", RegexOptions.Multiline);
 
     public static string Setting(string section, string key)
     {
@@ -67,7 +67,8 @@ public sealed class Plugin : BaseUnityPlugin
     private static void Observe(string message, string stack, UnityEngine.LogType type)
     {
         if (string.IsNullOrEmpty(stack)) return;
-        string[] names = Frame.Matches(stack).Cast<Match>().Take(16).Select(m => m.Groups[1].Value).Reverse().ToArray();
+        string[] names = Frame.Matches(stack).Cast<Match>().Where(m => m.Groups[1].Length <= 180)
+            .Take(16).Select(m => m.Groups[1].Value.Replace(':', '.')).Reverse().ToArray();
         if (names.Length > 0) Trace("Unity > " + string.Join(" > ", names));
     }
 

@@ -32,6 +32,7 @@ internal static partial class Program
         Run("Manager preferences and reset scope", TestPreferences);
         Run("Library visibility after game and mod removal", TestLibraryVisibility);
         Run("Advanced launch, local profiles and diagnostic sessions", TestAdvancedLaunch);
+        Run("Diagnostic evidence, line numbers and candidate imports", TestDiagnosticAnalysis);
         Run("Compatibility ratings, templates and install warnings", TestSuitability);
         if (args is ["--settings-only"]) {
             Run("Language resources", TestLanguages);

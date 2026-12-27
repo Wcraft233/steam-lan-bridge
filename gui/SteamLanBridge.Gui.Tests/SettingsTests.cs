@@ -184,6 +184,57 @@ internal static partial class Program
         Check(!a.Active([1,2,3,4], 7.5) && !host.Active([1,2,3,4], 7.5) && !a.Publish(actors, 11, [7]) && !host.Active(actors, 11), "fallback");
     }
 
+    private static void TestDiagnosticAnalysis()
+    {
+        var game = new GameEntry {
+            Id = "steam:54002", SteamAppId = "54002", Name = "Test", ExecutablePath = "test.exe",
+            LoaderName = "version.dll", InstallDir = ModInstaller.InstallDirectoryFor(AppPaths.InstallsRoot, "steam:54002")
+        };
+        Directory.CreateDirectory(game.InstallDir);
+        string trace = Path.Combine(game.InstallDir, "slb_calls.log");
+        const string send = "Steamworks.SteamNetworking.SendP2PPacket";
+        const string receive = "Steamworks.SteamNetworking.ReadP2PPacket";
+        const string eos = "Epic.OnlineServices.P2P.P2PInterface.ReceivePacket";
+        const string socket = "Steamworks.SteamNetworkingSockets.SendMessages";
+        File.WriteAllText(trace, $"SLB-DIAG Unity > {eos}\n");
+        string Analyze(params string[] chains)
+        {
+            var session = DiagnosticSession.Create(game, new LaunchOptions(true));
+            string draft = Path.Combine(session.DirectoryPath, "profile.json");
+            byte[] before = File.ReadAllBytes(draft);
+            File.AppendAllLines(trace, chains.Select(line => "2026-01-01 00:00:00.000 SLB-DIAG " + line));
+            session.WriteCalls();
+            Check(before.SequenceEqual(File.ReadAllBytes(draft)), "analysis changed the original draft");
+            return session.DirectoryPath;
+        }
+        static string Text(string directory) => File.ReadAllText(Path.Combine(directory, "analysis.txt"));
+        GameProfile Candidate(string dir, string suffix = "") =>
+            Compatibility.Import(game, Path.Combine(dir, $"candidate{suffix}.json"));
+        var noEvidence = Analyze("BridgeRuntime.StatusLoop > SocketDetector.Poll > Steam=1 EOS=1 TCPListeners=0 TCPConnections=3 UDPBindings=2",
+            "Unity > Steamworks.SteamMatchmaking.CreateLobby", "Unity > Mirror.NetworkClient.Update",
+            "Unity > Photon.Realtime.LoadBalancingClient.OpRaiseEvent", "Unity > Steamworks.Other.SendP2PPacket");
+        Check(!Directory.EnumerateFiles(noEvidence, "candidate*.json").Any() &&
+            Text(noEvidence).Contains(I18n.Get("AnalysisInsufficient")) && Text(noEvidence).Contains("Mirror.NetworkClient.Update")
+            && Text(noEvidence).Contains(I18n.Get("AnalysisRealtime")), "presence or unrelated methods mistaken for gameplay");
+        string steam = Analyze($"Unity > {send} > {send}", $"Unity > {receive}", $"Unity > {send}", "Unity > token=private");
+        var selected = Candidate(steam);
+        Check(selected.Transport == "Steam" && selected.EntryPoints!.SequenceEqual(new[] { send, receive }) &&
+            selected.Loader == game.LoaderName && Text(steam).Contains(I18n.Get("AnalysisBoth")) &&
+            Text(steam).Contains(I18n.Format("AnalysisHit", send, 2, 2)) && !Text(steam).Contains("private"),
+            "deduplicated evidence, scope, line numbers or imported candidate");
+        string mixed = Analyze($"Unity > {socket}", $"Unity > {eos}",
+            "PUN > Photon.Realtime.LoadBalancingClient.OnEvent > EventReceived.201");
+        Check(!File.Exists(Path.Combine(mixed, "candidate.json")) && Text(mixed).Contains(I18n.Get("AnalysisMultiple"))
+            && Text(mixed).Contains(I18n.Get("AnalysisPartial")), "ambiguous evidence must remain separate");
+        Check(Candidate(mixed, "-Steam").EntryPoints!.Single() == socket &&
+            Candidate(mixed, "-EOS").EntryPoints!.Single() == eos, "mixed adapter methods");
+        var pun = Candidate(mixed, "-PhotonPUN");
+        Check(pun.Loader == "BepInEx 5" && pun.EntryPoints!.Contains("Photon.Realtime.LoadBalancingClient.EventReceived")
+            && !pun.EntryPoints!.Any(m => m.EndsWith("OpRaiseEvent")), "invented PUN sends");
+        Check(!Directory.EnumerateFiles(Analyze("PUN > StateChanged.Joined"), "candidate*.json").Any(),
+            "room state alone should not generate a candidate");
+    }
+
     private static void TestDiagnostics()
     {
         string root = NewTempDirectory();
@@ -203,9 +254,15 @@ internal static partial class Program
             File.WriteAllText(Path.Combine(game.InstallDir, "slb_calls.log"),
                 "2026-12-25 01:02:03.111 SLB-DIAG PUN > Photon.Realtime.LoadBalancingClient.OnEvent > EventReceived.201\nSLB-DIAG PUN > token=secret");
             string import = Path.Combine(root, "private.log"), output = Path.Combine(root, "trace.zip");
-            File.WriteAllText(import, "at Steamworks.Client.Tick(secret) in secret.cs\npassword=secret");
+            File.WriteAllText(import, "at Steamworks.Client.Tick(secret) in secret.cs\npassword=secret\n" +
+                "Epic.OnlineServices.P2P.P2PInterface:SendPacket (secret) in secret.cs");
             DiagnosticReport.Export(game, output, import);
             using (var zip = ZipFile.OpenRead(output)) {
+                using (var reader = new StreamReader(zip.GetEntry("analysis.txt")!.Open())) {
+                    string report = reader.ReadToEnd();
+                    Check(report.Contains(I18n.Get("AnalysisExport")) && report.Contains("P2PInterface.SendPacket")
+                        && report.Contains("Photon PUN") && !report.Contains("candidate.json"), "export analysis scope");
+                }
                 var entries = zip.Entries.Select(e => { using var reader = new StreamReader(e.Open()); return reader.ReadToEnd(); });
                 string all = string.Join("\n", entries);
                 Check(all.Contains("EventReceived.201") && all.Contains("Steamworks.Client.Tick") &&

@@ -41,9 +41,11 @@
 | `ui-language.txt` | 管理器或手动安装用户 | 管理器即时切换，原生核心在启动时读取 |
 | `slb_status.txt` | 状态线程 | 管理器约每 700 毫秒读取一次，按 PID 和会话数显示通知 |
 | `slb.log` | 原生日志模块 | 按时间戳核对接口初始化、监听和建连过程 |
-| `diagnostics/<游戏ID>/<启动时间>/` | 管理器与诊断监测进程 | 启动时保存 `profile.json`，游戏退出后从本次运行的日志中提取 `calls.log` |
+| `diagnostics/<游戏ID>/<启动时间>/` | 管理器与诊断监测进程 | 启动时保存 `profile.json`，游戏退出后生成 `calls.log`、`analysis.txt` 和有收发证据的候选方案 |
 
 运行时先写同目录临时文件，再替换 INI 或状态快照。默认状态刷新周期为 1 秒。`detected.*` 来自当前进程的 IPv4 套接字表，`tunnel.*` 来自房主监听设置。字段说明见[配置参考](CONFIG.md)。
+
+管理器在游戏启动前记录两个日志文件的字节偏移。`DiagnosticReport` 筛选本次新增的事件，`DiagnosticAnalysis` 按方法全名匹配接口，在每条调用链内去重计数，并记录首次命中的行号。扩充识别规则时需要核对收发方向、所属接口和实际适配器，同时验证仅加载模块或调用大厅接口的记录不会生成候选方案。
 
 ## 维护兼容性清单
 
@@ -53,9 +55,9 @@
 
 ```json
 {
-  "appId": "1676840",
-  "name": "为了吾王II / For The King II",
-  "executable": "For The King II.exe",
+  "appId": "123456",
+  "name": "示例游戏",
+  "executable": "Example.exe",
   "suitability": { "status": "incompatible", "reasonKey": "ownServers" }
 }
 ```

@@ -14,11 +14,11 @@ SteamLanBridge 为 Windows 上的 Steam 和 EOS P2P 游戏提供直连隧道。�
 
 ## 和好友开始一局
 
-以下步骤适用于 **Steam / EOS P2P**。玩 **PEAK** 时，请先按 [Photon PUN 2 指南](docs/PHOTON.md) 设置 UDP 直连。
+以下步骤适用于 **Steam / EOS P2P**。
 
 1. **所有玩家安装模组。** 退出游戏，完整解压下载包，运行 `SteamLanBridge.Gui.exe`。选中游戏，点击 **安装模组**。列表里找不到游戏时，点击 **添加本地游戏** 并选择游戏主程序。
 2. **房主建房。** 启动游戏，照常创建房间。弹出主机设置时确认 TCP 端口，默认是 `30001`。在管理器中点击 **打开安装目录**，从 `slb_status.txt` 找到 `tunnel.address`，把好友能访问的地址和端口发给他们。
-3. **好友加入。** 接受邀请或从大厅进入房间。联机弹窗出现后，在地址栏粘贴房主发来的地址（例如 `192.168.1.50:30001`），核对自动填入的端口，点击 **确定**。
+3. **好友加入。** 接受邀请或从大厅进入房间。在联机弹窗中粘贴房主发来的 `IP:端口`，核对自动填入的端口，点击 **确定**。
 
 游戏中按 `F8` 可重新打开联机设置。所有好友都填同一个房主地址。使用虚拟局域网时选房主的虚拟网卡地址，使用[端口映射](examples/optional-frp/README.md)时填映射后的外部地址和端口。
 
@@ -26,19 +26,15 @@ SteamLanBridge 为 Windows 上的 Steam 和 EOS P2P 游戏提供直连隧道。�
 
 | 游戏使用的接口 | 通过房主传输的数据 | 设置与排查 |
 | --- | --- | --- |
-| Steam Networking Sockets、旧版 Steam Networking | P2P 消息通过 TCP 隧道收发。旧版接口支持房主在多名客机之间转发消息 | [Steam 联机与《绿色地狱》多人设置](docs/TUNNELS.md#steam-p2p) |
+| Steam Networking Sockets、旧版 Steam Networking | P2P 消息通过 TCP 隧道收发。旧版接口支持房主在多名客机之间转发消息 | [Steam 多人联机排查](docs/TUNNELS.md#steam-p2p) |
 | Epic Online Services（EOS）P2P | 按玩家、套接字和通道传输 P2P 数据包，使用 TCP 隧道 | [EOS 适配与日志](docs/TUNNELS.md#eos-p2p) |
-| Photon PUN 2（实验性） | 符合条件的实时状态快照走 UDP，房间、RPC 和可靠消息继续使用 Photon | [PEAK 与其他 PUN 2 游戏](docs/PHOTON.md) |
+| Photon PUN 2（实验性） | 符合条件的实时状态快照走 UDP，房间、RPC 和可靠消息继续使用 Photon | [配置 UDP 直连](docs/PHOTON.md) |
 
-**不确定游戏用哪种联机方式？** 在详情页选择 **高级启动模式 → 启动诊断模式**，建房或加入一次。退出游戏后，管理器会打开诊断目录，里面有调用链日志 `calls.log` 和方案草稿 `profile.json`。
-
-## 游戏兼容性
-
-在管理器的 **设置 → 兼容性解决方案** 中搜索游戏或 AppID，悬停查看适用性说明。标有红底 **不兼容** 的游戏会在安装模组前显示原因。例如，《为了吾王 II》使用自有对局服务器，无法通过房主直连。
+**不确定游戏用哪种联机方式？** 在详情页选择 **高级启动模式 → 启动诊断模式**，和好友进入对局并复现问题。退出游戏后，在自动打开的目录里查看 `analysis.txt`。识别到收发方法时，可按[诊断指南](docs/GUI.md#诊断和测试方案)检查和试用候选方案。
 
 ## 文档
 
-- [管理器使用指南](docs/GUI.md) — 安装、更新、快捷键、网络提醒和诊断。
+- [管理器日志与联机诊断](docs/GUI.md) — 定位故障、解读调用链、验证候选方案和导出记录。
 - [加载器安装指南](docs/INTEGRATIONS.md) — 手动安装 BepInEx 5、MelonLoader 或 UE4SS 插件。
 - [配置与状态参考](docs/CONFIG.md) — 设置固定房主、查看监听端口和已连接的会话。
 - [架构与开发](docs/ARCHITECTURE.md) — 从源码构建、运行测试和打包发布。

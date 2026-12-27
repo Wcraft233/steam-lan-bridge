@@ -1,6 +1,6 @@
 # 配置和状态参考
 
-[项目首页](../README.md) · [图形界面指南](GUI.md) · [Steam 和 EOS 联机排查](TUNNELS.md)
+[项目首页](../README.md) · [日志与联机诊断](GUI.md) · [Steam 和 EOS 联机排查](TUNNELS.md)
 
 ## 找到生效的配置
 
@@ -89,7 +89,7 @@ max_port=65535
 | `detect` | `min_port`、`max_port` | 默认检测 `1024–65535`，含两端 |
 | `detect` | `exclude_ports` | 用逗号分隔的端口列表。房主的隧道监听端口自动排除 |
 | `diagnostics` | `enabled` | 默认关闭。开启时启用检测、暂停联机桥接及覆盖层 |
-| `photon` | `direct`、`address`、`port` | [PUN 2 插件](PHOTON.md)读取。默认关闭，房主地址留空，UDP 端口默认 `30001`。管理器可读取旧 `[peak]` 设置 |
+| `photon` | `direct`、`address`、`port` | [PUN 2 插件](PHOTON.md)读取。默认关闭，房主地址留空，UDP 端口默认 `30001`。管理器可读取旧版配置 |
 | `photon` | `pair_event` | 默认 `191`，全员使用相同的未占用事件编号，范围 `1–199` |
 | `ui` | `mode` | 默认 `popup` 使用桌面弹窗，`overlay` 优先显示游戏内界面 |
 

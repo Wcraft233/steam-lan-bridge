@@ -1,12 +1,8 @@
 # Photon PUN 2 房主直连
 
-[项目首页](../README.md) · [管理器设置](GUI.md) · [配置参考](CONFIG.md)
+[项目首页](../README.md) · [日志与联机诊断](GUI.md) · [配置参考](CONFIG.md)
 
 SteamLanBridge 为使用 Unity Mono、Photon PUN 2 和 BepInEx 5 的 Windows 游戏提供实验性房主直连。大厅、邀请、房间及成员身份由游戏原有服务管理。房主使用自己的游戏进程转发实时状态，玩家无需另行部署 Photon Server。
-
-## PEAK
-
-[PEAK](https://landfall.se/peak-faq) 使用 Photon 提供房间服务。在管理器中选择 `PEAK.exe`（Steam AppID `3527290`），按下方步骤配置。内置方案使用 BepInEx 5、桌面弹窗和 500 毫秒的诊断采样间隔。
 
 ## 识别游戏
 

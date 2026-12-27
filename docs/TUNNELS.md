@@ -21,11 +21,11 @@
 
 Win32 游戏使用 `steam_api.dll`，x64 游戏使用 `steam_api64.dll`。游戏调用 `CreateListenSocketP2P` 或 `CreateLobby` 时可触发主机设置。
 
-### 《绿色地狱》三人及以上联机
+### 旧版 Steam Networking 多人联机
 
-如果房主能看到所有人，客机之间却看不到对方，先确认**每位玩家都升级了游戏里的模组**。在《绿色地狱》（Green Hell，AppID `815370`）中，所有客机都填写同一位房主的地址和端口。
+如果房主能看到所有人，客机之间却看不到对方，请确认每位玩家都升级了游戏内模组，且所有客机填写的是同一位房主的地址和端口。
 
-房主接受两名客机后，按目标 SteamID 转发他们之间的消息。接收方仍按原玩家的 SteamID 和通道读取。每位客机只需要连接房主。三人局可先在房主日志中查找 `2 accepted guest links`，再在两名客机的日志中查找 `guest session`。
+房主按目标 SteamID 在客机之间转发消息。以三人局为例，先在房主日志中查找 `2 accepted guest links`，再在两名客机的日志中分别查找 `guest session`。
 
 ### Steam 日志
 
