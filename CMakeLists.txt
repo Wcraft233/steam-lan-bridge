@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(SteamLanBridge VERSION 0.26.6 LANGUAGES C CXX)
+project(SteamLanBridge VERSION 0.26.7 LANGUAGES C CXX)
 
 if(NOT WIN32)
     message(FATAL_ERROR "SteamLanBridge targets Windows only.")

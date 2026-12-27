@@ -1,4 +1,5 @@
 #nullable enable
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
@@ -363,10 +364,27 @@ internal static partial class Program
               throw new Exception("invalid profile accepted"); }
         catch (InvalidDataException) { }
         Check(Compatibility.Current.Revision == 20, "last good revision");
+        // Exercise a real, running Windows apphost without starting the GUI.
+        string root = Directory.CreateDirectory(Path.Combine(AppPaths.Root, "测试 manager")).FullName;
+        const string host = "SteamLanBridge.Gui.Tests";
+        foreach (string file in new[] { host + ".dll", host + ".runtimeconfig.json", host + ".deps.json",
+            "SteamLanBridge.Gui.dll", "ValveKeyValue.dll" })
+            File.Copy(Path.Combine(AppContext.BaseDirectory, file), Path.Combine(root, file));
+        string original = Path.Combine(AppContext.BaseDirectory, host + ".exe");
+        string exe = Path.Combine(root, "My manager.exe");
+        File.Copy(original, exe);
+        File.AppendAllText(exe, "old");
+        string icons = Directory.CreateDirectory(Path.Combine(root, "Assets", "Icons")).FullName;
+        string icon = Path.Combine(icons, "close.png"), extra = Path.Combine(icons, "my.png");
+        File.WriteAllText(icon, "old");
+        File.WriteAllText(extra, "user file");
+        string settings = Path.Combine(root, "settings.json");
+        File.WriteAllText(settings, "user settings");
         using var bytes = new MemoryStream();
         using (var zip = new ZipArchive(bytes, ZipArchiveMode.Create, true)) {
-            zip.CreateEntry("SteamLanBridge.Gui.exe");
+            zip.CreateEntryFromFile(original, "SteamLanBridge.Gui.exe");
             zip.CreateEntry("Assets/Icons/close.png");
+            zip.CreateEntry("locales/en.json");
             foreach (var arch in new[] { "x86", "x64" })
                 foreach (var file in new[] { "SteamLanBridge.dll", "slb_launch.exe", "version.dll",
                     "loaders/SteamLanBridge.BepInEx5.dll", "loaders/SteamLanBridge.MelonLoader.dll" })
@@ -377,24 +395,80 @@ internal static partial class Program
         var release = await updates.Check(default);
         var history = new List<TransferProgress>();
         Check(release.Size == feed.Content.LongLength, "release size");
-        string exe = await updates.Install(release, AppPaths.Root, default, new Capture(history.Add));
+        static void NoRestart(ProcessStartInfo _) => throw new Exception("unexpected restart");
+        void CheckOriginal()
+        {
+            Check(new FileInfo(exe).Length == new FileInfo(original).Length + 3 && File.ReadAllText(icon) == "old",
+                "original version not restored");
+            Check(!Directory.Exists(Path.Combine(root, "payload")) && !Directory.Exists(Path.Combine(root, "locales"))
+                && !Directory.EnumerateFileSystemEntries(root, ".slb-*").Any(), "partial update or backup leaked");
+        }
+        using var cancel = new CancellationTokenSource();
+        try {
+            await updates.Install(release, exe, NoRestart, cancel.Token,
+                new Capture(p => { if (p.Stage == UpdateStage.Download) cancel.Cancel(); }));
+            throw new Exception("cancelled download installed");
+        } catch (OperationCanceledException) { }
+        try { await updates.Install(release with { Size = release.Size - 1 }, exe, NoRestart, default);
+              throw new Exception("size mismatch accepted"); }
+        catch (InvalidDataException) { }
+        feed.Content[0] ^= 1;
+        try { await updates.Install(release, exe, NoRestart, default); throw new Exception("bad hash accepted"); }
+        catch (InvalidDataException) { }
+        feed.Content[0] ^= 1;
+        CheckOriginal();
+        using (var invalid = new MemoryStream()) {
+            invalid.Write(feed.Content);
+            using (var zip = new ZipArchive(invalid, ZipArchiveMode.Update, true))
+                zip.CreateEntry("settings.json");
+            feed.Content = invalid.ToArray();
+            feed.Hash = Convert.ToHexString(SHA256.HashData(feed.Content));
+            try {
+                await updates.Install(await updates.Check(default), exe, NoRestart, default);
+                throw new Exception("unexpected package file accepted");
+            } catch (InvalidDataException) { }
+            Check(File.ReadAllText(settings) == "user settings", "settings overwritten");
+            CheckOriginal();
+            feed.Content = bytes.ToArray();
+            feed.Hash = Convert.ToHexString(SHA256.HashData(feed.Content));
+        }
+        using (File.Open(exe, FileMode.Open, FileAccess.Read, FileShare.None)) {
+            try { await updates.Install(release, exe, NoRestart, default); throw new Exception("locked file replaced"); }
+            catch (IOException) { }
+        }
+        CheckOriginal();
+        using var running = Process.Start(new ProcessStartInfo(exe, "--hold-update-fixture") {
+            UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, CreateNoWindow = true
+        })!;
+        Process? restarted = null;
+        try {
+            Check(await running.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10)) == "ready", "apphost failed");
+            try {
+                await updates.Install(release, exe, _ => throw new IOException("restart failed"), default);
+                throw new Exception("failed restart accepted");
+            } catch (IOException ex) when (ex.Message == "restart failed") { }
+            CheckOriginal();
+            await updates.Install(release, exe, info => {
+                Check(info.FileName == exe && info.WorkingDirectory == root && !running.HasExited, "restart path");
+                info.CreateNoWindow = true;
+                restarted = Process.Start(info) ?? throw new Exception("could not restart console fixture");
+            }, default, new Capture(history.Add));
+        } finally {
+            running.StandardInput.Close();
+            Check(running.WaitForExit(10000), "fixture exit");
+        }
+        using (restarted) {
+            Check(restarted != null && restarted.WaitForExit(15000) && restarted.ExitCode == 0, "cleanup failed");
+        }
         Check(history.Any(p => p.Stage == UpdateStage.Download && p.BytesPerSecond > 0 && p.Bytes == p.Total)
             && history.Select(p => p.Stage).Distinct().SequenceEqual(
                 new[] { UpdateStage.Download, UpdateStage.Verify, UpdateStage.Install, UpdateStage.Complete }),
             "transfer stages and speed");
-        using var cancel = new CancellationTokenSource();
-        try {
-            await updates.Install(release, AppPaths.Root, cancel.Token,
-                new Capture(p => { if (p.Stage == UpdateStage.Download) cancel.Cancel(); }));
-            throw new Exception("cancelled download installed");
-        } catch (OperationCanceledException) { }
-        try { await updates.Install(release with { Size = release.Size - 1 }, AppPaths.Root, default);
-              throw new Exception("size mismatch accepted"); }
-        catch (InvalidDataException) { }
-        Check(!Directory.EnumerateDirectories(AppPaths.Root, ".stage-*").Any(), "staging folder leaked");
-        Check(File.Exists(exe) && exe.Contains("v99.0.0"), "verified update");
-        feed.Content[0] ^= 1;
-        try { await updates.Install(release, AppPaths.Root, default); throw new Exception("bad hash accepted"); }
-        catch (InvalidDataException) { }
+        Check(new FileInfo(exe).Length == new FileInfo(original).Length && new FileInfo(icon).Length == 0
+            && File.Exists(Path.Combine(root, "locales/en.json")) && File.Exists(Path.Combine(root, "payload/x86/version.dll"))
+            && File.Exists(Path.Combine(root, "payload/x64/version.dll")), "in-place replacement");
+        Check(File.ReadAllText(extra) == "user file" && File.ReadAllText(settings) == "user settings", "unrelated files");
+        Check(!Directory.EnumerateFileSystemEntries(root, ".slb-*").Any()
+            && !Directory.Exists(Path.Combine(root, release.Tag)), "temporary or version folder leaked");
     }
 }

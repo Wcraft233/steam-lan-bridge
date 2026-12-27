@@ -41,7 +41,7 @@ public sealed record GuiRelease(Version Version, string Tag, string? Digest, lon
 public enum UpdateStage { Download, Verify, Install, Complete }
 public readonly record struct TransferProgress(UpdateStage Stage, long Bytes, long Total, double BytesPerSecond);
 
-public sealed class Updates : IDisposable
+public sealed partial class Updates : IDisposable
 {
     private const string Repo = "Wcraft233/steam-lan-bridge";
     private const string Archive = "SteamLanBridge-Gui-win-x64.zip";
@@ -82,18 +82,25 @@ public sealed class Updates : IDisposable
         return new GuiRelease(version, tag, archive.TryGetProperty("digest", out var digest) ? digest.GetString() : null, length);
     }
 
-    public async Task<string> Install(GuiRelease release, string root, CancellationToken ct,
-        IProgress<TransferProgress>? progress = null)
+    public async Task Install(GuiRelease release, string executable, Action<ProcessStartInfo> restart,
+        CancellationToken ct, IProgress<TransferProgress>? progress = null)
     {
         if (release.Tag != "v" + release.Version || release.Version <= Version.Parse(ModVersioning.Current)
             || release.Size is <= 0 or > MaxArchive) throw Invalid();
+        executable = Path.GetFullPath(executable);
+        string root = Path.GetDirectoryName(executable)!;
+        if (!File.Exists(executable) || !executable.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            throw Invalid();
         string baseUrl = $"https://github.com/{Repo}/releases/download/{release.Tag}/{Archive}";
         var checksum = Encoding.ASCII.GetString(await Read(baseUrl + ".sha256", 512, ct).ConfigureAwait(false))
             .Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (checksum.Length != 2 || checksum[1] != Archive || checksum[0].Length != 64) throw Invalid();
-        string stage = Path.Combine(root, ".stage-" + Guid.NewGuid().ToString("N"));
-        string dest = Path.Combine(root, release.Tag);
+        string id = Guid.NewGuid().ToString("N");
+        string stage = Path.Combine(root, ".slb-update-" + id);
         string unpack = Path.Combine(stage, "unpacked");
+        bool keepBackup = false;
+        using var updateLock = new FileStream(Path.Combine(root, ".slb-update.lock"), FileMode.CreateNew,
+            FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
         Directory.CreateDirectory(stage);
         try
         {
@@ -109,27 +116,29 @@ public sealed class Updates : IDisposable
 
             progress?.Report(new(UpdateStage.Install, file.Length, release.Size, 0));
             file.Position = 0;
-            string path = await Task.Run(() => {
+            await Task.Run(() => {
                 using var zip = new ZipArchive(file, ZipArchiveMode.Read, leaveOpen: true);
                 if (zip.Entries.Count > 4096 || zip.Entries.Sum(e => e.Length) > 600L * 1024 * 1024 ||
                     zip.Entries.Any(e => e.FullName.Contains(':'))) throw Invalid();
                 zip.ExtractToDirectory(unpack);
-                const string exe = "SteamLanBridge.Gui.exe";
-                if (!File.Exists(Path.Combine(unpack, exe)) || !File.Exists(Path.Combine(unpack, "Assets/Icons/close.png")))
+                if (!File.Exists(Path.Combine(unpack, ManagerExe)) || !File.Exists(Path.Combine(unpack, "Assets/Icons/close.png")))
                     throw Invalid();
                 foreach (var arch in new[] { "x86", "x64" })
                     foreach (var name in new[] { "SteamLanBridge.dll", "slb_launch.exe", "version.dll",
                         "loaders/SteamLanBridge.BepInEx5.dll", "loaders/SteamLanBridge.MelonLoader.dll" })
                         if (!File.Exists(Path.Combine(unpack, "payload", arch, name))) throw Invalid();
-                ct.ThrowIfCancellationRequested();
-                if (Directory.Exists(dest)) dest += "-" + Guid.NewGuid().ToString("N")[..8];
-                Directory.Move(unpack, dest);
-                return Path.Combine(dest, exe);
+                ApplyUpdate(unpack, executable, id, restart, ct, out keepBackup);
             }, ct).ConfigureAwait(false);
             progress?.Report(new(UpdateStage.Complete, release.Size, release.Size, 0));
-            return path;
         }
-        finally { if (Directory.Exists(stage)) Directory.Delete(stage, true); }
+        finally {
+            if (!keepBackup) {
+                try { Directory.Delete(stage, true); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                    Diagnostics.Trace("Update cleanup: " + ex.Message);
+                }
+            }
+        }
     }
 
     private async Task Download(string url, FileStream destination, long size,

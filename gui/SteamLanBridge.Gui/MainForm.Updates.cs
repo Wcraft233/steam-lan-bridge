@@ -65,7 +65,6 @@ public sealed partial class MainForm
         dialog.CancelButton = cancel;
         dialog.AcceptButton = start;
         CancellationTokenSource? transfer = null;
-        string? ready = null;
         cancel.Click += (_, _) => dialog.Close();
         dialog.FormClosing += (_, args) => {
             if (transfer == null) return;
@@ -91,29 +90,31 @@ public sealed partial class MainForm
                     UpdateStage.Complete => "StartingNew", _ => "Downloading"
                 });
             });
-            bool close = false;
+            bool close = false, cancelled = false;
             try {
-                if (ready == null) {
-                    bar.Value = 0;
-                    metrics.Text = $"0%     0 / {SizeText(release.Size)}     0 KiB/s";
-                }
-                status.Text = T(ready == null ? "Downloading" : "StartingNew");
-                ready ??= await updates.Install(release, Path.Combine(AppPaths.Root, "releases"), cts.Token, progress);
-                cts.Token.ThrowIfCancellationRequested();
-                using var process = Process.Start(new ProcessStartInfo(ready) {
-                    WorkingDirectory = Path.GetDirectoryName(ready)!, UseShellExecute = false
-                }) ?? throw new IOException(T("LaunchFailed"));
+                bar.Value = 0;
+                metrics.Text = $"0%     0 / {SizeText(release.Size)}     0 KiB/s";
+                status.Text = T("Downloading");
+                string? executable = Environment.ProcessPath;
+                if (executable == null || !string.Equals(Path.GetDirectoryName(executable),
+                    Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory), StringComparison.OrdinalIgnoreCase))
+                    throw new IOException(T("InvalidUpdate"));
+                await updates.Install(release, executable, info => {
+                    using var process = Process.Start(info) ?? throw new IOException(T("UpdateLaunchFailed"));
+                }, cts.Token, progress);
                 close = true;
             }
-            catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested) { cancelled = true; }
             catch (Exception ex) {
-                status.Text = T("UpdateFailed") + "  " + ex.Message;
-                start.Text = ready == null ? T("Retry") : T("StartUpdate");
-                start.Enabled = true;
+                status.Text = T("UpdateFailed");
+                UiDialogs.ShowError(dialog, status.Text, ex.Message);
+                start.Text = T("Retry");
+                start.Enabled = ex is not AggregateException;
+                cancel.Enabled = true;
             }
             finally {
                 transfer = null;
-                if (close || cts.IsCancellationRequested)
+                if (close || cancelled)
                     dialog.DialogResult = close ? DialogResult.OK : DialogResult.Cancel;
             }
         };

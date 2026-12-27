@@ -13,6 +13,15 @@ internal static partial class Program
 
     private static int Main(string[] args)
     {
+        if (args is ["--hold-update-fixture"]) {
+            Console.WriteLine("ready");
+            Console.ReadLine();
+            return 0;
+        }
+        if (args is ["--cleanup-update", _]) {
+            Updates.CleanupPrevious(args).GetAwaiter().GetResult();
+            return 0;
+        }
         if (args is ["--diagnostic-test-process"]) {
             Thread.Sleep(500);
             return 0;
@@ -28,7 +37,7 @@ internal static partial class Program
             Run("Language resources", TestLanguages);
             Run("Photon PUN snapshots and warnings", TestSnapshots);
             Run("Passive diagnostic settings and export", TestDiagnostics);
-            Run("Update checks, progress and integrity", () => TestUpdates().GetAwaiter().GetResult());
+            Run("In-place update, rollback, restart and integrity", () => TestUpdates().GetAwaiter().GetResult());
             Directory.Delete(data, true);
             return _failures == 0 ? 0 : 1;
         }

@@ -11,6 +11,7 @@ internal static class Program
             DiagnosticSession.RunWatcher(args);
             return;
         }
+        _ = Updates.CleanupPrevious(args);
         Diagnostics.Trace("program start");
         ApplicationConfiguration.Initialize();
         I18n.Load(AppPaths.LanguageFile);
