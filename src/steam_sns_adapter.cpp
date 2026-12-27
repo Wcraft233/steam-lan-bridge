@@ -5,6 +5,7 @@
 #include "eos_p2p_compat.h"
 #include "log.h"
 #include "net.h"
+#include "network_quality.h"
 #include "notify.h"
 #include "overlay_ui.h"
 #include "platform_abi.h"
@@ -13,6 +14,7 @@
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <mstcpip.h>
 #include <windows.h>
 #include <tlhelp32.h>
 #include <MinHook.h>
@@ -115,6 +117,7 @@ struct SteamSnsAdapter::Impl {
         SOCKET socket_handle = INVALID_SOCKET;
         std::mutex send_mutex;
         std::mutex socket_mutex;
+        quality::TcpSamples quality_samples;
         std::atomic<bool> socket_closed{false};
         bool local_closed = false;
     };
@@ -3249,6 +3252,27 @@ void SteamSnsAdapter::Stop() {
 }
 
 bool SteamSnsAdapter::Running() const { return impl_ != nullptr && impl_->running.load(); }
+
+unsigned SteamSnsAdapter::NetworkWarnings(uint64_t now) const {
+    if (!Running()) return 0;
+    std::vector<std::shared_ptr<Impl::Connection>> links;
+    {
+        std::lock_guard lock(impl_->registry.mutex);
+        for (const auto& item : impl_->registry.connections) links.push_back(item.second);
+    }
+    unsigned flags = 0;
+    for (auto& link : links) {
+        std::lock_guard lock(link->socket_mutex);
+        if (link->socket_handle == INVALID_SOCKET) continue;
+        TCP_INFO_v0 info{};
+        DWORD version = 0, bytes = 0;
+        if (WSAIoctl(link->socket_handle, SIO_TCP_INFO, &version, sizeof(version), &info, sizeof(info),
+                     &bytes, nullptr, nullptr) == 0 && bytes >= sizeof(info)) {
+            flags |= link->quality_samples.Sample(now, info.BytesOut, info.BytesIn, info.BytesRetrans, info.RttUs);
+        }
+    }
+    return flags;
+}
 
 uint64_t SteamSnsAdapter::ConnectionCount() const {
     if (impl_ == nullptr) return 0;

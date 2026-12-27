@@ -5,6 +5,7 @@
 #include "log.h"
 #include "ui_text.h"
 #include "prompt_cursor.h"
+#include "network_quality.h"
 
 #include <windows.h>
 #include <d3d11.h>
@@ -42,6 +43,7 @@ namespace {
 
 std::atomic<bool> g_enabled{false};
 std::atomic<bool> g_overlay_ready{false};
+std::atomic<unsigned> g_warnings{0};
 std::atomic<bool> g_prompt_active{false};
 std::atomic<bool> g_toast_active{false};
 std::atomic<bool> g_toast_close_requested{false};
@@ -1194,7 +1196,8 @@ void RenderOverlayFrame(const OverlaySurface& surface) {
         }
     }
 
-    if (!prompt_active && !toast_active && notice.empty()) {
+    const unsigned warnings = g_warnings.load();
+    if (!prompt_active && !toast_active && notice.empty() && !warnings) {
         g_cursor.Update(g_window, false);
         return;
     }
@@ -1234,6 +1237,17 @@ void RenderOverlayFrame(const OverlaySurface& surface) {
         ImGui::NewFrame();
         if (prompt_active) DrawPrompt(submitted_result, submitted);
         if (toast_active || !notice.empty()) DrawToast(toast_closed, notice);
+        else if (warnings && !prompt_active) {
+            const auto* viewport = ImGui::GetMainViewport();
+            auto* list = ImGui::GetForegroundDrawList();
+            const float left = viewport->WorkPos.x + viewport->WorkSize.x - Dip(16.f + quality::Width(warnings));
+            const float top = viewport->WorkPos.y + Dip(16.f);
+            quality::DrawWarnings(warnings, [&](int x, int y, int w, uint32_t rgb, int a) {
+                list->AddRectFilled({left + Dip(float(x)), top + Dip(float(y))},
+                    {left + Dip(float(x+w)), top + Dip(float(y+1))},
+                    IM_COL32(rgb >> 16, (rgb >> 8) & 255, rgb & 255, a));
+            });
+        }
         ImGui::Render();
         if (g_renderer == RendererKind::D3D12) {
             RenderD3D12(surface.swapchain);
@@ -1572,6 +1586,12 @@ PromptStatus ShowPrompt(const PromptRequest& request, PromptResult& result, cons
     g_prompt_pending = false;
     g_prompt_active.store(false);
     return result.accepted ? PromptStatus::Accepted : PromptStatus::Cancelled;
+}
+
+bool SetNetworkWarnings(unsigned flags) {
+    const bool ready = g_enabled.load() && g_overlay_ready.load();
+    g_warnings.store(ready ? flags : 0);
+    return ready;
 }
 
 bool ShowPortToast(const std::string& text) {

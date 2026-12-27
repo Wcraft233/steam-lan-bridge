@@ -31,6 +31,7 @@ internal static class Theme
     public static Color Border => _current.Border;
     public static Color Hover => _current.Hover;
     public static Color Pressed => _current.Pressed;
+    public static Color Advanced => Color.FromArgb(102, 63, 196);
     public static Color Accent => _current.Accent;
     public static Color AccentHover => _current.AccentHover;
     public static Color AccentPressed => _current.AccentPressed;

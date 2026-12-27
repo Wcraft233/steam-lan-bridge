@@ -33,6 +33,6 @@ SteamLanBridge 为使用 Unity Mono、Photon PUN 2 和 BepInEx 5 的 Windows 游
 
 管理器用 Windows .NET Framework 编译器和游戏目录中的 Photon、Unity、BepInEx 程序集编译内置插件，写入 `BepInEx\plugins\SteamLanBridge\SteamLanBridge.PhotonPun.dll`。游戏升级后若出现程序集兼容性错误，退出游戏并重新安装模组。
 
-排查时在详情页点击 **高级启动模式**，选择 BepInEx 5 并勾选 **诊断模式**，启动游戏后复现问题。若同时勾选 **本次启动不使用兼容性解决方案**，仅记录通用诊断信息。插件通过 `StateChanged` 和 `EventReceived` 观察状态和事件，最多每 250 毫秒记录一次接收事件的调用栈。点击 **导出诊断日志** 获取方法名、事件编号和网络活动摘要。有关事件分组和接收者，参见 [Photon PUN 事件文档](https://doc.photonengine.com/pun/current/gameplay/rpcsandraiseevent)。
+排查时在详情页点击 **高级启动模式**，选择 BepInEx 5 并点击 **启动诊断模式**，启动游戏后复现问题。若同时勾选 **不使用兼容性解决方案**，仅记录通用诊断信息。插件通过 `StateChanged` 和 `EventReceived` 观察状态和事件，最多每 250 毫秒记录一次接收事件的调用栈。点击 **导出诊断日志** 获取方法名、事件编号和网络活动摘要。有关事件分组和接收者，参见 [Photon PUN 事件文档](https://doc.photonengine.com/pun/current/gameplay/rpcsandraiseevent)。
 
 当前验证覆盖本机游戏程序集编译、Photon 快照编解码、事件分派及三人回环转发。未列入清单的游戏使用临时目录和本机 PUN 程序集模拟验证。真实多人对局的同步覆盖率和延迟仍待验证。

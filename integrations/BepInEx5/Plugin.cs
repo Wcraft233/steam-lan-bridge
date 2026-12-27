@@ -13,10 +13,17 @@ public sealed class Plugin : BaseUnityPlugin
 {
     public const string PluginGuid = "com.wcraft.steamlanbridge.bepinex5";
     public const string PluginName = "SteamLanBridge";
-    public const string PluginVersion = "0.26.4";
+    public const string PluginVersion = "0.26.5";
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr LoadLibraryW(string path);
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern IntPtr GetProcAddress(IntPtr module, string name);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void NetworkWarnings(int flags);
+    private static NetworkWarnings? warnings;
+    public static void ReportNetwork(int flags) => warnings?.Invoke(flags);
 
     public static string ConfigPath { get; private set; } = "";
     private static string[] configLines = Array.Empty<string>();
@@ -107,6 +114,10 @@ public sealed class Plugin : BaseUnityPlugin
             Logger.LogError("SteamLanBridge native core failed to load. Win32 error: " + Marshal.GetLastWin32Error());
             return;
         }
+        var report = GetProcAddress(module, "SlbNetworkWarnings");
+        if (report == IntPtr.Zero && IntPtr.Size == 4) report = GetProcAddress(module, "_SlbNetworkWarnings");
+        if (report != IntPtr.Zero)
+            warnings = (NetworkWarnings)Marshal.GetDelegateForFunctionPointer(report, typeof(NetworkWarnings));
         Logger.LogInfo("SteamLanBridge native core loaded: " + nativePath);
     }
 }

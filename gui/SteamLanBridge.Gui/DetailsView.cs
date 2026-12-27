@@ -27,6 +27,8 @@ internal sealed class DetailsView : UserControl
     private readonly TextBox _installText;
     private readonly Panel _rule;
     private readonly Button _primaryButton;
+    private readonly PictureBox _advancedInfo = new() { Cursor = Cursors.Help, SizeMode = PictureBoxSizeMode.CenterImage };
+    private string _advancedTip = "";
     private readonly Button _upgradeButton;
     private readonly Button _openFolderButton;
     private readonly Button _uninstallButton;
@@ -112,7 +114,7 @@ internal sealed class DetailsView : UserControl
             _emptyLabel, _nameLabel, _metaPanel, _compatibilityLine, _versionPanel, _rule, _pathHeader,
             _installHeader, _pathText, _installText,
         });
-        _actions.Controls.AddRange([_primaryButton, _advancedButton, _upgradeButton, _openFolderButton, _uninstallButton]);
+        _actions.Controls.AddRange([_advancedInfo, _primaryButton, _advancedButton, _upgradeButton, _openFolderButton, _uninstallButton]);
         _scroll.Controls.Add(_content);
         Controls.AddRange([_scroll, _actions]);
         _content.Resize += (_, _) => LayoutInfo();
@@ -132,11 +134,16 @@ internal sealed class DetailsView : UserControl
         _uninstallButton.AccessibleName = I18n.Get("UninstallMod");
     }
 
-    public void ShowGame(GameEntry? game, bool noMatches = false)
+    public void ShowGame(GameEntry? game, bool noMatches = false, string advancedTip = "")
     {
         SuspendLayout();
         if (_game?.Id != game?.Id) _scroll.AutoScrollPosition = Point.Empty;
         _game = game;
+        _advancedTip = game is { IsInstalled: true } ? advancedTip : "";
+        _advancedInfo.Visible = _advancedTip.Length > 0;
+        _advancedInfo.AccessibleName = _advancedTip;
+        _toolTip.SetToolTip(_advancedInfo, _advancedTip);
+        _toolTip.SetToolTip(_primaryButton, _advancedTip);
         bool hasGame = game is not null;
         _emptyLabel.Visible = !hasGame;
         _actions.Visible = hasGame;
@@ -218,6 +225,11 @@ internal sealed class DetailsView : UserControl
         int y = D(10);
         int gap = D(8);
         int height = Theme.ButtonHeight(_primaryButton, 38);
+        if (_advancedTip.Length > 0) {
+            int badge = D(22);
+            _advancedInfo.SetBounds(x + width - badge, y, badge, height);
+            width = Math.Max(1, width - badge - gap);
+        }
         int advancedWidth = TextRenderer.MeasureText(_advancedButton.Text, _advancedButton.Font).Width + D(24);
         int primaryWidth = TextRenderer.MeasureText(_primaryButton.Text, _primaryButton.Font).Width + D(44);
         if (_game.SupportedArchitecture && primaryWidth + gap + advancedWidth <= width)
@@ -234,6 +246,7 @@ internal sealed class DetailsView : UserControl
                 _advancedButton.SetBounds(x, y, width, height);
             }
         }
+        width = Math.Max(1, ClientSize.Width - 2 * x);
         y += height;
         if (_game.IsInstalled)
         {
@@ -358,7 +371,8 @@ internal sealed class DetailsView : UserControl
         }
         SetPictureImage(_sourceIcon, GameLibraryQuery.SourceIconName(_game?.Source ?? GameSource.Manual));
         SetPictureImage(_versionIcon, "info_outline");
-        SetButtonImage(_primaryButton, _game?.IsInstalled == true ? "play_arrow_white" : "download_white");
+        if (_advancedTip.Length > 0) SetPictureImage(_advancedInfo, "advanced_info");
+        SetButtonImage(_primaryButton, _advancedTip.Length > 0 ? "play_advanced" : _game?.IsInstalled == true ? "play_arrow_white" : "download_white");
         SetButtonImage(_upgradeButton, "upload");
         SetButtonImage(_openFolderButton, "folder_open");
         SetButtonImage(_uninstallButton, "delete_outline");
@@ -367,12 +381,13 @@ internal sealed class DetailsView : UserControl
 
     private void StylePrimaryButton(bool riskyInstall)
     {
-        Color background = !_primaryButton.Enabled ? Theme.Badge : riskyInstall ? Theme.DangerSurface : Theme.Accent;
+        Color background = !_primaryButton.Enabled ? Theme.Badge : riskyInstall ? Theme.DangerSurface :
+            _advancedTip.Length > 0 ? Theme.Advanced : Theme.Accent;
         _primaryButton.BackColor = background;
         _primaryButton.ForeColor = Theme.AccentText;
         _primaryButton.FlatAppearance.BorderColor = background;
-        _primaryButton.FlatAppearance.MouseOverBackColor = riskyInstall ? Theme.DangerSurfaceHover : Theme.AccentHover;
-        _primaryButton.FlatAppearance.MouseDownBackColor = riskyInstall ? Theme.DangerSurfacePressed : Theme.AccentPressed;
+        _primaryButton.FlatAppearance.MouseOverBackColor = riskyInstall ? Theme.DangerSurfaceHover : _advancedTip.Length > 0 ? ControlPaint.Light(Theme.Advanced, .12f) : Theme.AccentHover;
+        _primaryButton.FlatAppearance.MouseDownBackColor = riskyInstall ? Theme.DangerSurfacePressed : _advancedTip.Length > 0 ? ControlPaint.Dark(Theme.Advanced, .1f) : Theme.AccentPressed;
     }
 
     private static FlowLayoutPanel CreateBadgeLine(out Label badge)

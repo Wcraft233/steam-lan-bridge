@@ -19,13 +19,30 @@ namespace SteamLanBridge.PunBridge
     internal sealed class SnapshotRoom : IDisposable
     {
         private const int Header = 17, Tag = 32, MaxSize = 1200;
-        private const byte Hello = 1, Waiting = 2, Ready = 3, Snapshot = 4;
-        private sealed class Link
+        private const byte Hello = 1, Waiting = 2, Ready = 3, Snapshot = 4, Probe = 5, Echo = 6;
+        internal sealed class Link
         {
+            internal void Observe(int seq, double now)
+            {
+                if (Received > 0 && seq - Received > 1) LossUntil = now + 3;
+                Received = seq;
+            }
+
+            internal void ObserveEcho(int id, double now)
+            {
+                if (id != ProbeId || id <= 0) return;
+                bool slow = now - LastProbe >= 0.15;
+                if (slow && PreviousSlow) SlowUntil = now + 2.5;
+                PreviousSlow = slow;
+                ProbeId = 0;
+            }
+
             internal byte[] Key;
             internal IPEndPoint Endpoint;
             internal double Seen = -100;
-            internal int Sent, Received;
+            internal int Sent, Received, ProbeId;
+            internal double LastProbe = -2, LossUntil, SlowUntil;
+            internal bool PreviousSlow;
         }
         private readonly Dictionary<int, Link> links = new Dictionary<int, Link>();
         private readonly UdpClient socket;
@@ -85,6 +102,16 @@ namespace SteamLanBridge.PunBridge
             return socket.Send(frame, frame.Length, link.Endpoint) == frame.Length;
         }
 
+        internal int Warnings(double now)
+        {
+            int result = 0;
+            foreach (var link in links.Values) {
+                if (now < link.LossUntil) result |= 1;
+                if (now < link.SlowUntil) result |= 2;
+            }
+            return result;
+        }
+
         internal bool Publish(int[] actors, double now, byte[] data)
         {
             if (data.Length == 0 || data.Length > MaxSize - Header - Tag || !Active(actors, now)) return false;
@@ -120,7 +147,14 @@ namespace SteamLanBridge.PunBridge
                 int difference = 0;
                 for (int j = 0; j < Tag; j++) difference |= tag[j] ^ frame[size + j];
                 if (difference != 0) continue;
-                link.Received = seq;
+                // Only authenticated frames participate. Late frames are already discarded by this transport.
+                link.Observe(seq, now);
+                if ((kind == Probe || kind == Echo) && size == Header + 4 && origin == peer && Live(peer, now)) {
+                    int id = BitConverter.ToInt32(frame, Header);
+                    if (kind == Probe) Send(peer, Echo, local, BitConverter.GetBytes(id));
+                    else link.ObserveEcho(id, now);
+                    continue;
+                }
                 if (size == Header)
                 {
                     if (Host && kind == Hello) link.Endpoint = sender;
@@ -141,9 +175,16 @@ namespace SteamLanBridge.PunBridge
             if (now < nextBeat) return;
             nextBeat = now + 0.5;
             bool ready = Active(actors, now);
-            foreach (var pair in links)
-                if (pair.Value.Endpoint != null)
-                    Send(pair.Key, Host ? (ready ? Ready : Waiting) : Hello, local, new byte[0]);
+            foreach (var pair in links) {
+                Link link = pair.Value;
+                if (link.Endpoint == null) continue;
+                Send(pair.Key, Host ? (ready ? Ready : Waiting) : Hello, local, new byte[0]);
+                if (ready && now - link.LastProbe >= 1) {
+                    link.LastProbe = now;
+                    link.ProbeId = link.Sent;
+                    Send(pair.Key, Probe, local, BitConverter.GetBytes(link.ProbeId));
+                }
+            }
         }
 
         public void Dispose() { socket.Close(); links.Clear(); }
@@ -165,7 +206,7 @@ namespace SteamLanBridge.PunBridge
         private string address;
         private System.Threading.Tasks.Task<IPAddress[]> lookup;
         private byte[] key;
-        private double nextOffer, nextTrace;
+        private double nextOffer, nextTrace, nextReport;
         private SnapshotRoom transport;
         private bool diagnostic, active, disabled;
         private Harmony harmony;
@@ -309,6 +350,10 @@ namespace SteamLanBridge.PunBridge
                 transport.Poll(actors, now, Deliver);
                 if (!Current()) return;
                 bool ready = transport.Active(actors, now);
+                if (now >= nextReport) {
+                    nextReport = now + 0.5;
+                    BepInEx5.Plugin.ReportNetwork(ready ? transport.Warnings(now) : 0);
+                }
                 if (active != ready) {
                     active = ready;
                     Logger.LogInfo(ready ? "Photon PUN snapshots: host UDP" : "Photon PUN snapshots: Photon");

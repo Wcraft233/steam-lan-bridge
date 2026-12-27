@@ -48,6 +48,7 @@ PromptStatus ShowPrompt(const PromptRequest& request, PromptResult& result,
 
 // Shows a short in-game notification that closes on any key or mouse click.
 void ShowLoadedToast(const std::string& version);
+bool SetNetworkWarnings(unsigned flags);
 bool ShowPortToast(const std::string& text);
 
 }  // namespace slb::overlay

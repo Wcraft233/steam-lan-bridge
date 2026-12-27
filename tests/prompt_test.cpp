@@ -1,10 +1,20 @@
 #include "prompt_support.h"
+#include "network_quality.h"
 #include <iostream>
 
 #define CHECK(expr) do { if (!(expr)) { std::cerr << "Failed at line " << __LINE__ << ": " #expr "\n"; return 1; } } while (false)
 
 int main() {
     using namespace slb::ui;
+    using namespace slb::quality;
+    TcpSamples link;
+    CHECK(link.Sample(0, 5, 0, 10, 180000) == 0);
+    CHECK(link.Sample(500, 6, 0, 10, 180000) == 0);
+    CHECK(link.Sample(1000, 7, 0, 11, 150000) == (loss | latency));
+    CHECK(link.Sample(3500, 7, 0, 11, 160000) == loss);
+    CHECK(link.Sample(4000, 7, 0, 11, 160000) == 0);
+    CHECK(link.Sample(4500, 8, 0, 11, 4000) == 0);
+    static_assert(sizeof(loss_mask) == 1025 && sizeof(latency_mask) == 1025);
     std::string host;
     uint16_t port = 0;
     CHECK(SplitEndpoint(" 192.168.1.50:30001\r\n", host, port) && host == "192.168.1.50" && port == 30001);

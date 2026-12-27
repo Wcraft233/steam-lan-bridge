@@ -12,7 +12,11 @@ public sealed record ManagerPreferences
     public bool DiagnosticsOnly { get; init; }
 
     public LaunchOptions Resolve(LaunchOptions options) =>
-        new(DiagnosticsOnly || options.Diagnostics, SkipCompatibility || options.SkipCompatibility);
+        options with {
+            Diagnostics = DiagnosticsOnly || options.Diagnostics,
+            SkipCompatibility = SkipCompatibility || options.SkipCompatibility,
+            Imported = SkipCompatibility || options.SkipCompatibility ? null : options.Imported
+        };
 
     public bool ShouldUpgrade(GameEntry game) => UpdateMods && ModVersioning.IsUpgradeAvailable(game);
 

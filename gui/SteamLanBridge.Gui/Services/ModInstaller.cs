@@ -3,7 +3,12 @@ using System.Text;
 
 namespace SteamLanBridge.Gui;
 
-public readonly record struct LaunchOptions(bool Diagnostics = false, bool SkipCompatibility = false);
+public readonly record struct LaunchOptions(bool Diagnostics = false, bool SkipCompatibility = false,
+    GameProfile? Imported = null)
+{
+    public GameProfile? Profile(GameEntry game) =>
+        SkipCompatibility ? null : Imported ?? Compatibility.Current.Match(game);
+}
 
 public static partial class ModInstaller
 {
@@ -51,12 +56,13 @@ public static partial class ModInstaller
         }
         BridgeSettings settings = BridgeConfigFile.Load(game.ConfigPath);
         settings.Role = "host";
-        GameProfile? profile = options.SkipCompatibility ? null : Compatibility.Current.Match(game);
+        GameProfile? profile = options.Profile(game);
         // Games can ship several SDKs. Detecting a library alone must not change an existing tunnel.
         bool photon = profile is { Transport: "PhotonPUN" } && game.LoaderName == "BepInEx 5" &&
             (!profile.DetectedLocally || game.PhotonDirect);
-        if (profile is { Transport: "PhotonPUN", DetectedLocally: true } && game.LoaderName == "BepInEx 5"
-            && (game.PhotonDirect || options.Diagnostics)) EnsurePhotonPlugin(game);
+        if (profile is { Transport: "PhotonPUN" } && game.LoaderName == "BepInEx 5" &&
+            ((profile.DetectedLocally && (game.PhotonDirect || options.Diagnostics)) || options.Imported != null))
+            EnsurePhotonPlugin(game);
         settings.DiagnosticMode = options.Diagnostics;
         settings.SkipCompatibility = options.SkipCompatibility;
         settings.SteamEnabled = !options.Diagnostics && !photon;
@@ -254,7 +260,7 @@ public static partial class ModInstaller
         game.LoaderName = string.Empty;
     }
 
-    public static void Launch(GameEntry game)
+    public static int Launch(GameEntry game)
     {
         if (!game.IsInstalled) throw new InvalidOperationException(I18n.Get("InstallFirst"));
         if (!File.Exists(game.ConfigPath))
@@ -270,8 +276,8 @@ public static partial class ModInstaller
                 WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(game.ExecutablePath))!,
                 UseShellExecute = false,
             };
-            if (Process.Start(directStart) is null) throw new InvalidOperationException(I18n.Get("LaunchFailed"));
-            return;
+            using var process = Process.Start(directStart) ?? throw new InvalidOperationException(I18n.Get("LaunchFailed"));
+            return process.Id;
         }
         if (!File.Exists(game.LauncherPath))
         {
@@ -287,7 +293,8 @@ public static partial class ModInstaller
         startInfo.ArgumentList.Add(game.ExecutablePath);
         startInfo.ArgumentList.Add("--config");
         startInfo.ArgumentList.Add(game.ConfigPath);
-        if (Process.Start(startInfo) is null) throw new InvalidOperationException(I18n.Get("LaunchFailed"));
+        using var launcher = Process.Start(startInfo) ?? throw new InvalidOperationException(I18n.Get("LaunchFailed"));
+        return 0;
     }
 
     public static bool IsAutoInjectReady(GameEntry game) =>

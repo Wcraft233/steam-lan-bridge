@@ -36,6 +36,7 @@ public:
 
     bool Running() const;
     uint64_t ConnectionCount() const;
+    unsigned NetworkWarnings(uint64_t now) const;
 
 private:
     friend struct TunnelPeerTest;

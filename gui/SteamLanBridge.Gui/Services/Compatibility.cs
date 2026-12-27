@@ -22,20 +22,63 @@ public sealed record Compatibility(int Revision, GameProfile[] Games)
     private static Compatibility? _current;
     public static Compatibility Current => _current ?? Initial.Value;
 
+    private static bool ValidProfile(GameProfile? p, bool manual = false)
+    {
+        static bool Valid(string? text) => text is { Length: > 0 and <= 120 } && !string.IsNullOrWhiteSpace(text) && !text.Any(char.IsControl);
+        return p != null && ((manual && string.IsNullOrEmpty(p.AppId)) ||
+            (Valid(p.AppId) && Regex.IsMatch(p.AppId, @"^[1-9][0-9]{0,9}$"))) &&
+            Valid(p.Name) && Valid(p.Executable) && Path.GetFileName(p.Executable) == p.Executable &&
+            p.Executable.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+            p.Transport is "Steam" or "EOS" or "PhotonPUN" && Valid(p.Loader) &&
+            p.Ui is "popup" or "overlay" or "auto" && p.IntervalMs is >= 100 and <= 60000 &&
+            p.EntryPoints is { Length: > 0 and <= 32 } && p.EntryPoints.All(Valid);
+    }
+
     public static Compatibility Parse(byte[] json)
     {
         var result = JsonSerializer.Deserialize<Compatibility>(json, Options);
-        static bool Valid(string? text) => text is { Length: > 0 and <= 120 } && !text.Any(char.IsControl);
         if (result is not { Revision: > 0, Games.Length: > 0 and <= 5000 } ||
-            result.Games.Any(p => p == null || !Valid(p.AppId) || !Regex.IsMatch(p.AppId, @"^[1-9][0-9]{0,9}$") ||
-                !Valid(p.Name) || !Valid(p.Executable) || Path.GetFileName(p.Executable) != p.Executable ||
-                !p.Executable.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
-                p.Transport is not ("Steam" or "EOS" or "PhotonPUN") || !Valid(p.Loader) ||
-                p.Ui is not ("popup" or "overlay" or "auto") || p.IntervalMs is < 100 or > 60000 ||
-                p.EntryPoints is not { Length: > 0 and <= 32 } || !p.EntryPoints.All(Valid)) ||
+            result.Games.Any(p => !ValidProfile(p)) ||
             result.Games.DistinctBy(p => p.AppId).Count() != result.Games.Length)
             throw new InvalidDataException(I18n.Get("BadManifest"));
         return result;
+    }
+
+    // Local trials accept a single editable profile or the same manifest as the update service.
+    // Never install this content into the global cache, even if its revision is newer.
+    public static GameProfile Import(GameEntry game, string path)
+    {
+        using var input = File.OpenRead(path);
+        if (input.Length is <= 0 or > 2_000_000) throw new InvalidDataException(I18n.Get("BadManifest"));
+        using var reader = new StreamReader(input, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        using var doc = JsonDocument.Parse(reader.ReadToEnd(), new JsonDocumentOptions { MaxDepth = 8 });
+        if (doc.RootElement.ValueKind != JsonValueKind.Object) throw new InvalidDataException(I18n.Get("BadManifest"));
+        var exe = Path.GetFileName(game.ExecutablePath);
+        bool manual = string.IsNullOrEmpty(game.SteamAppId);
+        bool Matches(GameProfile p) => (manual || p.AppId == game.SteamAppId) &&
+            string.Equals(p.Executable, exe, StringComparison.OrdinalIgnoreCase);
+        GameProfile? chosen;
+        if (doc.RootElement.TryGetProperty("games", out _)) {
+            var matches = Parse(JsonSerializer.SerializeToUtf8Bytes(doc.RootElement)).Games.Where(Matches).ToArray();
+            chosen = matches.Length == 1 ? matches[0] : null;
+        } else {
+            chosen = doc.RootElement.Deserialize<GameProfile>(Options);
+            if (chosen == null || !Matches(chosen)) throw new InvalidDataException(I18n.Get("WrongProfile"));
+            if (!ValidProfile(chosen, manual)) throw new InvalidDataException(I18n.Get("BadManifest"));
+        }
+        if (chosen == null) throw new InvalidDataException(I18n.Get("WrongProfile"));
+        if (chosen.Loader is not ("BepInEx 5" or "MelonLoader" or "UE4SS" or "version.dll" or "auto"))
+            throw new InvalidDataException(I18n.Get("UnsupportedLoader"));
+        return chosen;
+    }
+
+    public static void SaveDraft(GameEntry game, GameProfile? profile, string path)
+    {
+        var draft = (profile ?? new GameProfile("", "", "", "Steam", string.IsNullOrWhiteSpace(game.LoaderName) ? "auto" : game.LoaderName,
+            ["SteamAPI_Init"], "auto", 1000)) with {
+            AppId = game.SteamAppId ?? "", Name = game.Name, Executable = Path.GetFileName(game.ExecutablePath)
+        };
+        SaveFile(path, JsonSerializer.SerializeToUtf8Bytes(draft, new JsonSerializerOptions(Options) { WriteIndented = true }));
     }
 
     private static Compatibility Read()

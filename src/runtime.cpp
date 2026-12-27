@@ -18,6 +18,12 @@
 #include <thread>
 #include <vector>
 
+// The PUN transport is managed. A stale sample expires if the game leaves the room.
+static std::atomic<ULONGLONG> pun_warnings{0};
+extern "C" __declspec(dllexport) void __cdecl SlbNetworkWarnings(unsigned flags) {
+    pun_warnings.store(((GetTickCount64() + 1500) << 2) | (flags & 3u));
+}
+
 #ifndef SLB_VERSION
 #define SLB_VERSION "dev"
 #endif
@@ -254,6 +260,8 @@ void BridgeRuntime::StatusLoop() {
     std::string last_observation;
     const auto shortcut = ui::ReadShortcut(config_.config_dir);
     bool key_down = false;
+    ULONGLONG next_sample = 0;
+    unsigned desktop_warnings = 0;
     while (!status_stop_.load()) {
         if (config_.ui_mode == "overlay" && !config_.diagnostics) overlay::PollBackends();
         if (pending_join_set_.exchange(false)) {
@@ -315,6 +323,18 @@ void BridgeRuntime::StatusLoop() {
         const auto next = std::chrono::steady_clock::now() + interval;
         while (!status_stop_.load() && std::chrono::steady_clock::now() < next) {
             if (pending_host_listen_port_set_.load()) break;
+            if (!config_.diagnostics) {
+                const auto now = GetTickCount64();
+                if (now >= next_sample) {
+                    next_sample = now + 500;
+                    const auto pun = pun_warnings.load();
+                    unsigned flags = (pun >> 2) > now ? static_cast<unsigned>(pun & 3u) : 0u;
+                    if (sns_adapter_) flags |= sns_adapter_->NetworkWarnings(now);
+                    if (overlay::SetNetworkWarnings(flags)) flags = 0;
+                    if (flags || desktop_warnings) UpdateNetworkWindow(flags);
+                    desktop_warnings = flags;
+                }
+            }
             if (sns_adapter_ && config_.role == Role::Host && shortcut.virtual_key) {
                 DWORD pid = 0;
                 GetWindowThreadProcessId(GetForegroundWindow(), &pid);
@@ -333,6 +353,8 @@ void BridgeRuntime::StatusLoop() {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
     }
+    overlay::SetNetworkWarnings(0);
+    UpdateNetworkWindow(0);
 }
 
 bool BridgeRuntime::RequestHostListenPort(uint16_t port) {

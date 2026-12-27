@@ -7,6 +7,10 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args.FirstOrDefault() == "--watch-diagnostic") {
+            DiagnosticSession.RunWatcher(args);
+            return;
+        }
         Diagnostics.Trace("program start");
         ApplicationConfiguration.Initialize();
         I18n.Load(AppPaths.LanguageFile);

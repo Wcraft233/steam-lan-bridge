@@ -8,6 +8,7 @@ namespace slb {
 // This is intentionally independent of the GUI so it also confirms that the
 // module itself started successfully in the game process.
 void ShowModuleLoadedToast(const std::string& version);
+void UpdateNetworkWindow(unsigned flags);
 void ShowPortToast(const std::string& text);
 
 }  // namespace slb

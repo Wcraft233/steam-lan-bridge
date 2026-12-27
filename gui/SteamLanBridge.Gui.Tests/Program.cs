@@ -13,12 +13,20 @@ internal static partial class Program
 
     private static int Main(string[] args)
     {
+        if (args is ["--diagnostic-test-process"]) {
+            Thread.Sleep(500);
+            return 0;
+        }
         Console.OutputEncoding = Encoding.UTF8;
         string data = NewTempDirectory();
         Environment.SetEnvironmentVariable("SLB_DATA_DIR", data);
         Run("Manager preferences and reset scope", TestPreferences);
         Run("Library visibility after game and mod removal", TestLibraryVisibility);
+        Run("Advanced launch, local profiles and diagnostic sessions", TestAdvancedLaunch);
         if (args is ["--settings-only"]) {
+            Run("Language resources", TestLanguages);
+            Run("Photon PUN snapshots and warnings", TestSnapshots);
+            Run("Passive diagnostic settings and export", TestDiagnostics);
             Run("Update checks, progress and integrity", () => TestUpdates().GetAwaiter().GetResult());
             Directory.Delete(data, true);
             return _failures == 0 ? 0 : 1;

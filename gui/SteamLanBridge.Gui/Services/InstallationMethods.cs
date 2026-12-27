@@ -36,6 +36,30 @@ public static partial class ModInstaller
         return result;
     }
 
+    public sealed record MethodChoice(ModLoaderKind Kind, string Name, bool Available, bool Recommended)
+    {
+        public override string ToString() => Name +
+            (Recommended ? " · " + I18n.Get("Recommended") : "") +
+            (Available ? "" : " · " + I18n.Get("UnavailableMethod"));
+    }
+
+    public static MethodChoice[] MethodChoices(GameEntry game, GameProfile? profile)
+    {
+        var available = Methods(game);
+        var preferred = profile?.Transport == "PhotonPUN" ? "BepInEx 5" : profile?.Loader;
+        var recommended = available.FirstOrDefault(pair => pair.Value == preferred).Value
+            ?? available.Values.FirstOrDefault()
+            ?? (preferred is "BepInEx 5" or "MelonLoader" or "UE4SS" ? preferred : ProxyFileName);
+        return Enum.GetValues<ModLoaderKind>().Select(kind => {
+            string name = kind switch {
+                ModLoaderKind.None => ProxyFileName,
+                ModLoaderKind.BepInEx5 => "BepInEx 5",
+                _ => kind.ToString()
+            };
+            return new MethodChoice(kind, name, available.ContainsKey(kind), name == recommended);
+        }).ToArray();
+    }
+
     // Keep the native installation, user configuration and diagnostics intact when
     // changing the loader. A failure restores the old entry files on their own drive.
     public static void SwitchMethod(GameEntry game, ModLoaderKind method, string payloadRoot)

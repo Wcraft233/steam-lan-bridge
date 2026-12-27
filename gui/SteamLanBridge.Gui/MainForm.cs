@@ -26,6 +26,7 @@ public sealed partial class MainForm : Form
     private readonly Label _statusLabel;
     private readonly ToastForm _toast = new();
     private readonly System.Windows.Forms.Timer _activityTimer;
+    private readonly Dictionary<string, (LaunchOptions Options, DateTime Started)> _advancedSessions = new();
     private readonly Dictionary<string, bool> _activeStates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _iconImageIndexes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Image?> _rowIconImages = new(StringComparer.Ordinal);
@@ -53,6 +54,7 @@ public sealed partial class MainForm : Form
         _checkOnStartup = checkOnStartup;
         Diagnostics.Trace("MainForm ctor start");
         Text = "SteamLanBridge";
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -705,7 +707,24 @@ public sealed partial class MainForm : Form
     private void UpdateDetails()
     {
         bool noMatches = _gameList.Items.Count == 0 && !string.IsNullOrWhiteSpace(_searchBox.Text);
-        _details.ShowGame(SelectedGame, noMatches);
+        var game = SelectedGame;
+        List<string> modes = new();
+        var options = _preferences.Resolve(default);
+        if (game != null && _advancedSessions.TryGetValue(game.Id, out var session)) {
+            options = session.Options;
+            modes.Add(T("InstallMethod") + " · " + game.LoaderName);
+            if (options.Imported is { } trial) modes.Add(T("TrialProfile") + " · " + trial.Transport + " · " + trial.Loader);
+        }
+        if (options.Diagnostics) modes.Add(T("DiagnosticHint"));
+        if (options.SkipCompatibility) modes.Add(T("SkipCompatibility"));
+        if (game is { IsInstalled: true, CanInstall: true } && !_advancedSessions.ContainsKey(game.Id)) {
+            var recommended = ModInstaller.MethodChoices(game, _preferences.Resolve(default).Profile(game))
+                .FirstOrDefault(x => x.Recommended);
+            if (recommended != null && recommended.Kind != ModInstaller.InstalledMethod(game))
+                modes.Add(T("InstallMethod") + " · " + game.LoaderName + Environment.NewLine + recommended);
+        }
+        string tip = modes.Count == 0 ? "" : T("AdvancedLaunch") + Environment.NewLine + string.Join(Environment.NewLine, modes);
+        _details.ShowGame(game, noMatches, tip);
     }
 
     private void PollBridgeActivity()
@@ -730,6 +749,13 @@ public sealed partial class MainForm : Form
                 catch (InvalidOperationException)
                 {
                     processRunning = false;
+                }
+            }
+            if (!processRunning && _advancedSessions.TryGetValue(game.Id, out var session)) {
+                var age = DateTime.UtcNow - session.Started;
+                if (age > TimeSpan.FromMinutes(5) || (age > TimeSpan.FromSeconds(5) && !File.Exists(game.LaunchConfigPath))) {
+                    _advancedSessions.Remove(game.Id);
+                    if (game == SelectedGame) UpdateDetails();
                 }
             }
             bool wasActive = _activeStates.TryGetValue(game.Id, out bool previous) && previous;
@@ -803,7 +829,7 @@ public sealed partial class MainForm : Form
         }
     }
 
-    private void LaunchGame(GameEntry game, LaunchOptions options)
+    private void LaunchGame(GameEntry game, LaunchOptions options, bool advanced = false)
     {
         if (!UpgradeBeforeLaunch(game)) return;
         options = _preferences.Resolve(options);
@@ -818,6 +844,8 @@ public sealed partial class MainForm : Form
                 ModInstaller.PrepareRuntimeConfig(game, options);
                 pending = options != default;
             }
+            var session = options.Diagnostics ? DiagnosticSession.Create(game, options) : null;
+            int directPid = 0;
             bool throughSteam = game.Source == GameSource.Steam && !string.IsNullOrWhiteSpace(game.SteamAppId);
             if (throughSteam)
             {
@@ -833,9 +861,13 @@ public sealed partial class MainForm : Form
             }
             else
             {
-                ModInstaller.Launch(game);
+                directPid = ModInstaller.Launch(game);
             }
             pending = false;
+            session?.Watch(directPid);
+            if (advanced || options != default) _advancedSessions[game.Id] = (options, DateTime.UtcNow);
+            else _advancedSessions.Remove(game.Id);
+            UpdateDetails();
             _activeStates.Remove(game.Id);
             _statusLabel.Text = throughSteam
                 ? I18n.Format("SteamLaunching", game.Name)
@@ -896,6 +928,7 @@ public sealed partial class MainForm : Form
         try
         {
             ModInstaller.Uninstall(game, AppPaths.InstallsRoot);
+            _advancedSessions.Remove(game.Id);
             _activeStates.Remove(game.Id);
             SaveState();
             RefreshLibrary(game);

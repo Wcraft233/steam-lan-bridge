@@ -11,8 +11,91 @@ namespace SteamLanBridge.Gui.Tests;
 
 internal static partial class Program
 {
+    private static void TestAdvancedLaunch()
+    {
+        var game = new GameEntry {
+            Id = "steam:51000", SteamAppId = "51000", Name = "Sample", ExecutablePath = Path.Combine(AppPaths.Root, "Sample.exe"),
+            InstallDir = ModInstaller.InstallDirectoryFor(AppPaths.InstallsRoot, "steam:51000"),
+            Bitness = GameBitness.X86, EngineName = "Unity"
+        };
+        Directory.CreateDirectory(game.InstallDir);
+        File.WriteAllText(game.ExecutablePath, "");
+        var choices = ModInstaller.MethodChoices(game, null);
+        Check(choices.Length == 4 && choices.Single(m => m.Recommended).Kind == ModLoaderKind.None &&
+            !choices.Single(m => m.Kind == ModLoaderKind.UE4SS).Available, "complete method choices for x86");
+        string proxy = ModInstaller.AutoInjectProxyPath(game);
+        File.WriteAllText(proxy, "foreign");
+        choices = ModInstaller.MethodChoices(game, null);
+        Check(!choices.Any(m => m.Available) && choices.Count(m => m.Recommended) == 1, "method conflict or recommendation");
+        File.Delete(proxy);
+        string trace = Path.Combine(game.InstallDir, "slb_calls.log");
+        File.WriteAllText(trace, "SLB-DIAG Unity > Steamworks.OldCall\n");
+        var session = DiagnosticSession.Create(game, new LaunchOptions(true));
+        var child = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!) {
+            UseShellExecute = false, CreateNoWindow = true
+        };
+        if (Path.GetFileNameWithoutExtension(child.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            child.ArgumentList.Add(typeof(Program).Assembly.Location);
+        child.ArgumentList.Add("--diagnostic-test-process");
+        using (var process = System.Diagnostics.Process.Start(child)!) {
+            File.WriteAllText(Path.Combine(game.InstallDir, "slb_status.txt"), $"pid={process.Id}");
+            Check(session.WaitForGame(0) && process.HasExited, "diagnostics must wait for the actual status PID");
+        }
+        string draft = Path.Combine(session.DirectoryPath, "profile.json");
+        Check(Compatibility.Import(game, draft).AppId == game.SteamAppId, "draft does not round-trip");
+        session.WriteCalls();
+        string calls = Path.Combine(session.DirectoryPath, "calls.log");
+        Check(File.Exists(calls) && new FileInfo(calls).Length == 0, "empty run picked up historical logs");
+        File.AppendAllText(trace, "SLB-DIAG Unity > Steamworks.NewCall\nSLB-DIAG Unity > secret=value\n");
+        session.WriteCalls();
+        Check(File.ReadAllText(calls).Trim() == "Unity > Steamworks.NewCall", "current session filtering");
+
+        var standard = Compatibility.Current;
+        var profile = new GameProfile(game.SteamAppId, game.Name, "Sample.exe", "EOS", "version.dll",
+            ["EOS_Platform_Tick"], "popup", 750);
+        Compatibility.SaveDraft(game, profile, draft);
+        ModInstaller.PrepareRuntimeConfig(game);
+        byte[] normal = File.ReadAllBytes(game.ConfigPath);
+        var trial = new LaunchOptions(Imported: Compatibility.Import(game, draft));
+        ModInstaller.PrepareRuntimeConfig(game, new ManagerPreferences().Resolve(trial));
+        var temporary = BridgeConfigFile.Load(game.LaunchConfigPath);
+        Check(temporary.UiMode == "popup" && temporary.DetectIntervalMs == 750 &&
+            File.ReadAllBytes(game.ConfigPath).SequenceEqual(normal) && ReferenceEquals(Compatibility.Current, standard),
+            "trial must override only the launch file");
+        Check(new ManagerPreferences { SkipCompatibility = true }.Resolve(trial).Profile(game) == null, "global skip");
+        void Reject(GameProfile bad) {
+            File.WriteAllText(draft, JsonSerializer.Serialize(bad));
+            try { Compatibility.Import(game, draft); Check(false, "invalid profile accepted"); }
+            catch (InvalidDataException) { }
+        }
+        Reject(profile with { AppId = "2" });
+        Reject(profile with { Executable = "Other.exe" });
+        Reject(profile with { IntervalMs = 1 });
+        Reject(profile with { Loader = "../loader" });
+        File.WriteAllText(draft, JsonSerializer.Serialize(new Compatibility(444, [profile]), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        Check(Compatibility.Import(game, draft).IntervalMs == 750 && Compatibility.Current == standard, "manifest trial");
+        game.SteamAppId = null;
+        Compatibility.SaveDraft(game, null, draft);
+        Check(Compatibility.Import(game, draft).Executable == "Sample.exe", "manual game draft");
+        ModInstaller.PrepareRuntimeConfig(game);
+        Check(!File.Exists(game.LaunchConfigPath), "normal launch must clear imported profile");
+    }
+
     private static void TestSnapshots()
     {
+        var sample = new SnapshotRoom.Link { LastProbe = 1, ProbeId = 10 };
+        sample.Observe(5, 1);
+        sample.Observe(6, 2);
+        Check(sample.LossUntil == 0, "first frame must establish baseline");
+        sample.Observe(8, 2.5);
+        Check(sample.LossUntil == 5.5, "UDP sequence gap");
+        sample.ObserveEcho(10, 1.2);
+        sample.ObserveEcho(10, 1.3);
+        Check(sample.SlowUntil == 0, "ignore duplicate probe replies");
+        sample.LastProbe = 2;
+        sample.ProbeId = 11;
+        sample.ObserveEcho(11, 2.3);
+        Check(sample.SlowUntil > 4.7, "sustained UDP latency");
         int[] actors = [1, 2, 3];
         using var host = new SnapshotRoom(1, 1, 0);
         using var a = new SnapshotRoom(2, 1, 0);
@@ -39,6 +122,7 @@ internal static partial class Program
         Check(host.Publish(actors, 7, [9]) && a.Publish(actors, 7, [7]), "direct send");
         for (int i = 0; i < 8; i++) Poll(7.1 + i * .05);
         Check(log.Order().SequenceEqual(new[] { "1:2:7", "2:1:9", "3:1:9", "3:2:7" }), "fan-out and sender identity");
+        Check(host.Warnings(12) == 0 && b.Warnings(12) == 0, "expired UDP warnings");
         Check(!a.Active([1,2,3,4], 7.5) && !host.Active([1,2,3,4], 7.5) && !a.Publish(actors, 11, [7]) && !host.Active(actors, 11), "fallback");
     }
 

@@ -2,6 +2,7 @@
 
 #include "config.h"
 #include "dpi.h"
+#include "network_quality.h"
 #include "ui_text.h"
 
 #include <windows.h>
@@ -152,6 +153,63 @@ void ShowToastThread(std::wstring text, bool passive = false) {
 }
 
 }  // namespace
+
+// Called exclusively by the status thread. A layered, click-through surface
+// keeps the desktop fallback independent of the game's input and render loops.
+void UpdateNetworkWindow(unsigned flags) {
+    static thread_local HWND window = nullptr;
+    static thread_local unsigned shown = 0;
+    HWND game = GetForegroundWindow();
+    DWORD pid = 0;
+    RECT rect{};
+    if (!flags || !game || !GetWindowThreadProcessId(game, &pid) || pid != GetCurrentProcessId() ||
+        IsIconic(game) || !GetClientRect(game, &rect) || rect.right < 160 || rect.bottom < 100) {
+        if (window) DestroyWindow(window);
+        window = nullptr;
+        shown = 0;
+        return;
+    }
+    if (!window) {
+        window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            L"STATIC", L"", WS_POPUP | WS_DISABLED, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr);
+        if (!window) return;
+    }
+    MSG msg;
+    while (PeekMessageW(&msg, window, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+    SIZE size{quality::Width(flags), 32};
+    POINT origin{rect.right - size.cx - 16, 16};
+    if (!ClientToScreen(game, &origin)) return;
+    if (shown != flags) {
+        BITMAPINFO info{};
+        info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        info.bmiHeader.biWidth = size.cx;
+        info.bmiHeader.biHeight = -size.cy;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        HDC dc = CreateCompatibleDC(nullptr);
+        if (!dc) return;
+        void* data = nullptr;
+        HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &data, nullptr, 0);
+        if (bitmap) {
+            auto old = SelectObject(dc, bitmap);
+            auto pixels = static_cast<uint32_t*>(data);
+            std::fill_n(pixels, size.cx * size.cy, 0u);
+            quality::DrawWarnings(flags, [&](int x, int y, int w, uint32_t rgb, unsigned a) {
+                const auto channel = [&](int shift) { return (((rgb >> shift) & 255) * a / 255) << shift; };
+                std::fill_n(pixels + y * size.cx + x, w, (a << 24) | channel(16) | channel(8) | channel(0));
+            });
+            BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+            POINT source{};
+            if (UpdateLayeredWindow(window, nullptr, &origin, &size, dc, &source, 0, &blend, ULW_ALPHA))
+                shown = flags;
+            SelectObject(dc, old);
+            DeleteObject(bitmap);
+        }
+        DeleteDC(dc);
+    }
+    if (shown) SetWindowPos(window, HWND_TOPMOST, origin.x, origin.y, 0, 0,
+        SWP_NOACTIVATE | SWP_NOSIZE | SWP_SHOWWINDOW);
+}
 
 void ShowModuleLoadedToast(const std::string& version) {
     std::wstring text = L"SteamLanBridge " + Utf8ToWide(version) + L" " + ui::Loaded.Wide();
